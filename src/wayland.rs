@@ -223,14 +223,16 @@ pub(crate) fn run(app: App) {
     // An overlay is a layer-shell surface where the compositor has layer shell,
     // and a borderless fullscreen toplevel where it hasn't (see `MainShell`).
     let overlay = window_cfg.overlay;
-    // Only an overlay kept below or above the windows has a layer of its own;
-    // one that stacks like a window is a window.
+    // An overlay is a layer surface, which the compositor neither moves nor
+    // resizes. One that stacks like a window starts out under the windows and
+    // is lifted over them while it is being used (see `State::set_raised`).
     let layer = match overlay {
-        Some(Stacking::Below) => Some(Layer::Bottom),
+        Some(Stacking::Normal | Stacking::Below) => Some(Layer::Bottom),
         Some(Stacking::Above) => Some(Layer::Top),
-        Some(Stacking::Normal) | None => None,
+        None => None,
     };
     let layer_shell = layer.and_then(|_| LayerShell::bind(&globals, &qh).ok());
+    let mut layer_version = 0;
     let main = match (layer, &layer_shell) {
         (Some(layer), Some(shell)) => {
             let ls = shell.create_layer_surface(&qh, surface, layer, Some(app_id.clone()), None);
@@ -248,6 +250,7 @@ pub(crate) fn run(app: App) {
                 #[allow(unreachable_patterns)]
                 _ => 0,
             };
+            layer_version = version;
             ls.set_keyboard_interactivity(if version >= 4 {
                 KeyboardInteractivity::OnDemand
             } else {
@@ -271,9 +274,8 @@ pub(crate) fn run(app: App) {
             window.set_title(&window_cfg.title);
             window.set_app_id(app_id);
             if overlay == Some(Stacking::Normal) {
-                // As big as the display less its panels, and otherwise a
-                // window like any other: raised when clicked, buried when
-                // another one is.
+                // Without layer shell: as big as the display less its panels,
+                // and otherwise a window like any other.
                 window.set_maximized();
             }
             MainShell::Window(window)
@@ -305,7 +307,12 @@ pub(crate) fn run(app: App) {
 
     // An overlay kept below or above the windows, on a compositor without
     // layer shell, covers the display the one way a toplevel can.
-    let fullscreen = window_cfg.fullscreen || (layer.is_some() && layer_shell.is_none());
+    let fullscreen = window_cfg.fullscreen
+        || (layer_shell.is_none() && matches!(overlay, Some(Stacking::Below | Stacking::Above)));
+    // `set_layer` came with version 2 of layer shell.
+    let raises = overlay == Some(Stacking::Normal)
+        && matches!(main, MainShell::Layer(_))
+        && layer_version >= 2;
     if fullscreen && let MainShell::Window(window) = &main {
         // Asked before the first commit, so the first configure already comes
         // at the display's size. (The size hints, sent below, leave a fixed
@@ -330,6 +337,10 @@ pub(crate) fn run(app: App) {
         main,
         _layer_shell: layer_shell,
         overlay: overlay.is_some(),
+        raises,
+        keyboard_on_demand: layer_version >= 4,
+        raised: false,
+        focused_while_raised: false,
         input_region: None,
         title: window_cfg.title.clone(),
         decor: Decor::new(if window_cfg.resizable {
@@ -446,6 +457,17 @@ struct State {
     main: MainShell,
     /// The layer-shell global, bound only for an overlay.
     _layer_shell: Option<LayerShell>,
+    /// Whether the main window is a layer surface standing in for a window
+    /// (`Stacking::Normal`): lifted from the bottom layer to the top one when
+    /// it is clicked, and put back when the keyboard goes to another window.
+    raises: bool,
+    /// Whether the surface takes the keyboard on demand (layer shell v4), so
+    /// that its losing it says another window was picked.
+    keyboard_on_demand: bool,
+    /// Whether it is in the top layer now, and has had the keyboard since it
+    /// went there.
+    raised: bool,
+    focused_while_raised: bool,
     /// Whether the main window is an overlay (see `WindowConfig::overlay`):
     /// see-through where nothing is painted, and clicked through there too.
     overlay: bool,
@@ -1254,6 +1276,11 @@ impl State {
             self.window_focused = focused;
             self.dispatch(Event::WindowFocus { focused });
         }
+        // The keyboard went somewhere other than our surfaces: another window
+        // was picked, and goes over ours, as it would over a window.
+        if self.raised && self.focused_while_raised && self.keyboard_surface.is_none() {
+            self.set_raised(false);
+        }
         self.sync_popup();
         // The text input's surface may have changed hands with a dialog's.
         self.apply_ime();
@@ -1435,6 +1462,20 @@ impl State {
         self.relayout();
         self.needs_redraw = true;
         self.mark_popups_dirty();
+    }
+
+    /// Lift a [`Self::raises`] layer surface over the windows, or put it back
+    /// under them: what clicking it, or another window, does to a window.
+    fn set_raised(&mut self, up: bool) {
+        if !self.raises || self.raised == up {
+            return;
+        }
+        if let MainShell::Layer(layer) = &self.main {
+            layer.set_layer(if up { Layer::Top } else { Layer::Bottom });
+            layer.commit();
+        }
+        self.raised = up;
+        self.focused_while_raised = false;
     }
 
     /// The logical size of the display the window is on (the only one there
@@ -3267,6 +3308,9 @@ impl KeyboardHandler for State {
         _keysyms: &[Keysym],
     ) {
         self.keyboard_surface = Some(surface.clone());
+        if self.raised {
+            self.focused_while_raised = true;
+        }
     }
     fn leave(
         &mut self,
@@ -3483,6 +3527,12 @@ impl PointerHandler for State {
                         Some(i) => self.popups[i].cursor = None,
                         None => self.cursor = None,
                     }
+                    // Without the keyboard to tell when another window is
+                    // picked, the overlay goes back under the windows when
+                    // the pointer leaves it.
+                    if popup_idx.is_none() && !self.keyboard_on_demand && self.popups.is_empty() {
+                        self.set_raised(false);
+                    }
                     self.buttons_held = 0;
                     // A title-bar button held down pops back up, and does
                     // nothing: its release won't come to us.
@@ -3510,6 +3560,8 @@ impl PointerHandler for State {
                     self.drag_grab_serial = Some(serial);
                     self.drag_origin_surface = Some(event.surface.clone());
                     self.buttons_held += 1;
+                    // A click on the overlay brings it to the front.
+                    self.set_raised(true);
                     self.dispatch(Event::PointerDown {
                         pos,
                         button: b,

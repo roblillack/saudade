@@ -612,13 +612,15 @@ raises it over the others, and a click on another window raises that one.
 desktop widgets live; `Stacking::Above` keeps it over the windows. The root is laid out to the display's usable size, and requests to
 resize or fullscreen the window are ignored.
 
-On Wayland a `Normal` overlay is a maximized `xdg_toplevel` that asks for
-client-side decorations and draws none. `Below` and `Above` are a
-`zwlr_layer_shell_v1` surface (the `bottom` or `top` layer) that takes the
-keyboard on demand, its menus and dropdowns `xdg_popup`s of it and a dialog
-standing on its own; a compositor without layer shell — GNOME's Mutter — gets
-a borderless fullscreen toplevel instead. Either way the input region is cut
-to the painted pixels. On X11, Windows and macOS it is an
+On Wayland an overlay is a `zwlr_layer_shell_v1` surface, which nothing can
+move or resize, that takes the keyboard on demand; its menus and dropdowns are
+`xdg_popup`s of it, and a dialog stands on its own. `Below` keeps it in the
+`bottom` layer, `Above` in the `top` one, and `Normal` lifts it from the
+`bottom` layer to the `top` one when it is clicked and puts it back when the
+keyboard goes to another window — which is how a window stacks. A compositor
+without layer shell — GNOME's Mutter — gets a toplevel without decorations
+instead, maximized or fullscreen. Either way the input region is cut to the
+painted pixels. On X11, Windows and macOS it is an
 undecorated, transparent window over the primary display at winit's normal,
 always-on-bottom or always-on-top level: a layered window on Windows, a
 non-opaque one on macOS, and one with a 32-bit visual and an input shape

@@ -263,14 +263,19 @@ impl WindowConfig {
     /// alpha is zero: a widget that wants to stay clickable paints something
     /// there, however faint.
     ///
-    /// With [`Stacking::Normal`] it is a window among the others: clicking
-    /// what it paints raises it, focusing another window buries it. On
-    /// Wayland that is a maximized `xdg_toplevel` asking for client-side
-    /// decorations, and drawing none. For [`Stacking::Below`] and
-    /// [`Stacking::Above`] it is a `zwlr_layer_shell_v1` surface — in the
-    /// `bottom` or the `top` layer — that takes the keyboard when it is
-    /// clicked; a compositor without layer shell (GNOME's Mutter) gets a
-    /// borderless fullscreen toplevel instead. On X11, Windows and macOS it is
+    /// With [`Stacking::Normal`] it stacks like a window among the others:
+    /// clicking what it paints brings it to the front, picking another
+    /// window puts that one in front of it — but it can't be moved, resized
+    /// or maximized.
+    ///
+    /// On Wayland the overlay is a `zwlr_layer_shell_v1` surface, which takes
+    /// the keyboard when it is clicked. [`Stacking::Below`] keeps it in the
+    /// `bottom` layer and [`Stacking::Above`] in the `top` one;
+    /// [`Stacking::Normal`] starts in the `bottom` layer, goes to the `top`
+    /// one when clicked, and back when the keyboard goes to another window. A
+    /// compositor without layer shell (GNOME's Mutter) gets a toplevel without
+    /// decorations instead — maximized for `Normal`, fullscreen otherwise —
+    /// which the window manager can move about. On X11, Windows and macOS it is
     /// an undecorated, transparent window the size of the primary display, at
     /// winit's normal, always-on-bottom or always-on-top level.
     pub fn overlay(mut self, stacking: Stacking) -> Self {
