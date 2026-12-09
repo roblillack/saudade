@@ -31,26 +31,41 @@ pub(crate) fn wrap(text: &str, max_width: i32, advance: impl Fn(char) -> f32) ->
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
-        if max_width > 0 {
-            wrap_paragraph(paragraph, max_width as f32, &advance, &mut lines);
-        } else {
-            lines.push(paragraph.trim_end_matches(is_space));
+        let starts = line_starts(paragraph, max_width, &advance);
+        let ends = starts.iter().skip(1).copied().chain([paragraph.len()]);
+        for (start, end) in starts.iter().zip(ends) {
+            lines.push(paragraph[*start..end].trim_end_matches(is_space));
         }
     }
     lines
 }
 
-/// Fill the lines of one paragraph, which holds no `\n`, into `out`.
+/// Where the lines [`wrap`] breaks one paragraph into start: byte offsets into
+/// `paragraph`, which holds no `\n`, the first of them always 0.
+///
+/// Each line runs up to where the next one starts and keeps the spaces it
+/// ended with, which [`wrap`] drops: a text editor needs every character on
+/// some line, to have somewhere to put the caret after them. A non-positive
+/// `max_width` doesn't wrap at all.
+pub(crate) fn line_starts(
+    paragraph: &str,
+    max_width: i32,
+    advance: impl Fn(char) -> f32,
+) -> Vec<usize> {
+    let mut starts = vec![0];
+    if max_width > 0 {
+        wrap_paragraph(paragraph, max_width as f32, &advance, &mut starts);
+    }
+    starts
+}
+
+/// Find where the lines of one paragraph, which holds no `\n`, break, and add
+/// the start of each line after the first to `out`.
 ///
 /// A line's width is summed from its first character in the order the
 /// characters come, the way [`Font::measure`](crate::Font::measure) sums it, so
 /// a line found to fit here measures as fitting there too.
-fn wrap_paragraph<'t>(
-    paragraph: &'t str,
-    max: f32,
-    advance: &impl Fn(char) -> f32,
-    out: &mut Vec<&'t str>,
-) {
+fn wrap_paragraph(paragraph: &str, max: f32, advance: &impl Fn(char) -> f32, out: &mut Vec<usize>) {
     // The line being filled: where it starts, how wide it is up to the current
     // character, and whether it has anything but spaces in it yet.
     let mut start = 0;
@@ -95,7 +110,7 @@ fn wrap_paragraph<'t>(
                 } else {
                     i
                 };
-                out.push(paragraph[start..at].trim_end_matches(is_space));
+                out.push(at);
                 start = at;
                 width = paragraph[start..i].chars().map(advance).sum();
             }
@@ -105,7 +120,6 @@ fn wrap_paragraph<'t>(
         before = prev;
         prev = Some(ch);
     }
-    out.push(paragraph[start..].trim_end_matches(is_space));
 }
 
 /// Whether `ch` is a space a line may break after — any whitespace but the
@@ -229,6 +243,14 @@ mod tests {
     fn a_column_narrower_than_a_character_gets_one_per_line() {
         assert_eq!(mono("abc", 1), ["a", "b", "c"]);
         assert_eq!(wrap("ab", 1, |_| 3.0), ["a", "b"]);
+    }
+
+    #[test]
+    fn line_starts_keep_the_spaces_with_the_line_they_end() {
+        let starts = line_starts("aaa   bbb cc-dd", 6, |_| 1.0);
+        assert_eq!(starts, [0, 6, 10]);
+        assert_eq!(line_starts("ab", 0, |_| 1.0), [0]);
+        assert_eq!(line_starts("", 4, |_| 1.0), [0]);
     }
 
     #[test]

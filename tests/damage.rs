@@ -221,6 +221,44 @@ fn a_blinking_caret_in_the_editor_damages_only_its_line() {
     }
 }
 
+/// Wrapped, the caret's line is a line on screen, not a row of the text, and
+/// stands as far in as the editor's padding says.
+#[test]
+fn a_blinking_caret_in_wrapped_text_damages_its_line_on_screen() {
+    let paragraph = "the quick brown fox jumps over the lazy dog ".repeat(3);
+    let text = [paragraph.as_str(); 3].join("\n");
+    for scale in [1.0, 1.5, 2.0] {
+        let backend = backend(scale);
+        let editor = TextEditor::new(EDITOR)
+            .with_text(&text)
+            .with_word_wrap(true)
+            .with_frame(false)
+            .with_padding(6);
+        let mut root = Container::new(W, H).add(editor);
+        let mut frame = backend.render(&mut root);
+        backend.dispatch(&mut root, &down(at(EDITOR)));
+        backend.dispatch(&mut root, &up(at(EDITOR)));
+        backend.dispatch(&mut root, &key(NamedKey::PageUp));
+        // Down the lines on screen of the first paragraph, into the third
+        // one of them.
+        for _ in 0..3 {
+            backend.dispatch(&mut root, &key(NamedKey::Down));
+        }
+        backend.repaint(&mut root, &mut frame, &Damage::FULL);
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(560));
+            let damage = backend.dispatch(&mut root, &Event::Tick).damage;
+            let [line] = damage.rects() else {
+                panic!("one line, not {damage:?}");
+            };
+            assert_eq!(line.y, EDITOR.y + 6 + 3 * 14, "{line:?}");
+            backend.repaint(&mut root, &mut frame, &damage);
+            let fresh = backend.render(&mut root);
+            assert_eq!(first_difference(&frame, &fresh), None, "at {scale}x");
+        }
+    }
+}
+
 #[test]
 fn a_blinking_caret_damages_only_its_field() {
     let backend = backend(1.0);

@@ -1695,14 +1695,14 @@ A minimal multi-line text editor: sunken white field, monospace text,
 vertical cursor, selection, cut/copy/paste against the OS clipboard,
 undo/redo, and a built-in vertical scrollbar pinned to the right edge.
 Only the visible rows are drawn each paint, so large files stay cheap.
-Designed for system-utility editors (Notepad-style); word wrap comes
-later.
+Designed for system-utility editors (Notepad-style), with word wrap and
+a field that can be stripped down to bare text for notes.
 
-Lines are not wrapped. One that is wider than the field is clipped at
-its edge, and the view scrolls sideways to keep the caret in sight — as
-it moves, as text is typed, and as a selection is dragged past the edge.
-A trackpad's sideways scroll moves the view too. For a scrollbar along
-the bottom, ask for one:
+By default lines are not wrapped. One that is wider than the field is
+clipped at its edge, and the view scrolls sideways to keep the caret in
+sight — as it moves, as text is typed, and as a selection is dragged
+past the edge. A trackpad's sideways scroll moves the view too. For a
+scrollbar along the bottom, ask for one:
 
 ```rust
 let editor = TextEditor::new(rect).with_horizontal_scrollbar(true);
@@ -1710,6 +1710,71 @@ let editor = TextEditor::new(rect).with_horizontal_scrollbar(true);
 
 It appears whether or not the text needs it, as the vertical one does,
 with a blank square in the corner where the two meet.
+
+`with_word_wrap(true)` (or `set_word_wrap`) wraps lines instead, at the
+width of the text area — left of the vertical scrollbar, if there is
+one. A line breaks where `Painter::wrap_text_styled` would break it:
+after the spaces between two words, which hang past the edge, after a
+hyphen or dash joining two words, and inside a word too long for a line
+of its own, after a `/` or `\` if it has one. Nothing scrolls sideways
+then, so there is no horizontal scrollbar either. The lines on screen
+are what the editor moves by: ↑ / ↓ go to the line above or below,
+keeping the caret as far along as it was when they started, past
+shorter lines on the way; Home / End go to the start and end of the line
+the caret is on; Page Up / Down, the wheel and the vertical scrollbar
+count lines on screen. A click lands on the column under it on whichever
+line it hits. The text wraps again when the field changes width and,
+row by row, as it is edited.
+
+The field can be pared down for a window that is all text — a sticky
+note, say:
+
+```rust
+let note = TextEditor::new(rect)
+    .with_word_wrap(true)
+    .with_font_family(FontFamily::Sans)
+    .with_paper(Color::TRANSPARENT)
+    .with_text_color(Color::rgb(0x40, 0x30, 0x00))
+    .with_frame(false)
+    .with_vertical_scrollbar(false)
+    .with_padding(8);
+```
+
+- `with_font_family` sets the text in another family than
+  `FontFamily::Mono`; the caret and the selection go by each character's
+  own width, so a proportional face works as well.
+- `with_paper` fills the field with another color than the theme's
+  background. `Color::TRANSPARENT` fills it with nothing, so the parent's
+  background shows through. An opaque paper is tinted towards the
+  theme's `face` as the default one is — a touch when read-only, all the
+  way when disabled; one that isn't opaque is drawn as it is either way.
+- `with_text_color` draws the text, the caret and an input method's
+  composition in another color than the theme's. A selection keeps the
+  highlight colors, and a disabled editor its greyed text.
+- `with_frame(false)` leaves out the sunken bevel and border: nothing is
+  drawn around the text.
+- `with_padding` sets how far the text stands in from the field's edges,
+  on every side. The default is 4 px at the sides and 2 px at the top and
+  bottom, the frame's two pixels included.
+- `with_vertical_scrollbar(false)` leaves out the vertical scrollbar,
+  and the room it took; the wheel still scrolls the view, and the view
+  still follows the caret.
+
+Each has a `set_` twin for an editor already built.
+
+`on_change` hears about every edit the user makes: typing, Enter,
+Backspace and Delete, cut and paste, undo and redo — by the keyboard or
+the right-click menu — and what an input method commits. `set_text`
+doesn't call it, nor do `cut()`, `paste()`, `undo()` and the rest when
+the program calls them itself. `revision()` is a number that goes up with
+every change to the text, `set_text` included — keep the one you last
+saved at to tell whether there is anything new to save:
+
+```rust
+let editor = TextEditor::new(rect).on_change(|_editor, _ctx| {
+    // Schedule a save.
+});
+```
 
 ```rust
 let mut editor = TextEditor::new(Rect::new(4, 24, 512, 312))
@@ -1720,9 +1785,10 @@ let text: String = editor.text();
 ```
 
 The editor renders with the monospace font loaded by the runtime (see
-"Font handling"). The rest of the UI (menu labels, dialog text) keeps
-the proportional default — pick whichever family you want per call via
-`Painter::text` (sans) vs `Painter::text_styled(.., FontFamily::Mono, ..)`.
+"Font handling") unless `with_font_family` picks another. The rest of
+the UI (menu labels, dialog text) keeps the proportional default — pick
+whichever family you want per call via `Painter::text` (sans) vs
+`Painter::text_styled(.., FontFamily::Mono, ..)`.
 
 Editing operations:
 
@@ -1831,6 +1897,12 @@ click can be mapped to a column position without a `Painter` at event
 time — and the cache is keyed by row, so only rows currently on screen
 contribute work. The width of a whole line, which the horizontal scroll
 range is made of, is measured once and again only when the line changes.
+Wrapped text is laid out from the advance of each character, kept from
+the paints that measured them, so an edit wraps its rows at once,
+without a `Painter`; a row is laid out again only when it changes, or
+when the width or the font does. A character first met between two
+paints — typed or pasted — is taken as wide as the widest one measured
+until the next paint measures it.
 A scrollbar's canonical position is its own `value()`; the editor reads
 it (no duplicate state). Clicking focuses the widget; the cursor only
 renders while focused; the view follows the cursor automatically, down

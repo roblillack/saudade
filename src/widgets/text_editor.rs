@@ -67,6 +67,39 @@ enum MenuCommand {
     SelectAll,
 }
 
+/// What [`TextEditor::on_change`] is given to call.
+type ChangeHandler = Box<dyn FnMut(&mut TextEditor, &mut EventCtx)>;
+
+/// How a line is laid out when the editor wraps it: where each of the lines it
+/// takes on screen starts, and where the caret stands before each character.
+#[derive(Clone, Debug)]
+struct Wrapped {
+    /// The column each screen line starts at, the first of them 0. A screen
+    /// line runs up to where the next one starts, so the spaces a line broke
+    /// after are the end of the line above.
+    starts: Vec<usize>,
+    /// `widths[col]` is how far from the start of the line the caret at `col`
+    /// stands, as [`Painter::cumulative_widths`] has it.
+    widths: Vec<i32>,
+    /// Whether the advance of every character was known. Text typed or pasted
+    /// between two paints may hold one that isn't yet: it is guessed, and the
+    /// line laid out again at the next paint, which can measure it.
+    exact: bool,
+}
+
+/// One line on screen: the characters `start..end` of row `row` — without
+/// word wrap, all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Visual {
+    row: usize,
+    start: usize,
+    end: usize,
+    /// Whether this is the last line of its row. On any other the caret at
+    /// `end` belongs to the line below, unless it is upstream (see
+    /// [`TextEditor::upstream`]).
+    last: bool,
+}
+
 /// One step of the undo history: at `at`, `removed` gave way to `inserted`.
 #[derive(Debug)]
 struct Edit {
@@ -86,10 +119,21 @@ struct Edit {
 /// Paste, Delete, Select All — unless
 /// [`with_context_menu(false)`](Self::with_context_menu) turns it off.
 ///
-/// Lines are never wrapped. One wider than the field is clipped at its edge,
-/// and the view scrolls sideways to keep the caret in sight;
+/// Lines are not wrapped unless [`with_word_wrap`](Self::with_word_wrap) asks
+/// for it. One wider than the field is clipped at its edge, and the view
+/// scrolls sideways to keep the caret in sight;
 /// [`with_horizontal_scrollbar`](Self::with_horizontal_scrollbar) adds a
-/// scrollbar along the bottom to do the same by hand.
+/// scrollbar along the bottom to do the same by hand. Wrapped, a line wider
+/// than the field goes on over as many lines on screen as it takes, and
+/// everything that moves by lines — the arrows, Home and End, Page Up and
+/// Down, the wheel, the scrollbar — moves by those.
+///
+/// The field's look can be taken apart for a window that is all text, like a
+/// sticky note: [`with_paper`](Self::with_paper),
+/// [`with_text_color`](Self::with_text_color),
+/// [`with_font_family`](Self::with_font_family),
+/// [`with_frame`](Self::with_frame) and
+/// [`with_vertical_scrollbar`](Self::with_vertical_scrollbar).
 ///
 /// Only the visible rows are drawn on each paint, and a line is measured once
 /// until it changes — text that's scrolled out of view contributes no work to
@@ -98,8 +142,29 @@ struct Edit {
 pub struct TextEditor {
     rect: Rect,
     font_size: f32,
+    font_family: FontFamily,
+    /// What the field is filled with; `None` for the theme's background.
+    paper: Option<Color>,
+    /// What the text is drawn in; `None` for the theme's text color.
+    text_color: Option<Color>,
+    /// Whether the field has its sunken frame.
+    frame: bool,
+    /// How far the text stands in from the field's edges, sideways and
+    /// downwards. A frame's two pixels are part of it.
+    padding: (i32, i32),
     lines: Vec<String>,
     cursor: Pos,
+    /// Whether the caret, standing where one line on screen ends and the
+    /// next begins in a wrapped row, is at the end of the first rather than
+    /// the start of the second — where End and a click past the end of a line
+    /// put it. Both are the same column; only where the caret shows, and
+    /// where Up and Down go from, tell them apart.
+    upstream: bool,
+    /// How far into its line on screen the caret stood when Up or Down
+    /// started moving it, for the next one to keep to: a short line on the
+    /// way doesn't pull it to the left for good. With the caret and
+    /// `upstream` it was left at, so moving it any other way forgets it.
+    goal_x: Option<(Pos, bool, i32)>,
     selection_anchor: Option<Pos>,
     /// The user's edits, oldest first; [`undo`](Self::undo) takes the last.
     undo_stack: Vec<Edit>,
@@ -117,13 +182,18 @@ pub struct TextEditor {
     /// Per-visible-row cumulative pixel widths, keyed by absolute row index.
     /// `widths[col]` is the x-offset (in logical px) where the caret sits
     /// at character index `col`. Rebuilt every paint; only visible rows are
-    /// populated so big files stay cheap.
+    /// populated so big files stay cheap. Empty while the text wraps: wrapped
+    /// rows keep theirs in `wrapped`.
     cumulative_widths: HashMap<usize, Vec<i32>>,
     drag_active: bool,
     last_click: Option<(Instant, Point)>,
     click_count: u32,
+    #[cfg_attr(test, allow(dead_code))]
     clipboard: Option<arboard::Clipboard>,
+    /// The top line on screen, and the range of them. Kept whether or not it
+    /// is shown, as the horizontal one is.
     v_scrollbar: ScrollBar,
+    show_v_scrollbar: bool,
     /// How far the text is scrolled sideways, in pixels. Kept by a scrollbar
     /// whether or not one is shown, so both cases share the clamping and the
     /// wheel handling.
@@ -134,8 +204,28 @@ pub struct TextEditor {
     line_widths: Vec<Option<i32>>,
     /// The widest of `line_widths`, `None` when any of them changed.
     widest_line: Option<i32>,
-    /// The font size `line_widths` were measured at.
-    measured_font_size: f32,
+    /// The font size and family `line_widths` were measured in.
+    measured_font: (f32, FontFamily),
+    word_wrap: bool,
+    /// How each row is broken into lines on screen while the text wraps, one
+    /// entry per row; empty when it doesn't. Every entry is `Some` but while
+    /// [`sync_wrap`](Self::sync_wrap) is catching up with an edit.
+    wrapped: Vec<Option<Wrapped>>,
+    /// The first line on screen each row starts on, and one more entry for
+    /// the number of lines on screen in all. Empty when the text doesn't wrap.
+    first_visual: Vec<usize>,
+    /// The width `wrapped` was broken at.
+    wrap_width: i32,
+    /// Some entry of `wrapped` is `None`.
+    wrap_dirty: bool,
+    /// Some entry of `wrapped` isn't [exact](Wrapped::exact).
+    wrap_guessed: bool,
+    /// The advance of each character met so far, in the font below — what the
+    /// text is wrapped by, so that an edit can be wrapped at once, without a
+    /// painter to measure it.
+    advances: HashMap<char, f32>,
+    /// The font size, as bits, and the family `advances` were measured in.
+    advances_for: Option<(u32, FontFamily)>,
     /// Set when the caret may have left the view sideways. Where it stands in
     /// pixels takes the font to know, so the next paint does the scrolling.
     reveal_caret: bool,
@@ -161,6 +251,9 @@ pub struct TextEditor {
     /// How wide `preedit` was drawn, in logical pixels, at the last paint:
     /// the input method's area spans it.
     preedit_w: i32,
+    on_change: Option<ChangeHandler>,
+    /// Bumped by every change to the text. See [`revision`](Self::revision).
+    revision: u64,
     redraw: Redraw,
 }
 
@@ -175,8 +268,15 @@ impl TextEditor {
         Self {
             rect,
             font_size: 11.0,
+            font_family: FontFamily::Mono,
+            paper: None,
+            text_color: None,
+            frame: true,
+            padding: (PADDING_X, PADDING_Y),
             lines: vec![String::new()],
             cursor: (0, 0),
+            upstream: false,
+            goal_x: None,
             selection_anchor: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -193,11 +293,20 @@ impl TextEditor {
             click_count: 0,
             clipboard: None,
             v_scrollbar: scrolling(ScrollBar::vertical(Rect::new(0, 0, 0, 0)), rect),
+            show_v_scrollbar: true,
             h_scrollbar: scrolling(ScrollBar::horizontal(Rect::new(0, 0, 0, 0)), rect),
             show_h_scrollbar: false,
             line_widths: vec![None],
             widest_line: None,
-            measured_font_size: 0.0,
+            measured_font: (0.0, FontFamily::Mono),
+            word_wrap: false,
+            wrapped: Vec::new(),
+            first_visual: Vec::new(),
+            wrap_width: 0,
+            wrap_dirty: false,
+            wrap_guessed: false,
+            advances: HashMap::new(),
+            advances_for: None,
             reveal_caret: false,
             menu: ContextMenu::new(),
             context_menu: true,
@@ -208,6 +317,8 @@ impl TextEditor {
             preedit_cursor: None,
             preedit_w: 0,
             redraw: Redraw::new(),
+            on_change: None,
+            revision: 0,
         }
     }
 
@@ -235,6 +346,185 @@ impl TextEditor {
 
     pub fn rect(&self) -> Rect {
         self.rect
+    }
+
+    /// Set the text in another family than the monospace default — the
+    /// proportional [`FontFamily::Sans`], say, for prose rather than code.
+    /// The caret, the selection and a click all go by each character's own
+    /// width, so any family works.
+    pub fn with_font_family(mut self, family: FontFamily) -> Self {
+        self.set_font_family(family);
+        self
+    }
+
+    pub fn set_font_family(&mut self, family: FontFamily) {
+        if family != self.font_family {
+            self.font_family = family;
+            self.redraw.request();
+        }
+    }
+
+    /// Wrap lines wider than the field onto as many lines on screen as they
+    /// take, breaking them where [`Painter::wrap_text_styled`] would: after
+    /// the spaces between two words, which hang past the edge, or after a
+    /// hyphen or dash joining them, and inside a word too long for a line of
+    /// its own. Off by default.
+    ///
+    /// Wrapped, the text never scrolls sideways, so there is no horizontal
+    /// scrollbar even if [`with_horizontal_scrollbar`] asked for one. The
+    /// lines on screen are what Up and Down, Home and End, Page Up and Down,
+    /// the wheel and the vertical scrollbar move by; Home and End go to the
+    /// start and end of the one the caret is on, and Up and Down keep the
+    /// caret as far along the line as it was, past shorter lines on the way.
+    ///
+    /// [`with_horizontal_scrollbar`]: Self::with_horizontal_scrollbar
+    pub fn with_word_wrap(mut self, wrap: bool) -> Self {
+        self.set_word_wrap(wrap);
+        self
+    }
+
+    pub fn set_word_wrap(&mut self, wrap: bool) {
+        if wrap == self.word_wrap {
+            return;
+        }
+        // The top of the view goes from counting rows to counting lines on
+        // screen, or back: keep the same row there.
+        let top = self.visual(self.scroll_top()).row;
+        self.word_wrap = wrap;
+        self.wrapped.clear();
+        self.first_visual.clear();
+        self.wrap_guessed = false;
+        self.upstream = false;
+        self.goal_x = None;
+        self.h_scrollbar.set_value(0);
+        self.layout(self.rect);
+        self.set_scroll_top(self.first_visual_of(top));
+        self.redraw.request();
+    }
+
+    pub fn is_word_wrap(&self) -> bool {
+        self.word_wrap
+    }
+
+    /// Fill the field with `paper` instead of the theme's background — a
+    /// note's yellow, say. [`Color::TRANSPARENT`] fills it with nothing, so
+    /// whatever is behind the editor shows through; with
+    /// [`with_frame(false)`](Self::with_frame) too, the text is all there is
+    /// of it.
+    ///
+    /// An opaque paper is tinted towards the theme's `face` as the default
+    /// one is: a touch when [read-only](Self::set_read_only), all the way
+    /// when [disabled](Self::set_enabled). One that isn't opaque is drawn as
+    /// it is either way; the greyed text of a disabled editor still tells.
+    pub fn with_paper(mut self, paper: Color) -> Self {
+        self.set_paper(paper);
+        self
+    }
+
+    pub fn set_paper(&mut self, paper: Color) {
+        if self.paper != Some(paper) {
+            self.paper = Some(paper);
+            self.redraw.request();
+        }
+    }
+
+    /// Draw the text, the caret and an input method's composition in `color`
+    /// instead of the theme's text color. A selection keeps the theme's
+    /// highlight colors, and a disabled editor its greyed text.
+    pub fn with_text_color(mut self, color: Color) -> Self {
+        self.set_text_color(color);
+        self
+    }
+
+    pub fn set_text_color(&mut self, color: Color) {
+        if self.text_color != Some(color) {
+            self.text_color = Some(color);
+            self.redraw.request();
+        }
+    }
+
+    /// Whether the field has its sunken frame — a black border and a bevel
+    /// inside it. On by default. Without it nothing is drawn around the
+    /// text, which still stands [`padding`](Self::with_padding) in from the
+    /// edges.
+    pub fn with_frame(mut self, frame: bool) -> Self {
+        self.set_frame(frame);
+        self
+    }
+
+    pub fn set_frame(&mut self, frame: bool) {
+        if frame != self.frame {
+            self.frame = frame;
+            self.redraw.request();
+        }
+    }
+
+    /// How far the text stands in from the edges of the field, in logical
+    /// pixels, on every side. By default it is 4 at the sides and 2 at the
+    /// top and bottom, the frame's two pixels included: without a frame,
+    /// this is all the room around the text. The view shows whole lines
+    /// only, so what is left over at the bottom stays blank.
+    pub fn with_padding(mut self, padding: i32) -> Self {
+        self.set_padding(padding);
+        self
+    }
+
+    pub fn set_padding(&mut self, padding: i32) {
+        let padding = padding.max(0);
+        self.padding = (padding, padding);
+        self.layout(self.rect);
+        self.redraw.request();
+    }
+
+    /// Whether the vertical scrollbar is shown along the right edge. On by
+    /// default. Turned off, it takes no room and the text has the field's
+    /// whole width; the wheel still scrolls the view, and the view still
+    /// follows the caret.
+    pub fn with_vertical_scrollbar(mut self, show: bool) -> Self {
+        self.set_vertical_scrollbar(show);
+        self
+    }
+
+    pub fn set_vertical_scrollbar(&mut self, show: bool) {
+        self.show_v_scrollbar = show;
+        self.layout(self.rect);
+        self.redraw.request();
+    }
+
+    /// Call `handler` after each edit the user makes to the text: typing,
+    /// Enter, Backspace and Delete, cutting and pasting, undo and redo — by
+    /// the keyboard or the right-click menu — and text an input method
+    /// commits. Not for [`set_text`](Self::set_text), nor for anything the
+    /// program asks for itself through [`cut`](Self::cut),
+    /// [`paste`](Self::paste), [`undo`](Self::undo) and the like; it knows
+    /// about those, and [`revision`](Self::revision) counts them all.
+    ///
+    /// The handler gets the editor itself first, to change it with: a clone
+    /// of the `Rc` the tree holds it in can't be borrowed while its own
+    /// handler runs.
+    pub fn on_change<F>(mut self, handler: F) -> Self
+    where
+        F: FnMut(&mut TextEditor, &mut EventCtx) + 'static,
+    {
+        self.set_on_change(handler);
+        self
+    }
+
+    /// Install (or replace) the change handler after construction. See
+    /// [`on_change`](Self::on_change).
+    pub fn set_on_change<F>(&mut self, handler: F)
+    where
+        F: FnMut(&mut TextEditor, &mut EventCtx) + 'static,
+    {
+        self.on_change = Some(Box::new(handler));
+    }
+
+    /// A number that goes up whenever the text changes, by the user or by
+    /// [`set_text`](Self::set_text): compare it with one kept from before to
+    /// tell whether there is something new to save, without comparing the
+    /// text itself.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Pin the [`ModifierScheme`] the editing shortcuts (Copy, Cut, Paste,
@@ -324,6 +614,12 @@ impl TextEditor {
         self.layout(self.rect);
     }
 
+    /// Whether the horizontal scrollbar is there: asked for, and with
+    /// somewhere to scroll — wrapped text has nowhere.
+    fn h_scrollbar_shown(&self) -> bool {
+        self.show_h_scrollbar && !self.word_wrap
+    }
+
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.set_read_only(read_only);
         self
@@ -370,7 +666,14 @@ impl TextEditor {
         };
         self.line_widths = vec![None; self.lines.len()];
         self.widest_line = None;
+        if self.word_wrap {
+            self.wrapped = vec![None; self.lines.len()];
+            self.wrap_dirty = true;
+            self.sync_wrap(None);
+        }
+        self.revision += 1;
         self.cursor = (0, 0);
+        self.upstream = false;
         self.selection_anchor = None;
         self.v_scrollbar.set_value(0);
         self.h_scrollbar.set_value(0);
@@ -389,8 +692,8 @@ impl TextEditor {
     }
 
     /// The rectangle used to render text — everything except the column the
-    /// vertical scrollbar occupies on the right edge and the row the
-    /// horizontal one, if shown, occupies at the bottom.
+    /// vertical scrollbar, if shown, occupies on the right edge and the row
+    /// the horizontal one, if shown, occupies at the bottom.
     fn text_area(&self) -> Rect {
         // Where a scrollbar is present the field overlaps it by 1px so the
         // field's border lands on the scrollbar's own border line, collapsing
@@ -422,23 +725,30 @@ impl TextEditor {
         }
     }
 
-    /// Width of the room the text has between the field's paddings.
+    /// Width of the room the text has between the field's paddings — what
+    /// wrapped lines are broken to fit.
     fn view_width(&self) -> i32 {
-        (self.text_area().w - PADDING_X * 2).max(1)
+        (self.text_area().w - self.padding.0 * 2).max(1)
     }
 
     /// Measure the lines that changed since the last paint and size the
     /// horizontal scroll range to the widest line of all.
     fn sync_h_scrollbar(&mut self, painter: &Painter) {
-        if self.measured_font_size != self.font_size || self.line_widths.len() != self.lines.len() {
+        if self.word_wrap {
+            // Every line fits: nothing to scroll to.
+            self.h_scrollbar.set_range(self.view_width(), 0);
+            return;
+        }
+        let font = (self.font_size, self.font_family);
+        if self.measured_font != font || self.line_widths.len() != self.lines.len() {
             self.line_widths = vec![None; self.lines.len()];
             self.widest_line = None;
-            self.measured_font_size = self.font_size;
+            self.measured_font = font;
         }
-        let size = self.font_size;
+        let (size, family) = font;
         let line_width = |line: &str| {
             painter
-                .cumulative_widths(line, size, FontFamily::Mono, FontStyle::Regular)
+                .cumulative_widths(line, size, family, FontStyle::Regular)
                 .last()
                 .copied()
                 .unwrap_or(0)
@@ -473,6 +783,204 @@ impl TextEditor {
         }
     }
 
+    // ---------------------------------------------------------------- wrapping
+
+    /// Bring the word wrap up to date with the text, the field's width and
+    /// the font: the rows an edit left unwrapped, or all of them if the width
+    /// or the font changed. With a painter at hand, the characters in those
+    /// rows are measured first, and rows wrapped on a guess before are done
+    /// again. Does nothing while the text doesn't wrap.
+    fn sync_wrap(&mut self, painter: Option<&Painter>) {
+        if !self.word_wrap {
+            return;
+        }
+        let (size, family) = (self.font_size, self.font_family);
+        if let Some(painter) = painter
+            && self.advances_for != Some((size.to_bits(), family))
+        {
+            self.advances.clear();
+            self.advances_for = Some((size.to_bits(), family));
+            // What a keyboard types most, so typing between paints doesn't
+            // have to guess.
+            for ch in ' '..='~' {
+                let advance = painter.advance(ch, size, family, FontStyle::Regular);
+                self.advances.insert(ch, advance);
+            }
+            self.wrapped.clear();
+        }
+        let width = self.view_width();
+        if width != self.wrap_width || self.wrapped.len() != self.lines.len() {
+            self.wrap_width = width;
+            self.wrapped = vec![None; self.lines.len()];
+            self.wrap_dirty = true;
+        }
+        let remeasure = painter.is_some() && self.wrap_guessed;
+        if !self.wrap_dirty && !remeasure {
+            return;
+        }
+
+        // A character not measured yet is taken to be as wide as the widest
+        // one that was — a line may then break early, but not run past the
+        // edge — until the next paint measures it.
+        let guess = self.advances.values().copied().fold(0.0, f32::max);
+        let mut guessed = false;
+        for row in 0..self.lines.len() {
+            if let Some(wrapped) = &self.wrapped[row]
+                && (wrapped.exact || painter.is_none())
+            {
+                guessed |= !wrapped.exact;
+                continue;
+            }
+            let line = &self.lines[row];
+            if let Some(painter) = painter {
+                for ch in line.chars() {
+                    self.advances
+                        .entry(ch)
+                        .or_insert_with(|| painter.advance(ch, size, family, FontStyle::Regular));
+                }
+            }
+            let wrapped = wrap_line(line, width, &self.advances, guess);
+            guessed |= !wrapped.exact;
+            self.wrapped[row] = Some(wrapped);
+        }
+        self.wrap_guessed = guessed;
+        self.wrap_dirty = false;
+
+        self.first_visual.clear();
+        let mut first = 0;
+        for wrapped in self.wrapped.iter().flatten() {
+            self.first_visual.push(first);
+            first += wrapped.starts.len();
+        }
+        self.first_visual.push(first);
+    }
+
+    /// The columns the lines on screen of `row` start at: just 0 unless the
+    /// text wraps.
+    fn starts(&self, row: usize) -> &[usize] {
+        match self.wrapped.get(row) {
+            Some(Some(wrapped)) => &wrapped.starts,
+            _ => &[0],
+        }
+    }
+
+    /// Where the caret stands before each character of `row`, as far as the
+    /// editor knows: wrapped, from the advances it wraps by; otherwise as the
+    /// last paint measured the rows it showed, and just `[0]` for another.
+    fn row_widths(&self, row: usize) -> &[i32] {
+        match self.wrapped.get(row) {
+            Some(Some(wrapped)) => &wrapped.widths,
+            _ => self.cumulative_widths.get(&row).map_or(&[0], Vec::as_slice),
+        }
+    }
+
+    /// How many lines the text takes on screen: one per row unless it wraps.
+    fn visual_count(&self) -> usize {
+        self.first_visual
+            .last()
+            .copied()
+            .unwrap_or(self.lines.len())
+    }
+
+    /// The line on screen `row` starts on.
+    fn first_visual_of(&self, row: usize) -> usize {
+        self.first_visual.get(row).copied().unwrap_or(row)
+    }
+
+    /// Line `v` on screen, counted from the top of the text, or the last one
+    /// if there are fewer.
+    fn visual(&self, v: usize) -> Visual {
+        let last_row = self.lines.len() - 1;
+        let row = if self.first_visual.is_empty() {
+            v.min(last_row)
+        } else {
+            let after = self.first_visual.partition_point(|&first| first <= v);
+            after.saturating_sub(1).min(last_row)
+        };
+        let starts = self.starts(row);
+        let k = (v - self.first_visual_of(row).min(v)).min(starts.len() - 1);
+        let last = k + 1 == starts.len();
+        let end = if last {
+            self.lines[row].chars().count()
+        } else {
+            starts[k + 1]
+        };
+        Visual {
+            row,
+            start: starts[k],
+            end,
+            last,
+        }
+    }
+
+    /// The line on screen the caret at `pos` is on — the line above when it
+    /// is `upstream` at the start of one.
+    fn visual_of(&self, (row, col): Pos, upstream: bool) -> usize {
+        let starts = self.starts(row);
+        let mut k = starts
+            .partition_point(|&start| start <= col)
+            .saturating_sub(1);
+        if upstream && k > 0 && starts[k] == col {
+            k -= 1;
+        }
+        self.first_visual_of(row) + k
+    }
+
+    fn caret_visual(&self) -> usize {
+        self.visual_of(self.cursor, self.upstream)
+    }
+
+    /// How far into its line on screen the caret stands, in logical pixels.
+    fn caret_x(&self) -> i32 {
+        let line = self.visual(self.caret_visual());
+        let widths = self.row_widths(line.row);
+        x_at(widths, self.cursor.1) - x_at(widths, line.start)
+    }
+
+    /// The column on `line` nearest to `x` pixels into it, and whether the
+    /// caret there is upstream: past the end of a line that isn't the last
+    /// of its row, it is.
+    fn col_at_x(&self, line: Visual, x: i32) -> (usize, bool) {
+        let widths = self.row_widths(line.row);
+        let base = x_at(widths, line.start);
+        let last = line.end.min(widths.len().saturating_sub(1)).max(line.start);
+        let mut best_col = line.start;
+        let mut best_delta = i32::MAX;
+        for col in line.start..=last {
+            let delta = (x_at(widths, col) - base - x).abs();
+            if delta < best_delta {
+                best_delta = delta;
+                best_col = col;
+            }
+        }
+        (best_col, best_col == line.end && !line.last)
+    }
+
+    /// The text of `line`.
+    fn segment(&self, line: Visual) -> &str {
+        let text = &self.lines[line.row];
+        &text[char_to_byte(text, line.start)..char_to_byte(text, line.end)]
+    }
+
+    /// Move the caret `delta` lines on screen up (negative) or down, as far
+    /// along the line as it stood when the run of Up and Down began.
+    fn move_visual(&mut self, delta: isize) {
+        let x = match self.goal_x {
+            Some((pos, upstream, x)) if pos == self.cursor && upstream == self.upstream => x,
+            _ => self.caret_x(),
+        };
+        let from = self.caret_visual();
+        let last = self.visual_count().saturating_sub(1);
+        let to = from.saturating_add_signed(delta).min(last);
+        if to != from {
+            let line = self.visual(to);
+            let (col, upstream) = self.col_at_x(line, x);
+            self.cursor = (line.row, col);
+            self.upstream = upstream;
+        }
+        self.goal_x = Some((self.cursor, self.upstream, x));
+    }
+
     // ---------------------------------------------------------------- selection
 
     pub fn select_all(&mut self) {
@@ -484,6 +992,7 @@ impl TextEditor {
         let last_row = self.lines.len() - 1;
         let last_col = self.lines[last_row].chars().count();
         self.cursor = (last_row, last_col);
+        self.upstream = false;
     }
 
     /// `true` if any text is selected — what an Edit menu greys its Cut, Copy
@@ -594,6 +1103,7 @@ impl TextEditor {
         self.show_caret();
     }
 
+    #[cfg(not(test))]
     fn clipboard(&mut self) -> Option<&mut arboard::Clipboard> {
         if self.clipboard.is_none() {
             self.clipboard = arboard::Clipboard::new().ok();
@@ -601,25 +1111,42 @@ impl TextEditor {
         self.clipboard.as_mut()
     }
 
+    #[cfg(not(test))]
     fn clipboard_set(&mut self, text: &str) {
         if let Some(cb) = self.clipboard() {
             let _ = cb.set_text(text.to_owned());
         }
     }
 
+    #[cfg(not(test))]
     fn clipboard_get(&mut self) -> Option<String> {
         self.clipboard().and_then(|cb| cb.get_text().ok())
     }
 
+    /// Tests cut and paste through a clipboard of their own thread's, not
+    /// the one of the desktop they run on.
+    #[cfg(test)]
+    fn clipboard_set(&mut self, text: &str) {
+        tests::CLIPBOARD.set(Some(text.to_owned()));
+    }
+
+    #[cfg(test)]
+    fn clipboard_get(&mut self) -> Option<String> {
+        tests::CLIPBOARD.with_borrow(Clone::clone)
+    }
+
     // ---------------------------------------------------------------- scrolling
 
+    /// How many lines fit in the view — lines on screen, which are rows
+    /// unless the text wraps.
     fn visible_rows(&self) -> i32 {
-        ((self.text_area().h - PADDING_Y * 2) / LINE_HEIGHT).max(1)
+        ((self.text_area().h - self.padding.1 * 2) / LINE_HEIGHT).max(1)
     }
 
     fn sync_scrollbar(&mut self) {
+        self.sync_wrap(None);
         let visible = self.visible_rows();
-        let max_scroll = (self.lines.len() as i32 - visible).max(0);
+        let max_scroll = (self.visual_count() as i32 - visible).max(0);
         self.v_scrollbar.set_range(visible, max_scroll);
     }
 
@@ -628,10 +1155,11 @@ impl TextEditor {
         self.sync_scrollbar();
         let visible = self.visible_rows() as usize;
         let mut top = self.scroll_top();
-        if self.cursor.0 < top {
-            top = self.cursor.0;
-        } else if self.cursor.0 >= top + visible {
-            top = self.cursor.0 + 1 - visible;
+        let caret = self.caret_visual();
+        if caret < top {
+            top = caret;
+        } else if caret >= top + visible {
+            top = caret + 1 - visible;
         }
         self.set_scroll_top(top);
     }
@@ -715,6 +1243,7 @@ impl TextEditor {
 
     fn set_caret(&mut self, caret: Caret) {
         self.cursor = caret.cursor;
+        self.upstream = false;
         self.selection_anchor = caret.anchor;
     }
 
@@ -739,7 +1268,18 @@ impl TextEditor {
                 .splice(start.0..=end.0, std::iter::repeat_n(None, lines.len()));
         }
         self.widest_line = None;
+        // Wrapped, they are wrapped right away — the caret has to know which
+        // line on screen it is on before the next paint.
+        if self.wrapped.len() == self.lines.len() {
+            self.wrapped
+                .splice(start.0..=end.0, std::iter::repeat_n(None, lines.len()));
+            self.wrap_dirty = true;
+        }
         self.lines.splice(start.0..=end.0, lines);
+        self.sync_wrap(None);
+        if removed != text {
+            self.revision += 1;
+        }
         removed
     }
 
@@ -749,6 +1289,7 @@ impl TextEditor {
         let before = self.caret();
         let removed = self.splice(start, end, text);
         self.cursor = end_of(start, text);
+        self.upstream = false;
         self.selection_anchor = None;
         if removed.is_empty() && text.is_empty() {
             return;
@@ -893,6 +1434,7 @@ impl TextEditor {
     }
 
     fn move_left(&mut self) {
+        self.upstream = false;
         if self.cursor.1 > 0 {
             self.cursor.1 -= 1;
         } else if self.cursor.0 > 0 {
@@ -902,6 +1444,7 @@ impl TextEditor {
     }
 
     fn move_right(&mut self) {
+        self.upstream = false;
         let line_len = self.lines[self.cursor.0].chars().count();
         if self.cursor.1 < line_len {
             self.cursor.1 += 1;
@@ -912,14 +1455,18 @@ impl TextEditor {
     }
 
     fn move_up(&mut self) {
-        if self.cursor.0 > 0 {
+        if self.word_wrap {
+            self.move_visual(-1);
+        } else if self.cursor.0 > 0 {
             self.cursor.0 -= 1;
             self.clamp_col();
         }
     }
 
     fn move_down(&mut self) {
-        if self.cursor.0 + 1 < self.lines.len() {
+        if self.word_wrap {
+            self.move_visual(1);
+        } else if self.cursor.0 + 1 < self.lines.len() {
             self.cursor.0 += 1;
             self.clamp_col();
         }
@@ -933,6 +1480,7 @@ impl TextEditor {
     /// At the start of a line this steps to the end of the previous line,
     /// mirroring a plain left-arrow's line wrap.
     fn move_word_left(&mut self) {
+        self.upstream = false;
         if self.cursor.1 == 0 {
             self.move_left();
             return;
@@ -949,6 +1497,7 @@ impl TextEditor {
     }
 
     fn move_word_right(&mut self) {
+        self.upstream = false;
         let chars: Vec<char> = self.lines[self.cursor.0].chars().collect();
         let n = chars.len();
         if self.cursor.1 >= n {
@@ -1018,26 +1567,38 @@ impl TextEditor {
         self.blink_on = true;
     }
 
+    /// To the start of the line — of the line on screen, when wrapped.
     fn move_home(&mut self) {
-        self.cursor.1 = 0;
+        self.cursor.1 = self.visual(self.caret_visual()).start;
+        self.upstream = false;
     }
 
+    /// To the end of the line — of the line on screen, when wrapped, where
+    /// the caret is upstream unless that is the end of the row.
     fn move_end(&mut self) {
-        self.cursor.1 = self.lines[self.cursor.0].chars().count();
+        let line = self.visual(self.caret_visual());
+        self.cursor.1 = line.end;
+        self.upstream = !line.last;
     }
 
     fn move_text_start(&mut self) {
         self.cursor = (0, 0);
+        self.upstream = false;
     }
 
     fn move_text_end(&mut self) {
         self.cursor.0 = self.lines.len().saturating_sub(1);
-        self.move_end();
+        self.cursor.1 = self.lines[self.cursor.0].chars().count();
+        self.upstream = false;
     }
 
     fn move_page(&mut self, delta_pages: i32) {
         let visible = self.visible_rows() as usize;
         let step = visible.saturating_sub(1).max(1);
+        if self.word_wrap {
+            self.move_visual(step as isize * delta_pages as isize);
+            return;
+        }
         let target = if delta_pages > 0 {
             (self.cursor.0 + step * delta_pages as usize).min(self.lines.len().saturating_sub(1))
         } else {
@@ -1052,28 +1613,16 @@ impl TextEditor {
             return;
         }
         let text = self.text_area();
-        let local_y = (pos.y - text.y - PADDING_Y).max(0);
-        let row_offset = (local_y / LINE_HEIGHT) as usize;
-        let row = (self.scroll_top() + row_offset).min(self.lines.len() - 1);
-        self.cursor.0 = row;
+        let (pad_x, pad_y) = self.padding;
+        let local_y = (pos.y - text.y - pad_y).max(0);
+        let offset = (local_y / LINE_HEIGHT) as usize;
+        let last = self.visual_count().saturating_sub(1);
+        let line = self.visual((self.scroll_top() + offset).min(last));
 
-        let text_x = text.x + PADDING_X - self.h_scrollbar.value();
-        let target = (pos.x - text_x).max(0);
-        let widths = self
-            .cumulative_widths
-            .get(&row)
-            .cloned()
-            .unwrap_or_else(|| vec![0]);
-        let mut best_col = 0;
-        let mut best_delta = i32::MAX;
-        for (col, w) in widths.iter().enumerate() {
-            let delta = (*w - target).abs();
-            if delta < best_delta {
-                best_delta = delta;
-                best_col = col;
-            }
-        }
-        self.cursor.1 = best_col;
+        let text_x = text.x + pad_x - self.h_scrollbar.value();
+        let (col, upstream) = self.col_at_x(line, (pos.x - text_x).max(0));
+        self.cursor = (line.row, col);
+        self.upstream = upstream;
     }
 
     // ---------------------------------------------------------------- input method
@@ -1090,18 +1639,12 @@ impl TextEditor {
     /// which measured the visible lines.
     fn ime_area(&self) -> Rect {
         let text = self.text_area();
-        let (row, col) = self.cursor;
-        let prefix_w = self
-            .cumulative_widths
-            .get(&row)
-            .and_then(|widths| widths.get(col))
-            .copied()
-            .unwrap_or(0);
-        let x = text.x + PADDING_X - self.h_scrollbar.value() + prefix_w;
+        let (pad_x, pad_y) = self.padding;
+        let x = text.x + pad_x - self.h_scrollbar.value() + self.caret_x();
         let x = x.clamp(text.x, (text.right() - 1).max(text.x));
-        let offset = row as i64 - self.scroll_top() as i64;
+        let offset = self.caret_visual() as i64 - self.scroll_top() as i64;
         let offset = offset.clamp(0, i64::from(self.visible_rows() - 1)) as i32;
-        let y = text.y + PADDING_Y + offset * LINE_HEIGHT;
+        let y = text.y + pad_y + offset * LINE_HEIGHT;
         let w = self.preedit_w.clamp(1, (text.right() - x).max(1));
         Rect::new(x, y, w, LINE_HEIGHT)
     }
@@ -1133,43 +1676,40 @@ impl TextEditor {
         }
     }
 
-    /// Paint row `row` with the composition in progress at the caret,
-    /// underlined — the part the input method highlights, if any, twice as
-    /// thick — and the caret where the input method has it, `caret` pixels
-    /// into the composition.
+    /// Paint `line`, the caret's line on screen, with the composition in
+    /// progress at the caret, underlined — the part the input method
+    /// highlights, if any, twice as thick — and the caret where the input
+    /// method has it, `caret` pixels into the composition. The composition
+    /// pushes the rest of the line along, past the edge if it must: the text
+    /// is wrapped again once it is committed.
     fn paint_composing(
         &self,
         painter: &mut Painter,
-        theme: &Theme,
-        (row, text_x, y): (usize, i32, i32),
+        ink: Color,
+        (line, text_x, y): (Visual, i32, i32),
         caret: Option<i32>,
     ) {
-        let line = &self.lines[row];
-        let (before, after) = line.split_at(char_to_byte(line, self.cursor.1));
-        let at = text_x
-            + self
-                .cumulative_widths
-                .get(&row)
-                .and_then(|widths| widths.get(self.cursor.1))
-                .copied()
-                .unwrap_or(0);
-        let mono = |painter: &mut Painter, x: i32, text: &str| {
+        let segment = self.segment(line);
+        let split = char_to_byte(segment, self.cursor.1 - line.start);
+        let (before, after) = segment.split_at(split);
+        let at = text_x + self.caret_x();
+        let draw = |painter: &mut Painter, x: i32, text: &str| {
             painter.text_styled(
                 x,
                 y,
                 text,
                 self.font_size,
-                theme.text,
-                FontFamily::Mono,
+                ink,
+                self.font_family,
                 FontStyle::Regular,
             );
         };
-        mono(painter, text_x, before);
-        mono(painter, at, &self.preedit);
-        mono(painter, at + self.preedit_w, after);
+        draw(painter, text_x, before);
+        draw(painter, at, &self.preedit);
+        draw(painter, at + self.preedit_w, after);
 
         let underline_y = y + LINE_HEIGHT - 1;
-        painter.h_line(at, underline_y, self.preedit_w, theme.text);
+        painter.h_line(at, underline_y, self.preedit_w, ink);
         match (self.preedit_cursor, caret) {
             (Some((start, end)), _) if start < end => {
                 let measure = |i| {
@@ -1177,18 +1717,33 @@ impl TextEditor {
                         .measure_text_styled(
                             prefix(&self.preedit, i),
                             self.font_size,
-                            FontFamily::Mono,
+                            self.font_family,
                             FontStyle::Regular,
                         )
                         .w
                 };
                 let (x0, x1) = (measure(start), measure(end));
-                painter.h_line(at + x0, underline_y - 1, x1 - x0, theme.text);
+                painter.h_line(at + x0, underline_y - 1, x1 - x0, ink);
             }
             (_, Some(caret)) if self.blink_on => {
-                painter.v_line(at + caret, y, LINE_HEIGHT, theme.text);
+                painter.v_line(at + caret, y, LINE_HEIGHT, ink);
             }
             _ => {}
+        }
+    }
+
+    /// What the field is filled with: the paper, tinted towards the face for
+    /// a disabled or read-only editor if it is opaque.
+    fn field_color(&self, theme: &Theme) -> Color {
+        let paper = self.paper.unwrap_or(theme.background);
+        if paper.alpha() < 0xFF {
+            paper
+        } else if !self.enabled {
+            theme.face
+        } else if self.read_only {
+            paper.mix(theme.face, READ_ONLY_TINT)
+        } else {
+            paper
         }
     }
 }
@@ -1204,49 +1759,52 @@ impl Widget for TextEditor {
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         painter.track(&self.redraw, self.paint_bounds());
+        self.sync_wrap(Some(painter));
         self.sync_scrollbar();
         let text = self.text_area();
+        let (pad_x, pad_y) = self.padding;
 
         // Sunken field with 1-px outer border around the whole widget (text
-        // area + scrollbar live inside) — the background when live, the face
-        // when disabled, and a touch of the face when read-only.
-        let field_bg = if !self.enabled {
-            theme.face
-        } else if self.read_only {
-            theme.background.mix(theme.face, READ_ONLY_TINT)
-        } else {
-            theme.background
-        };
-        painter.fill_rect(text, field_bg);
+        // area + scrollbar live inside) — the paper when live, the face when
+        // disabled, and a touch of the face when read-only. A paper that
+        // isn't opaque lets what is behind the editor show, and one that is
+        // clear needn't be drawn at all.
+        let paper = self.field_color(theme);
+        if paper.alpha() > 0 {
+            painter.fill_rect(text, paper);
+        }
         // The bevel + border self-manage the crisp physical-pixel pass at
         // fractional scales; an edge that sits on a scrollbar's own border
         // (see `text_area`) is merged — the field's line lands on the very
         // device pixels the scrollbar's line occupies.
         let merged = self.merged_edges();
-        painter.sunken_bevel_merged(text, merged, theme.highlight, theme.shadow);
-        painter.stroke_rect_merged(text, merged, theme.border);
+        if self.frame {
+            painter.sunken_bevel_merged(text, merged, theme.highlight, theme.shadow);
+            painter.stroke_rect_merged(text, merged, theme.border);
+        }
+        let ink = self.text_color.unwrap_or(theme.text);
 
-        let text_y0 = text.y + PADDING_Y;
+        let text_y0 = text.y + pad_y;
         let visible = self.visible_rows() as usize;
         let scroll_top = self.scroll_top();
+        let shown = scroll_top..(scroll_top + visible).min(self.visual_count());
 
         // Rebuild cumulative caret offsets only for visible rows. Each row is a
         // single O(n) pass over the font's cached per-glyph advances — not the
         // old O(n²) "remeasure every prefix" loop, which made a 500-column line
         // cost ~125k glyph lookups *per frame* and dominated scroll/resize.
+        // Wrapped rows keep theirs from when they were wrapped.
         self.cumulative_widths.clear();
-        for row_offset in 0..visible {
-            let row = scroll_top + row_offset;
-            if row >= self.lines.len() {
-                break;
+        if !self.word_wrap {
+            for row in shown.clone() {
+                let widths = painter.cumulative_widths(
+                    &self.lines[row],
+                    self.font_size,
+                    self.font_family,
+                    FontStyle::Regular,
+                );
+                self.cumulative_widths.insert(row, widths);
             }
-            let widths = painter.cumulative_widths(
-                &self.lines[row],
-                self.font_size,
-                FontFamily::Mono,
-                FontStyle::Regular,
-            );
-            self.cumulative_widths.insert(row, widths);
         }
 
         // A composition in progress goes in at the caret, pushing the rest of
@@ -1257,7 +1815,7 @@ impl Widget for TextEditor {
         if composing {
             let measure = |text: &str| {
                 painter
-                    .measure_text_styled(text, self.font_size, FontFamily::Mono, FontStyle::Regular)
+                    .measure_text_styled(text, self.font_size, self.font_family, FontStyle::Regular)
                     .w
             };
             self.preedit_w = measure(&self.preedit);
@@ -1269,16 +1827,22 @@ impl Widget for TextEditor {
         // Settle the horizontal scroll before anything is placed by it.
         self.sync_h_scrollbar(painter);
         if std::mem::take(&mut self.reveal_caret)
+            && !self.word_wrap
             && let Some(widths) = self.cumulative_widths.get(&self.cursor.0)
         {
             let caret = widths.get(self.cursor.1).or(widths.last()).copied();
             let in_preedit = preedit_caret.unwrap_or(self.preedit_w);
             self.reveal_caret_x(caret.unwrap_or(0) + in_preedit);
         }
-        let text_x = text.x + PADDING_X - self.h_scrollbar.value();
+        let text_x = text.x + pad_x - self.h_scrollbar.value();
         // Text scrolled sideways stops at the bevel, not at the padding and
         // not, as a long line would otherwise, somewhere past the field.
-        let clip = painter.push_clip_frame(text, 2, merged);
+        // Without a frame it stops at the field's edge.
+        let clip = if self.frame {
+            painter.push_clip_frame(text, 2, merged)
+        } else {
+            painter.push_clip(text)
+        };
 
         // The composition replaces the selection when it is committed, so the
         // selection isn't drawn in the meantime.
@@ -1287,49 +1851,45 @@ impl Widget for TextEditor {
         } else {
             self.selection_range()
         };
-        for row_offset in 0..visible {
-            let row = scroll_top + row_offset;
-            if row >= self.lines.len() {
-                break;
-            }
-            let y = text_y0 + row_offset as i32 * LINE_HEIGHT;
-            if composing && row == self.cursor.0 {
-                self.paint_composing(painter, theme, (row, text_x, y), preedit_caret);
+        let caret_line = self.caret_visual();
+        for v in shown.clone() {
+            let line = self.visual(v);
+            let y = text_y0 + (v - scroll_top) as i32 * LINE_HEIGHT;
+            if composing && v == caret_line {
+                self.paint_composing(painter, ink, (line, text_x, y), preedit_caret);
             } else if self.enabled {
-                self.paint_line(painter, theme, row, text_x, y, selection);
+                self.paint_line(painter, theme, ink, line, (text_x, y), selection);
             } else {
                 // Disabled: plain greyed text, no selection band.
                 painter.text_styled(
                     text_x,
                     y,
-                    &self.lines[row],
+                    self.segment(line),
                     self.font_size,
                     theme.disabled_text,
-                    FontFamily::Mono,
+                    self.font_family,
                     FontStyle::Regular,
                 );
             }
         }
 
-        let (crow, ccol) = self.cursor;
         // A composition draws the caret where the input method has it.
-        if self.enabled && !composing && crow >= scroll_top && crow < scroll_top + visible {
-            let prefix_w = self
-                .cumulative_widths
-                .get(&crow)
-                .and_then(|widths| widths.get(ccol))
-                .copied()
-                .unwrap_or(0);
-            let cx = text_x + prefix_w;
-            let cy = text_y0 + (crow - scroll_top) as i32 * LINE_HEIGHT;
+        if self.enabled && !composing && shown.contains(&caret_line) {
+            let mut cx = text_x + self.caret_x();
+            if self.word_wrap {
+                // The spaces a wrapped line broke after hang past the edge;
+                // a caret after them waits at it.
+                cx = cx.min(text.right() - pad_x);
+            }
+            let cy = text_y0 + (caret_line - scroll_top) as i32 * LINE_HEIGHT;
             if self.focused {
                 if self.blink_on {
-                    painter.v_line(cx, cy, LINE_HEIGHT, theme.text);
+                    painter.v_line(cx, cy, LINE_HEIGHT, ink);
                 }
             } else if self.unfocused_caret {
                 // Unfocused: a small wedge at the bottom of the line marks
                 // where the caret would land if the user clicked back in.
-                draw_unfocused_caret(painter, cx, cy + LINE_HEIGHT - 2, theme.text);
+                draw_unfocused_caret(painter, cx, cy + LINE_HEIGHT - 2, ink);
             }
         }
         painter.restore_clip(clip);
@@ -1346,8 +1906,10 @@ impl Widget for TextEditor {
             painter.stroke_rect_merged(corner, merged, theme.border);
         }
         // Scrollbars last so they sit on top of the field's edges.
-        self.v_scrollbar.paint(painter, theme);
-        if self.show_h_scrollbar {
+        if self.show_v_scrollbar {
+            self.v_scrollbar.paint(painter, theme);
+        }
+        if self.h_scrollbar_shown() {
             self.h_scrollbar.paint(painter, theme);
         }
         // Nothing lands on the field here — this is where an open right-click
@@ -1363,7 +1925,16 @@ impl Widget for TextEditor {
         if !self.enabled {
             return;
         }
+        let revision = self.revision;
         self.handle(event, ctx);
+        if self.revision != revision
+            && let Some(mut handler) = self.on_change.take()
+        {
+            handler(self, ctx);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
+            ctx.note_handler_ran();
+        }
         // Focused and editable, the editor takes text — through the input
         // method, too — and says so on every event it gets, with where its
         // caret is now. Not while its right-click menu has the keyboard.
@@ -1429,22 +2000,27 @@ impl Widget for TextEditor {
             self.redraw.request_moved();
         }
         self.rect = bounds;
-        // Carve the rightmost column for the vertical scrollbar and, if it is
-        // shown, the bottom row for the horizontal one; the rest is the text
+        // Carve the rightmost column for the vertical scrollbar and the bottom
+        // row for the horizontal one, each if shown; the rest is the text
         // area. Where both are shown each stops a pixel into the corner square
         // between them, so its frame can share their end lines.
-        let across = if self.show_h_scrollbar {
+        let (show_v, show_h) = (self.show_v_scrollbar, self.h_scrollbar_shown());
+        let across = if show_v && show_h {
             SCROLLBAR_THICKNESS - 1
         } else {
             0
         };
-        self.v_scrollbar.set_rect(Rect::new(
-            bounds.right() - SCROLLBAR_THICKNESS,
-            bounds.y,
-            SCROLLBAR_THICKNESS,
-            bounds.h - across,
-        ));
-        self.h_scrollbar.set_rect(if self.show_h_scrollbar {
+        self.v_scrollbar.set_rect(if show_v {
+            Rect::new(
+                bounds.right() - SCROLLBAR_THICKNESS,
+                bounds.y,
+                SCROLLBAR_THICKNESS,
+                bounds.h - across,
+            )
+        } else {
+            Rect::new(0, 0, 0, 0)
+        });
+        self.h_scrollbar.set_rect(if show_h {
             Rect::new(
                 bounds.x,
                 bounds.bottom() - SCROLLBAR_THICKNESS,
@@ -1465,12 +2041,15 @@ impl Widget for TextEditor {
         // window's activation state changes, so forcing the cursor into view
         // here would yank a wheel-scrolled view back to the caret (line 0 for a
         // freshly opened file) the moment the window lost or regained focus.
+        // A new width wraps the text anew, though.
         self.sync_scrollbar();
     }
 }
 
 impl TextEditor {
     fn handle(&mut self, event: &Event, ctx: &mut EventCtx) {
+        // Where the caret goes takes the text's lines on screen as they are.
+        self.sync_wrap(None);
         // The open right-click menu owns the pointer and the keyboard.
         if self.menu.is_open() {
             self.menu.event(event, ctx);
@@ -1543,6 +2122,7 @@ impl TextEditor {
                         let (s, e) = self.word_bounds_at(row, self.cursor.1);
                         self.selection_anchor = Some((row, s));
                         self.cursor = (row, e);
+                        self.upstream = false;
                     }
                     _ => {
                         self.select_all();
@@ -1785,11 +2365,11 @@ impl TextEditor {
     /// is scrolled out of view.
     fn caret_line(&self) -> Option<Rect> {
         let text = self.text_area();
-        let row = self.cursor.0.checked_sub(self.scroll_top())?;
+        let row = self.caret_visual().checked_sub(self.scroll_top())?;
         if row >= self.visible_rows() as usize {
             return None;
         }
-        let y = text.y + PADDING_Y + row as i32 * LINE_HEIGHT;
+        let y = text.y + self.padding.1 + row as i32 * LINE_HEIGHT;
         let bottom = (y + LINE_HEIGHT).min(text.bottom());
         (bottom > y).then(|| Rect::new(text.x, y, text.w, bottom - y))
     }
@@ -1798,26 +2378,34 @@ impl TextEditor {
         &self,
         painter: &mut Painter,
         theme: &Theme,
-        row: usize,
-        text_x: i32,
-        y: i32,
+        ink: Color,
+        line: Visual,
+        (text_x, y): (i32, i32),
         selection: Option<((usize, usize), (usize, usize))>,
     ) {
-        let line = &self.lines[row];
-        let widths = self
-            .cumulative_widths
-            .get(&row)
-            .map(|v| v.as_slice())
-            .unwrap_or(&[]);
-        let total_chars = line.chars().count();
+        let Visual {
+            row, start, end, ..
+        } = line;
+        let text = self.segment(line);
+        let widths = self.row_widths(row);
+        // Where each column stands from the start of this line on screen.
+        let base = x_at(widths, start);
+        let x_of = |col: usize| x_at(widths, col) - base;
+        let total_chars = self.lines[row].chars().count();
 
-        let row_selection = selection.and_then(|(start, end)| {
-            if row < start.0 || row > end.0 {
+        let row_selection = selection.and_then(|(sel_start, sel_end)| {
+            if row < sel_start.0 || row > sel_end.0 {
                 return None;
             }
-            let s = if row == start.0 { start.1 } else { 0 };
-            let e = if row == end.0 { end.1 } else { total_chars };
-            if s == e { None } else { Some((s, e)) }
+            let s = if row == sel_start.0 { sel_start.1 } else { 0 };
+            let e = if row == sel_end.0 {
+                sel_end.1
+            } else {
+                total_chars
+            };
+            // Only what of it is on this line on screen.
+            let (s, e) = (s.max(start), e.min(end));
+            if s >= e { None } else { Some((s, e)) }
         });
         let row_selection = row_selection.filter(|_| self.focused || self.unfocused_selection);
 
@@ -1832,67 +2420,44 @@ impl TextEditor {
             (theme.face, theme.text)
         };
 
-        if let Some((s, e)) = row_selection {
-            let x0 = widths.get(s).copied().unwrap_or(0);
-            let x1 = widths
-                .get(e)
-                .copied()
-                .unwrap_or_else(|| widths.last().copied().unwrap_or(0));
-            let extra = if let Some((_start, end)) = selection {
-                if row < end.0 { 6 } else { 0 }
-            } else {
-                0
-            };
-            painter.fill_rect(
-                Rect::new(text_x + x0, y, x1 - x0 + extra, LINE_HEIGHT),
-                sel_bg,
+        let draw = |painter: &mut Painter, x: i32, text: &str, color: Color| {
+            painter.text_styled(
+                x,
+                y,
+                text,
+                self.font_size,
+                color,
+                self.font_family,
+                FontStyle::Regular,
             );
-        }
+        };
+        let Some((s, e)) = row_selection else {
+            draw(painter, text_x, text, ink);
+            return;
+        };
 
-        if let Some((s, e)) = row_selection {
-            let before: String = line.chars().take(s).collect();
-            let middle: String = line.chars().skip(s).take(e - s).collect();
-            let after: String = line.chars().skip(e).collect();
-            painter.text_styled(
-                text_x,
-                y,
-                &before,
-                self.font_size,
-                theme.text,
-                FontFamily::Mono,
-                FontStyle::Regular,
-            );
-            let middle_x = text_x + widths.get(s).copied().unwrap_or(0);
-            painter.text_styled(
-                middle_x,
-                y,
-                &middle,
-                self.font_size,
-                sel_text,
-                FontFamily::Mono,
-                FontStyle::Regular,
-            );
-            let after_x = text_x + widths.get(e).copied().unwrap_or(0);
-            painter.text_styled(
-                after_x,
-                y,
-                &after,
-                self.font_size,
-                theme.text,
-                FontFamily::Mono,
-                FontStyle::Regular,
-            );
+        let x0 = x_of(s);
+        let x1 = if e < widths.len() {
+            x_of(e)
         } else {
-            painter.text_styled(
-                text_x,
-                y,
-                line,
-                self.font_size,
-                theme.text,
-                FontFamily::Mono,
-                FontStyle::Regular,
-            );
-        }
+            widths.last().copied().unwrap_or(0) - base
+        };
+        // A selection that goes on past the end of the row shows a little of
+        // the line break it takes in.
+        let extra = match selection {
+            Some((_, sel_end)) if line.last && row < sel_end.0 => 6,
+            _ => 0,
+        };
+        painter.fill_rect(
+            Rect::new(text_x + x0, y, x1 - x0 + extra, LINE_HEIGHT),
+            sel_bg,
+        );
+
+        let (before, rest) = text.split_at(char_to_byte(text, s - start));
+        let (middle, after) = rest.split_at(char_to_byte(rest, e - s));
+        draw(painter, text_x, before, ink);
+        draw(painter, text_x + x_of(s), middle, sel_text);
+        draw(painter, text_x + x_of(e), after, ink);
     }
 }
 
@@ -1915,6 +2480,48 @@ fn prefix(text: &str, end: usize) -> &str {
     &text[..end]
 }
 
+/// How far into its row the caret at `col` stands, given the row's
+/// cumulative widths; 0 past what they cover.
+fn x_at(widths: &[i32], col: usize) -> i32 {
+    widths.get(col).copied().unwrap_or(0)
+}
+
+/// Lay `line` out for word wrap at `width`, with the advances measured so far
+/// and `guess` for a character that wasn't.
+fn wrap_line(line: &str, width: i32, advances: &HashMap<char, f32>, guess: f32) -> Wrapped {
+    let exact = Cell::new(true);
+    let advance = |ch: char| {
+        advances.get(&ch).copied().unwrap_or_else(|| {
+            exact.set(false);
+            guess
+        })
+    };
+    // Summed and rounded as `Font::cumulative_widths` does it, so a wrapped
+    // line puts its caret where an unwrapped one would.
+    let mut widths = Vec::with_capacity(line.len() + 1);
+    let mut sum = 0.0_f32;
+    widths.push(0);
+    for ch in line.chars() {
+        sum += advance(ch);
+        widths.push(sum.ceil() as i32);
+    }
+    // From the byte offsets the breaks come at to columns.
+    let (mut col, mut from) = (0, 0);
+    let starts = crate::wrap::line_starts(line, width, advance)
+        .into_iter()
+        .map(|byte| {
+            col += line[from..byte].chars().count();
+            from = byte;
+            col
+        })
+        .collect();
+    Wrapped {
+        starts,
+        widths,
+        exact: exact.get(),
+    }
+}
+
 fn char_to_byte(line: &str, char_idx: usize) -> usize {
     line.char_indices()
         .nth(char_idx)
@@ -1935,6 +2542,12 @@ fn draw_unfocused_caret(painter: &mut Painter, cx: i32, top_y: i32, color: Color
 mod tests {
     use super::*;
     use crate::event::Modifiers;
+    use std::cell::RefCell;
+
+    thread_local! {
+        /// The clipboard an editor under test cuts to and pastes from.
+        pub(super) static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
 
     fn dispatch(editor: &mut TextEditor, event: &Event) {
         let mut ctx = EventCtx::new();
@@ -2185,9 +2798,14 @@ mod tests {
     /// excluded from the published crate, so a test that needs them stands
     /// aside when they are not there rather than failing.
     fn backend() -> Option<crate::mock::MockBackend> {
+        backend_sized(200, 120)
+    }
+
+    /// The same, `w`×`h` — the size the editor is laid out at on each paint.
+    fn backend_sized(w: i32, h: i32) -> Option<crate::mock::MockBackend> {
         let mono = std::fs::read("tests/fonts/DejaVuSansMono.ttf").ok()?;
         let mono = crate::font::Font::from_sans_bytes(mono)?;
-        Some(crate::mock::MockBackend::new(200, 120).with_mono_font(mono))
+        Some(crate::mock::MockBackend::new(w, h).with_mono_font(mono))
     }
 
     fn wheel(editor: &mut TextEditor, delta_x: f32) {
@@ -2857,5 +3475,354 @@ mod tests {
         press(&mut editor, NamedKey::Backspace, false);
         type_text(&mut editor, "x");
         assert_eq!(editor.text(), "abxcd");
+    }
+
+    /// A focused editor that wraps its text at `cols` columns of the test
+    /// font, with no scrollbar to take room, painted once — and a backend
+    /// that paints it at that size.
+    fn wrapping(text: &str, cols: usize) -> Option<(TextEditor, crate::mock::MockBackend)> {
+        let mut probe = focused("").with_word_wrap(true);
+        backend()?.render(&mut probe);
+        let w = field_width(&probe, cols);
+        let backend = backend_sized(w, 120)?;
+        let mut editor = focused(text)
+            .with_word_wrap(true)
+            .with_vertical_scrollbar(false);
+        backend.render(&mut editor);
+        Some((editor, backend))
+    }
+
+    /// How wide a field without a scrollbar takes to fit `cols` columns.
+    fn field_width(editor: &TextEditor, cols: usize) -> i32 {
+        (editor.advances[&'0'] * cols as f32).ceil() as i32 + 2 * PADDING_X
+    }
+
+    /// The lines on screen, as text.
+    fn screen_lines(editor: &TextEditor) -> Vec<&str> {
+        (0..editor.visual_count())
+            .map(|v| editor.segment(editor.visual(v)))
+            .collect()
+    }
+
+    #[test]
+    fn word_wrap_breaks_after_the_spaces_at_the_fields_width() {
+        let Some((editor, _)) = wrapping("The quick brown fox jumps\nover", 10) else {
+            return;
+        };
+        assert_eq!(editor.starts(0), [0, 10, 20]);
+        assert_eq!(editor.starts(1), [0]);
+        assert_eq!(
+            screen_lines(&editor),
+            ["The quick ", "brown fox ", "jumps", "over"]
+        );
+        assert!(editor.wrapped.iter().flatten().all(|line| line.exact));
+        assert_eq!(editor.h_scrollbar.max(), 0, "nothing to scroll sideways");
+    }
+
+    #[test]
+    fn word_wrap_breaks_a_word_too_long_for_a_line() {
+        let Some((editor, _)) = wrapping("abcdefghijklmnopqrstuvwxy\na abcdefghijkl", 10) else {
+            return;
+        };
+        assert_eq!(
+            screen_lines(&editor),
+            [
+                "abcdefghij",
+                "klmnopqrst",
+                "uvwxy",
+                "a ",
+                "abcdefghij",
+                "kl"
+            ]
+        );
+    }
+
+    #[test]
+    fn up_and_down_go_by_lines_on_screen_and_keep_to_the_column() {
+        let Some((mut editor, _)) = wrapping("aaaa bbbb c dddd eeee\nshort", 10) else {
+            return;
+        };
+        assert_eq!(
+            screen_lines(&editor),
+            ["aaaa bbbb ", "c dddd ", "eeee", "short"]
+        );
+        for _ in 0..8 {
+            press(&mut editor, NamedKey::Right, false);
+        }
+        // "c dddd " is shorter than eight columns: the caret stops at its end,
+        // which is the end of the line on screen, not the start of the next.
+        press(&mut editor, NamedKey::Down, false);
+        assert_eq!(editor.cursor, (0, 17));
+        assert_eq!(editor.caret_visual(), 1);
+        press(&mut editor, NamedKey::Down, false);
+        assert_eq!(editor.cursor, (0, 21));
+        press(&mut editor, NamedKey::Down, false);
+        assert_eq!(editor.cursor, (1, 5), "on into the next row");
+        // Back up, to the column the run started at.
+        for expected in [(0, 21), (0, 17), (0, 8)] {
+            press(&mut editor, NamedKey::Up, false);
+            assert_eq!(editor.cursor, expected);
+        }
+        press(&mut editor, NamedKey::Up, false);
+        assert_eq!(editor.cursor, (0, 8), "nowhere above the first line");
+
+        // Moving any other way starts over from where the caret is.
+        press(&mut editor, NamedKey::Left, false);
+        press(&mut editor, NamedKey::Down, false);
+        press(&mut editor, NamedKey::Down, false);
+        assert_eq!(editor.cursor, (0, 21));
+        press(&mut editor, NamedKey::Up, false);
+        press(&mut editor, NamedKey::Up, false);
+        assert_eq!(editor.cursor, (0, 7));
+    }
+
+    #[test]
+    fn home_and_end_go_to_the_ends_of_the_line_on_screen() {
+        let Some((mut editor, _)) = wrapping("aaaa bbbb cccc dddd eeee ffff", 10) else {
+            return;
+        };
+        press(&mut editor, NamedKey::Down, false);
+        press(&mut editor, NamedKey::Right, false);
+        press(&mut editor, NamedKey::Right, false);
+        assert_eq!(editor.cursor, (0, 12));
+
+        // The end of the middle line is where the last one starts, but the
+        // caret stays on the middle one, after its space.
+        press(&mut editor, NamedKey::End, false);
+        assert_eq!(editor.cursor, (0, 20));
+        assert_eq!(editor.caret_visual(), 1);
+        assert_eq!(
+            editor.caret_x(),
+            editor.row_widths(0)[20] - editor.row_widths(0)[10]
+        );
+        press(&mut editor, NamedKey::Home, true);
+        assert_eq!(editor.cursor, (0, 10));
+        assert_eq!(editor.selected_text().as_deref(), Some("cccc dddd "));
+
+        press(&mut editor, NamedKey::Down, false);
+        press(&mut editor, NamedKey::End, false);
+        assert_eq!((editor.cursor, editor.caret_visual()), ((0, 29), 2));
+        press(&mut editor, NamedKey::Home, false);
+        assert_eq!(editor.cursor, (0, 20));
+    }
+
+    #[test]
+    fn a_click_on_a_wrapped_line_lands_in_its_column() {
+        let Some((mut editor, _)) = wrapping("aaaa bbbb cccc dddd", 10) else {
+            return;
+        };
+        let widths = editor.row_widths(0).to_vec();
+        let second = PADDING_Y + LINE_HEIGHT + 2;
+        click(&mut editor, PADDING_X + widths[13] - widths[10], second);
+        assert_eq!(editor.cursor, (0, 13));
+
+        // Past the end of the first line: at its end, on it.
+        let right = editor.rect.w - 1;
+        click(&mut editor, right, PADDING_Y + 2);
+        assert_eq!((editor.cursor, editor.caret_visual()), ((0, 10), 0));
+    }
+
+    #[test]
+    fn typing_a_word_over_the_edge_takes_the_caret_along() {
+        let Some((mut editor, backend)) = wrapping("", 10) else {
+            return;
+        };
+        type_text(&mut editor, "hello worl");
+        assert_eq!(screen_lines(&editor), ["hello worl"]);
+        type_text(&mut editor, "d");
+        // Wrapped at once, before any paint.
+        assert_eq!(screen_lines(&editor), ["hello ", "world"]);
+        let after_world = |editor: &TextEditor| {
+            let widths = editor.row_widths(0);
+            assert_eq!(editor.cursor, (0, 11));
+            assert_eq!(editor.caret_visual(), 1);
+            assert_eq!(editor.caret_x(), widths[11] - widths[6]);
+            let ime = editor.ime_area();
+            assert_eq!(
+                (ime.x, ime.y),
+                (PADDING_X + editor.caret_x(), PADDING_Y + LINE_HEIGHT)
+            );
+        };
+        after_world(&editor);
+        backend.render(&mut editor);
+        after_world(&editor);
+    }
+
+    #[test]
+    fn a_character_not_measured_yet_is_wrapped_again_once_painted() {
+        let Some((mut editor, backend)) = wrapping("", 10) else {
+            return;
+        };
+        type_text(&mut editor, "éééé ïïïïï ü");
+        assert!(editor.wrap_guessed);
+        assert_eq!(screen_lines(&editor), ["éééé ïïïïï ", "ü"]);
+        editor.select_all();
+        backend.render(&mut editor);
+        assert!(!editor.wrap_guessed);
+        assert_eq!(screen_lines(&editor), ["éééé ïïïïï ", "ü"]);
+        assert!(editor.row_widths(0)[1] > 0);
+    }
+
+    #[test]
+    fn the_scroll_range_counts_lines_on_screen() {
+        let row = "aaaa bbbb cccc dddd eeee";
+        let text = [row; 5].join("\n");
+        let Some((mut editor, _)) = wrapping(&text, 10) else {
+            return;
+        };
+        // Five rows of three lines each, eight of which fit in the view.
+        assert_eq!(editor.visual_count(), 15);
+        assert_eq!(editor.visible_rows(), 8);
+        assert_eq!(editor.v_scrollbar.max(), 7);
+
+        dispatch(
+            &mut editor,
+            &Event::Scroll {
+                pos: Point::new(10, 60),
+                delta_x: 0.0,
+                delta_y: 1000.0,
+            },
+        );
+        assert_eq!(editor.scroll_top(), 7);
+        assert_eq!(editor.cursor, (0, 0));
+
+        // The caret goes down a page of lines on screen, into the third row,
+        // and the view after it.
+        editor.set_scroll_top(0);
+        press(&mut editor, NamedKey::PageDown, false);
+        assert_eq!(editor.cursor, (2, 10));
+        press(&mut editor, NamedKey::PageDown, false);
+        assert_eq!(editor.cursor, (4, 20));
+        assert_eq!(editor.scroll_top(), 7);
+
+        // Unwrapped, the five rows fit.
+        editor.set_word_wrap(false);
+        assert_eq!(editor.v_scrollbar.max(), 0);
+    }
+
+    #[test]
+    fn a_new_width_wraps_the_text_anew() {
+        let Some((mut editor, _)) = wrapping("aaaa bbbb cccc dddd", 10) else {
+            return;
+        };
+        assert_eq!(editor.starts(0), [0, 10]);
+        editor.layout(Rect::new(0, 0, field_width(&editor, 20), 120));
+        assert_eq!(editor.starts(0), [0]);
+        assert_eq!(editor.visual_count(), 1);
+        editor.layout(Rect::new(0, 0, field_width(&editor, 5), 120));
+        assert_eq!(screen_lines(&editor), ["aaaa ", "bbbb ", "cccc ", "dddd"]);
+        // A scrollbar takes room from the text too.
+        editor.set_vertical_scrollbar(true);
+        assert!(editor.visual_count() > 4);
+    }
+
+    #[test]
+    fn on_change_hears_the_users_edits_but_not_set_text() {
+        let heard = Rc::new(Cell::new(0));
+        let mut editor = mac("").on_change({
+            let heard = heard.clone();
+            move |_, _| heard.set(heard.get() + 1)
+        });
+        let expect = |editor: &TextEditor, n: u32, what: &str| {
+            assert_eq!(heard.get(), n, "{what}");
+            editor.revision()
+        };
+
+        type_text(&mut editor, "ab");
+        let mut revision = expect(&editor, 2, "typing");
+        chord(&mut editor, Key::Char('a'), cmd(false));
+        chord(&mut editor, Key::Char('c'), cmd(false));
+        press(&mut editor, NamedKey::End, false);
+        press(&mut editor, NamedKey::Delete, false);
+        assert_eq!(expect(&editor, 2, "nothing changed"), revision);
+        chord(&mut editor, Key::Char('v'), cmd(false));
+        assert_eq!(editor.text(), "abab");
+        expect(&editor, 3, "paste");
+        chord(&mut editor, Key::Char('z'), cmd(false));
+        expect(&editor, 4, "undo");
+        chord(&mut editor, Key::Char('z'), cmd(true));
+        expect(&editor, 5, "redo");
+        press(&mut editor, NamedKey::Enter, false);
+        press(&mut editor, NamedKey::Backspace, false);
+        expect(&editor, 7, "Enter and Backspace");
+        dispatch(&mut editor, &Event::Ime(Ime::Commit("x".into())));
+        revision = expect(&editor, 8, "input method");
+
+        editor.set_text("new");
+        assert_eq!(expect(&editor, 8, "set_text"), revision + 1);
+
+        editor.select_all();
+        right_click(&mut editor, 50, 8);
+        pick(&mut editor, 'd');
+        assert_eq!(editor.text(), "");
+        expect(&editor, 9, "the right-click menu");
+    }
+
+    #[test]
+    fn without_frame_and_scrollbar_the_text_has_the_whole_field() {
+        let rect = Rect::new(0, 0, 200, 120);
+        let mut editor = TextEditor::new(rect)
+            .with_frame(false)
+            .with_vertical_scrollbar(false);
+        editor.layout(rect);
+        assert_eq!(editor.text_area(), rect);
+        assert_eq!(editor.v_scrollbar.rect().w, 0);
+        assert_eq!(editor.view_width(), 200 - 2 * PADDING_X);
+        editor.set_padding(0);
+        assert_eq!(editor.view_width(), 200);
+        assert_eq!(editor.visible_rows(), 120 / LINE_HEIGHT);
+
+        // A horizontal scrollbar has the bottom to itself.
+        editor.set_horizontal_scrollbar(true);
+        assert_eq!(editor.h_scrollbar.rect(), Rect::new(0, 104, 200, 16));
+        assert_eq!(editor.corner(), None);
+
+        // The wheel scrolls all the same.
+        let text: Vec<String> = (0..100).map(|n| format!("line {n}")).collect();
+        editor.set_text(&text.join("\n"));
+        editor.layout(rect);
+        dispatch(
+            &mut editor,
+            &Event::Scroll {
+                pos: Point::new(100, 60),
+                delta_x: 0.0,
+                delta_y: 3.0,
+            },
+        );
+        assert!(editor.scroll_top() > 0);
+    }
+
+    #[test]
+    fn a_clear_paper_without_a_frame_paints_nothing_behind_the_text() {
+        // No font, so the text itself draws nothing either.
+        let backend = crate::mock::MockBackend::new(200, 120);
+        let theme = Theme::default();
+        let new = || {
+            TextEditor::new(Rect::new(0, 0, 200, 120))
+                .with_text("abc")
+                .with_unfocused_caret(false)
+                .with_vertical_scrollbar(false)
+        };
+        let blank = |editor: &mut TextEditor| {
+            let snapshot = backend.render(editor);
+            snapshot.pixels().iter().all(|&px| px == theme.background.0)
+        };
+        let clear = || new().with_paper(Color::TRANSPARENT);
+        assert!(blank(&mut clear().with_frame(false)));
+        assert!(blank(&mut clear().with_frame(false).with_read_only(true)));
+        assert!(!blank(&mut clear()), "the frame shows");
+
+        let yellow = Color::rgb(0xFF, 0xF0, 0x80);
+        let all = |editor: &mut TextEditor, color: Color| {
+            let snapshot = backend.render(editor);
+            snapshot.pixels().iter().all(|&px| px == color.0)
+        };
+        assert!(all(&mut new().with_paper(yellow).with_frame(false), yellow));
+        let tint = yellow.mix(theme.face, READ_ONLY_TINT);
+        let read_only = &mut new()
+            .with_paper(yellow)
+            .with_frame(false)
+            .with_read_only(true);
+        assert!(all(read_only, tint));
     }
 }

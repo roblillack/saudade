@@ -12,6 +12,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `TextEditor` options for an editor that is all text, like a sticky note:
+  `with_word_wrap` wraps lines at the field's width, with the arrows,
+  Home / End, Page Up / Down, the wheel and the scrollbar going by the lines
+  on screen; `with_font_family` sets the text in another family than
+  monospace; `with_paper`, `with_text_color`, `with_frame(false)`,
+  `with_padding` and `with_vertical_scrollbar(false)` pare the field down to
+  bare text on whatever is behind it. Each has a `set_` twin. `on_change`
+  hears about every edit the user makes, and `revision()` counts every
+  change to the text, `set_text` included. (#144)
 - `Event::WindowFocus { focused }`, broadcast to every widget when the app
   gets the keyboard or loses it to another app or window — not when it
   passes between the app's own windows, a menu, a dialog. (#145)
