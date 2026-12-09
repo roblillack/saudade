@@ -222,16 +222,17 @@ pub(crate) fn run(app: App) {
     let surface = compositor.create_surface(&qh);
     // An overlay is a layer-shell surface where the compositor has layer shell,
     // and a borderless fullscreen toplevel where it hasn't (see `MainShell`).
-    let layer_shell = window_cfg
-        .overlay
-        .and_then(|_| LayerShell::bind(&globals, &qh).ok());
     let overlay = window_cfg.overlay;
-    let main = match (overlay, &layer_shell) {
-        (Some(stacking), Some(shell)) => {
-            let layer = match stacking {
-                Stacking::Below => Layer::Bottom,
-                Stacking::Above => Layer::Top,
-            };
+    // Only an overlay kept below or above the windows has a layer of its own;
+    // one that stacks like a window is a window.
+    let layer = match overlay {
+        Some(Stacking::Below) => Some(Layer::Bottom),
+        Some(Stacking::Above) => Some(Layer::Top),
+        Some(Stacking::Normal) | None => None,
+    };
+    let layer_shell = layer.and_then(|_| LayerShell::bind(&globals, &qh).ok());
+    let main = match (layer, &layer_shell) {
+        (Some(layer), Some(shell)) => {
             let ls = shell.create_layer_surface(&qh, surface, layer, Some(app_id.clone()), None);
             // All four edges and no size of our own: the compositor hands us
             // the output's usable area in the first configure.
@@ -255,10 +256,13 @@ pub(crate) fn run(app: App) {
             MainShell::Layer(ls)
         }
         _ => {
+            // An overlay toplevel asks for client-side decorations — and then
+            // draws none (see `Decor::never`): a compositor that decorates
+            // every window that doesn't ask would frame it otherwise.
             let window = xdg_shell.create_window(
                 surface,
                 if overlay.is_some() {
-                    WindowDecorations::None
+                    WindowDecorations::RequestClient
                 } else {
                     decorations
                 },
@@ -266,6 +270,12 @@ pub(crate) fn run(app: App) {
             );
             window.set_title(&window_cfg.title);
             window.set_app_id(app_id);
+            if overlay == Some(Stacking::Normal) {
+                // As big as the display less its panels, and otherwise a
+                // window like any other: raised when clicked, buried when
+                // another one is.
+                window.set_maximized();
+            }
             MainShell::Window(window)
         }
     };
@@ -293,9 +303,9 @@ pub(crate) fn run(app: App) {
     let initial_w = surface_units(window_cfg.inner_size().w, ui);
     let initial_h = surface_units(window_cfg.inner_size().h, ui);
 
-    // An overlay without layer shell covers the display the one way a
-    // toplevel can.
-    let fullscreen = window_cfg.fullscreen || overlay.is_some();
+    // An overlay kept below or above the windows, on a compositor without
+    // layer shell, covers the display the one way a toplevel can.
+    let fullscreen = window_cfg.fullscreen || (layer.is_some() && layer_shell.is_none());
     if fullscreen && let MainShell::Window(window) = &main {
         // Asked before the first commit, so the first configure already comes
         // at the display's size. (The size hints, sent below, leave a fixed
@@ -399,6 +409,7 @@ pub(crate) fn run(app: App) {
     };
     drop(conn);
 
+    state.decor.never = state.overlay;
     // The size hints, then the commit the compositor answers with the first
     // configure.
     state.apply_size_hints();
@@ -900,6 +911,8 @@ struct Decor {
     /// Whether we draw them: the compositor wants client-side decorations, and
     /// the window isn't fullscreen.
     on: bool,
+    /// Never draw them, whatever the compositor wants: an overlay has none.
+    never: bool,
     frame: WindowFrame,
     /// Whether the window has the focus, for the title bar's colors.
     active: bool,
@@ -928,6 +941,7 @@ impl Decor {
     fn new(frame: WindowFrame) -> Self {
         Self {
             on: false,
+            never: false,
             frame,
             active: true,
             docked: false,
@@ -945,7 +959,9 @@ impl Decor {
     /// moves anything the size hints depend on.
     fn configure(&mut self, configure: &WindowConfigure) -> bool {
         let was = (self.on, self.docked);
-        self.on = configure.decoration_mode == DecorationMode::Client && !configure.is_fullscreen();
+        self.on = !self.never
+            && configure.decoration_mode == DecorationMode::Client
+            && !configure.is_fullscreen();
         self.active = configure.is_activated();
         self.maximized = configure.is_maximized();
         self.docked = self.maximized || configure.state.intersects(WindowState::TILED);
@@ -1419,6 +1435,17 @@ impl State {
         self.relayout();
         self.needs_redraw = true;
         self.mark_popups_dirty();
+    }
+
+    /// The logical size of the display the window is on (the only one there
+    /// is, before it says), in surface units.
+    fn output_size(&self) -> Option<(u32, u32)> {
+        let output = self
+            .output
+            .clone()
+            .or_else(|| self.output_state.outputs().next())?;
+        let (w, h) = self.output_state.info(&output)?.logical_size?;
+        (w > 0 && h > 0).then_some((w as u32, h as u32))
     }
 
     /// Panel pixels the display the window is on fits to the inch, worked out
@@ -2017,7 +2044,10 @@ impl State {
     fn apply_size_hints(&mut self) -> bool {
         let extra = self.main_layout().extra;
         let grow = |(w, h): (u32, u32)| Some((w + extra.0, h + extra.1));
-        let hints = if self.resizable {
+        let hints = if self.overlay {
+            // The compositor's size to take, whatever it is.
+            (None, None)
+        } else if self.resizable {
             let min = self
                 .min_size
                 .map(|m| (surface_units(m.w, self.ui), surface_units(m.h, self.ui)))
@@ -2994,10 +3024,13 @@ impl WindowHandler for State {
                 )),
                 _ => None,
             };
-            // An overlay without layer shell is fullscreen for good, whatever
-            // the compositor makes of it.
-            let fullscreen = configure.is_fullscreen() || self.overlay;
-            let (w, h) = if fullscreen {
+            let fullscreen = configure.is_fullscreen();
+            let (w, h) = if self.overlay {
+                // An overlay is as big as the compositor makes it — the
+                // display, maximized or fullscreen — or, should it name no
+                // size, as big as the display it is on.
+                suggested.or_else(|| self.output_size()).unwrap_or(current)
+            } else if fullscreen {
                 // The compositor may also have fullscreened us on its own (a
                 // keybinding): remember where to come back to either way.
                 if self.windowed_size.is_none() {

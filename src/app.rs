@@ -85,6 +85,9 @@ pub struct WindowConfig {
 /// windows on the desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stacking {
+    /// Like any other window: raised above the others when it is clicked,
+    /// and covered by another window that is.
+    Normal,
     /// On the desktop: above the wallpaper and the desktop icons, below every
     /// application window — where sticky notes and desktop widgets live.
     Below,
@@ -235,9 +238,9 @@ impl WindowConfig {
         self.size.unwrap_or(Size::new(0, 0))
     }
 
-    /// Make the main window an overlay on the desktop: a layer of its own,
+    /// Make the main window an overlay on the desktop: a see-through window
     /// with no frame, no title bar and no background, covering the whole
-    /// display, at the given [`Stacking`]. Whatever the widget tree leaves
+    /// display, stacked as the given [`Stacking`] says. Whatever the widget tree leaves
     /// unpainted is see-through, and a click there goes to whatever is beneath
     /// — so a root that paints a few cards here and there puts just those cards
     /// on the desktop. Sticky notes, desktop widgets, a clock on the
@@ -246,7 +249,7 @@ impl WindowConfig {
     /// ```no_run
     /// # use saudade::*;
     /// # let root = Container::new(1, 1);
-    /// App::new(WindowConfig::new("Notes").overlay(Stacking::Below), root).run();
+    /// App::new(WindowConfig::new("Notes").overlay(Stacking::Normal), root).run();
     /// ```
     ///
     /// The root widget is laid out to the size of the display (less any panels
@@ -260,13 +263,16 @@ impl WindowConfig {
     /// alpha is zero: a widget that wants to stay clickable paints something
     /// there, however faint.
     ///
-    /// On Wayland the window is a `zwlr_layer_shell_v1` surface — in the
-    /// `bottom` layer for [`Stacking::Below`] and the `top` one for
-    /// [`Stacking::Above`] — that takes the keyboard when it is clicked. A
-    /// compositor without layer shell (GNOME's Mutter) gets a borderless,
-    /// fullscreen toplevel instead, which stacks like any other window. On
-    /// X11, Windows and macOS it is an undecorated, transparent window the
-    /// size of the primary display, kept below or above the others.
+    /// With [`Stacking::Normal`] it is a window among the others: clicking
+    /// what it paints raises it, focusing another window buries it. On
+    /// Wayland that is a maximized `xdg_toplevel` asking for client-side
+    /// decorations, and drawing none. For [`Stacking::Below`] and
+    /// [`Stacking::Above`] it is a `zwlr_layer_shell_v1` surface — in the
+    /// `bottom` or the `top` layer — that takes the keyboard when it is
+    /// clicked; a compositor without layer shell (GNOME's Mutter) gets a
+    /// borderless fullscreen toplevel instead. On X11, Windows and macOS it is
+    /// an undecorated, transparent window the size of the primary display, at
+    /// winit's normal, always-on-bottom or always-on-top level.
     pub fn overlay(mut self, stacking: Stacking) -> Self {
         self.overlay = Some(stacking);
         self
@@ -978,13 +984,14 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
             attrs = attrs.with_name(app_id, app_id);
         }
         // An overlay: no frame, see-through, over the whole primary display,
-        // and kept below (or above) every other window.
+        // and stacked like a window, or kept below or above every other one.
         if let Some(stacking) = self.window_config.overlay {
             attrs = attrs
                 .with_decorations(false)
                 .with_transparent(true)
                 .with_resizable(false)
                 .with_window_level(match stacking {
+                    Stacking::Normal => WindowLevel::Normal,
                     Stacking::Below => WindowLevel::AlwaysOnBottom,
                     Stacking::Above => WindowLevel::AlwaysOnTop,
                 });
@@ -993,8 +1000,10 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
                     .with_inner_size(monitor.size())
                     .with_position(monitor.position());
             }
+            // One kept out of the way of the windows is no window to switch
+            // to; one stacked among them is.
             #[cfg(windows)]
-            {
+            if stacking != Stacking::Normal {
                 use winit::platform::windows::WindowAttributesExtWindows;
                 attrs = attrs.with_skip_taskbar(true);
             }

@@ -12,12 +12,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
-- Overlay windows: `WindowConfig::overlay(Stacking::Below)` (or
-  `Stacking::Above`) makes the main window a borderless, see-through layer
-  over the whole display, for sticky notes and desktop widgets. Only what the
+- Overlay windows: `WindowConfig::overlay(Stacking::Normal)` (or
+  `Stacking::Below`, `Stacking::Above`) makes the main window a borderless,
+  see-through layer over the whole display, for sticky notes and desktop
+  widgets. A `Normal` one stacks like any window — on Wayland a maximized
+  toplevel without decorations — and the other two are kept under or over
+  the windows. Only what the
   widget tree paints shows, and a click anywhere its pixels are fully
-  transparent goes through to whatever is beneath. On Wayland it is a
-  `zwlr_layer_shell_v1` surface in the `bottom` or `top` layer that takes the
+  transparent goes through to whatever is beneath. On Wayland `Below` and
+  `Above` are a `zwlr_layer_shell_v1` surface in the `bottom` or `top` layer that takes the
   keyboard when clicked, with menus and dropdowns as `xdg_popup`s of it; a
   compositor without layer shell gets a borderless fullscreen toplevel. On
   X11, Windows and macOS it is an undecorated, transparent window over the

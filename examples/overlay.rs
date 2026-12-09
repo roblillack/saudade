@@ -6,8 +6,10 @@
 //! dragged about by holding the mouse down on them; Escape on one (or a right
 //! click) ends the program.
 //!
-//! Run with `-- --above` to put the layer above the other windows instead of
-//! just above the wallpaper.
+//! The layer stacks like a window: clicking a card raises all of them above
+//! the other windows, clicking another window puts that one on top. Run with
+//! `-- --below` to keep them on the desktop, under every window, or with
+//! `-- --above` to keep them over every window.
 
 use saudade::{
     App, Color, Event, EventCtx, Key, MouseButton, NamedKey, Painter, Point, Rect, Stacking, Theme,
@@ -17,8 +19,10 @@ use saudade::{
 fn main() {
     let stacking = if std::env::args().any(|a| a == "--above") {
         Stacking::Above
-    } else {
+    } else if std::env::args().any(|a| a == "--below") {
         Stacking::Below
+    } else {
+        Stacking::Normal
     };
     let root = Cards {
         bounds: Rect::new(0, 0, 1, 1),
