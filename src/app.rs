@@ -76,6 +76,21 @@ pub struct WindowConfig {
     /// Where to open the window — see [`with_position`](Self::with_position). `None`
     /// leaves it to the window manager.
     pub position: Option<Point>,
+    /// Make the window an overlay on the desktop rather than an application
+    /// window — see [`overlay`](Self::overlay). `None` for an ordinary window.
+    pub overlay: Option<Stacking>,
+}
+
+/// Where an [overlay](WindowConfig::overlay) window sits among the other
+/// windows on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stacking {
+    /// On the desktop: above the wallpaper and the desktop icons, below every
+    /// application window — where sticky notes and desktop widgets live.
+    Below,
+    /// Above the application windows (but below a fullscreen one, where the
+    /// platform keeps that distinction).
+    Above,
 }
 
 impl WindowConfig {
@@ -103,6 +118,7 @@ impl WindowConfig {
             fullscreen: false,
             app_id: None,
             position: None,
+            overlay: None,
         }
     }
 
@@ -217,6 +233,43 @@ impl WindowConfig {
     /// The size the window opens at, once [`App::run`] has settled it.
     pub(crate) fn inner_size(&self) -> Size {
         self.size.unwrap_or(Size::new(0, 0))
+    }
+
+    /// Make the main window an overlay on the desktop: a layer of its own,
+    /// with no frame, no title bar and no background, covering the whole
+    /// display, at the given [`Stacking`]. Whatever the widget tree leaves
+    /// unpainted is see-through, and a click there goes to whatever is beneath
+    /// — so a root that paints a few cards here and there puts just those cards
+    /// on the desktop. Sticky notes, desktop widgets, a clock on the
+    /// wallpaper.
+    ///
+    /// ```no_run
+    /// # use saudade::*;
+    /// # let root = Container::new(1, 1);
+    /// App::new(WindowConfig::new("Notes").overlay(Stacking::Below), root).run();
+    /// ```
+    ///
+    /// The root widget is laid out to the size of the display (less any panels
+    /// that reserve room for themselves), whatever
+    /// [`with_size`](Self::with_size), [`with_position`](Self::with_position),
+    /// [`with_resizable`](Self::with_resizable) and
+    /// [`with_fullscreen`](Self::with_fullscreen) say, and requests to resize
+    /// or fullscreen it are ignored. The window background pattern is not
+    /// drawn.
+    /// A pixel is see-through, and lets clicks through, exactly where its
+    /// alpha is zero: a widget that wants to stay clickable paints something
+    /// there, however faint.
+    ///
+    /// On Wayland the window is a `zwlr_layer_shell_v1` surface — in the
+    /// `bottom` layer for [`Stacking::Below`] and the `top` one for
+    /// [`Stacking::Above`] — that takes the keyboard when it is clicked. A
+    /// compositor without layer shell (GNOME's Mutter) gets a borderless,
+    /// fullscreen toplevel instead, which stacks like any other window. On
+    /// X11, Windows and macOS it is an undecorated, transparent window the
+    /// size of the primary display, kept below or above the others.
+    pub fn overlay(mut self, stacking: Stacking) -> Self {
+        self.overlay = Some(stacking);
+        self
     }
 }
 
@@ -512,6 +565,9 @@ struct AppHandler {
     main_id: Option<WindowId>,
     context: Option<softbuffer::Context<Rc<Window>>>,
     main_surface: Option<Surface>,
+    /// An overlay's input region as last given to X11, in physical pixels.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    input_region: Option<Vec<Rect>>,
     physical: PhysicalSize<u32>,
     /// Logical→physical scale factor: [`Window::scale_factor`], which the OS
     /// owns, times [`Self::ui_scale`], which follows from it. Refreshed when
@@ -833,6 +889,8 @@ impl AppHandler {
             main_id: None,
             context: None,
             main_surface: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            input_region: None,
             physical: PhysicalSize::new(0, 0),
             scale: 1.0,
             ui_scale: 1.0,
@@ -919,6 +977,28 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         if let Some(app_id) = &self.window_config.app_id {
             attrs = attrs.with_name(app_id, app_id);
         }
+        // An overlay: no frame, see-through, over the whole primary display,
+        // and kept below (or above) every other window.
+        if let Some(stacking) = self.window_config.overlay {
+            attrs = attrs
+                .with_decorations(false)
+                .with_transparent(true)
+                .with_resizable(false)
+                .with_window_level(match stacking {
+                    Stacking::Below => WindowLevel::AlwaysOnBottom,
+                    Stacking::Above => WindowLevel::AlwaysOnTop,
+                });
+            if let Some(monitor) = event_loop.primary_monitor() {
+                attrs = attrs
+                    .with_inner_size(monitor.size())
+                    .with_position(monitor.position());
+            }
+            #[cfg(windows)]
+            {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attrs = attrs.with_skip_taskbar(true);
+            }
+        }
         // Windows: saudade's drop target in place of winit's, which reads only
         // file paths. A window takes one target, so winit's is turned off.
         #[cfg(windows)]
@@ -969,12 +1049,22 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         let guessed_right = ui_scale == self.ui_scale;
         self.ui_scale = ui_scale;
         self.scale = scale;
-        self.physical = if guessed_right {
+        // An overlay is as big as the display it covers, at any scale.
+        self.physical = if guessed_right || self.window_config.overlay.is_some() {
             win.inner_size()
         } else {
             self.fit_window(&win, self.design_size)
         };
-        let surface = Surface::new(&context, win.clone(), self.physical, Alpha::Opaque)
+        // See-through where nothing is painted: a layered window on Windows, a
+        // Core Animation layer on macOS. X11's softbuffer surface already keeps
+        // the alpha byte of a window with an alpha visual, which
+        // `with_transparent` asked for, so it needs nothing more.
+        let alpha = if self.window_config.overlay.is_some() {
+            Alpha::Straight
+        } else {
+            Alpha::Opaque
+        };
+        let surface = Surface::new(&context, win.clone(), self.physical, alpha)
             .expect("saudade: failed to create softbuffer surface");
         relayout(&mut self.root, self.physical, self.scale, self.design_size);
         // Give the first focusable widget in the tree keyboard focus by
@@ -1994,6 +2084,9 @@ impl AppHandler {
         let Some(win) = self.main_win.clone() else {
             return;
         };
+        if self.window_config.overlay.is_some() {
+            return;
+        }
         if fullscreen == self.is_fullscreen() {
             return;
         }
@@ -2035,6 +2128,10 @@ impl AppHandler {
         let Some(win) = self.main_win.clone() else {
             return;
         };
+        if self.window_config.overlay.is_some() {
+            // An overlay is the size of the display, whatever is asked.
+            return;
+        }
         if self.is_fullscreen() {
             self.windowed_resize = Some(size);
             return;
@@ -2372,6 +2469,7 @@ impl AppHandler {
         };
         let theme = self.themes.current();
         let (screen, display_dpi, bg) = (self.screen, self.display_dpi, &self.bg);
+        let overlay = self.window_config.overlay.is_some();
         let root = &mut self.root;
         let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], clip: Option<crate::damage::PhysRect>| {
@@ -2390,8 +2488,10 @@ impl AppHandler {
             }
             // A root that paints its own background covers the pattern anyway,
             // so only the letterbox around it is worth laying down — usually
-            // nothing.
-            if root.paints_own_background() {
+            // nothing. An overlay shows nothing but what the root paints.
+            if overlay {
+                painter.fill(Color::TRANSPARENT);
+            } else if root.paints_own_background() {
                 painter.fill_pattern_around(
                     theme.background,
                     bg.pattern,
@@ -2442,6 +2542,28 @@ impl AppHandler {
                 kept.extend_from_slice(surface_buf.pixels());
             } else {
                 self.retained = None;
+            }
+        }
+        // X11: the alpha visual is premultiplied, and only the painted part of
+        // the window takes the pointer (see `x11::set_input_region`).
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if overlay {
+            let pixels = surface_buf.pixels();
+            match &clips {
+                // Painted over the last frame as it was presented: only what
+                // was painted afresh needs premultiplying.
+                Some(clips) if !into_retained => {
+                    crate::painter::premultiply_rects(pixels, width, clips)
+                }
+                _ => crate::painter::premultiply(pixels),
+            }
+            let (w, h) = (self.physical.width as usize, self.physical.height as usize);
+            let rects = crate::overlay::painted_region(pixels, w, h, 1.0);
+            if self.input_region.as_ref() != Some(&rects) {
+                if let Some(win) = &self.main_win {
+                    crate::x11::set_input_region(win, &rects);
+                }
+                self.input_region = Some(rects);
             }
         }
         match &clips {

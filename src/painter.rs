@@ -1375,9 +1375,22 @@ impl<'a> Painter<'a> {
         (logical as f32 * self.scale).round() as i32
     }
 
-    /// Fill the whole physical buffer with a solid color.
+    /// Fill the whole physical buffer with a solid color, or as much of it as
+    /// the clip leaves: an overlay's repaint of part of the window clears just
+    /// that part.
     pub fn fill(&mut self, color: Color) {
-        self.pixels.fill(color.0);
+        if self.clip.is_none() {
+            self.pixels.fill(color.0);
+            return;
+        }
+        let (x0, y0, x1, y1) = self.clip_bounds();
+        if x1 <= x0 {
+            return;
+        }
+        for y in y0..y1 {
+            let row = (y * self.width) as usize;
+            self.pixels[row + x0 as usize..row + x1 as usize].fill(color.0);
+        }
     }
 
     /// Paint a regular top-level window's background: flood the whole buffer
@@ -1418,8 +1431,8 @@ impl<'a> Painter<'a> {
     /// window into a memcpy per row — which is worth having on a HiDPI surface,
     /// where the same window is four times as many pixels.
     ///
-    /// Unlike [`fill`](Self::fill) it honours the clip, so a repaint of part
-    /// of the window lays the ground down only there.
+    /// Like [`fill`](Self::fill) it honours the clip, so a repaint of part of
+    /// the window lays the ground down only there.
     fn stamp_pattern(
         &mut self,
         base: Color,
@@ -2218,6 +2231,19 @@ fn resampled(a: u32, r: u32, g: u32, b: u32, bits: u32) -> u32 {
         | (((r + half) >> bits).min(0xFF) << 16)
         | (((g + half) >> bits).min(0xFF) << 8)
         | ((b + half) >> bits).min(0xFF)
+}
+
+/// Premultiply the `rects` of a `buf_w` pixels wide buffer: what a frame
+/// painted in part painted afresh. Wayland and X11 present see-through pixels
+/// premultiplied.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn premultiply_rects(pixels: &mut [u32], buf_w: i32, rects: &[crate::damage::PhysRect]) {
+    for &(x0, y0, x1, y1) in rects {
+        for y in y0..y1 {
+            let row = (y * buf_w) as usize;
+            premultiply(&mut pixels[row + x0 as usize..row + x1 as usize]);
+        }
+    }
 }
 
 /// Premultiply, in place, the straight-alpha `0xAARRGGBB` pixels a painter

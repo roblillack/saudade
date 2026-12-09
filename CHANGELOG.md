@@ -12,6 +12,17 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Overlay windows: `WindowConfig::overlay(Stacking::Below)` (or
+  `Stacking::Above`) makes the main window a borderless, see-through layer
+  over the whole display, for sticky notes and desktop widgets. Only what the
+  widget tree paints shows, and a click anywhere its pixels are fully
+  transparent goes through to whatever is beneath. On Wayland it is a
+  `zwlr_layer_shell_v1` surface in the `bottom` or `top` layer that takes the
+  keyboard when clicked, with menus and dropdowns as `xdg_popup`s of it; a
+  compositor without layer shell gets a borderless fullscreen toplevel. On
+  X11, Windows and macOS it is an undecorated, transparent window over the
+  primary display, kept below or above the other windows, with an X11 input
+  shape cut to the painted pixels. The `overlay` example shows it.
 - `TextEditor` options for an editor that is all text, like a sticky note:
   `with_word_wrap` wraps lines at the field's width, with the arrows,
   Home / End, Page Up / Down, the wheel and the scrollbar going by the lines

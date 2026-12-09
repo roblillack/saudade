@@ -43,6 +43,7 @@ Reference apps live under `examples/`. Run any of them with
 | `notepad`       | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300">             | Editor window with menu bar (`MenuBar`, `TextEditor`); File → Open / Save As drive a `FileDialog`. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::with_icon`, so it shows the desktop's own icon slot filled.                                                                                                                                                                                                                         |
 | `filer`         | <img src="docs/screenshots/filer.png" alt="The filer example" width="300">                 | Filesystem browser using `List` with folder/file icons. Drag an entry out of the window to drop it onto another app (drag _source_ via `EventCtx::start_drag`; Wayland only).                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dnd`           | <img src="docs/screenshots/dnd.png" alt="The dnd example" width="300">                     | A drop zone that highlights while a drag hovers and shows what is dropped onto it, form by form: files by path, links, and files by their contents, with a thumbnail of a PNG image. Demonstrates OS drag-and-drop (`DragEnter` / `DragMove` / `DragLeave` / `Drop`) across macOS, Windows, X11, and Wayland.                                                                                                                                                                                                                                                                                                                                            |
+| `overlay`       | | Three cards on the desktop, dragged about on a see-through, click-through layer over the whole display (`WindowConfig::overlay`, `Stacking`). Run with `-- --above` to put them over the other windows. |
 | `fullscreen`    | <img src="docs/screenshots/fullscreen.png" alt="The fullscreen example" width="300">       | Toggles the window in and out of fullscreen with a button, F, and Escape (`EventCtx::toggle_fullscreen` / `set_fullscreen`), showing the state `EventCtx::is_fullscreen` reports and the size the layout receives. Run it with `-- --fullscreen` to open fullscreen (`WindowConfig::with_fullscreen`).                                                                                                                                                                                                                                                                                                                                                   |
 | `picker`        | <img src="docs/screenshots/picker.png" alt="The picker example" width="300">               | Pick-an-item dialog: `List` + buttons + `Dialog`, with Tab/Shift+Tab focus cycling.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `dialogs`       | <img src="docs/screenshots/dialogs.png" alt="The dialogs example" width="300">             | A launcher with one button per kind of dialog: message boxes (`Dialog::show_info` / `show_warning` / `show_error`, and `show` without an icon), a confirmation box (`Dialog::show_confirm`), and a custom `Modal` around an ordinary `Container` whose `Slider` previews its value in the launcher while open, commits on OK, and reverts on Cancel, Escape or the close button (`Widget::on_cancel`).                                                                                                                                                                                                                                                   |
@@ -591,6 +592,34 @@ the window manager's or compositor's job, and the new size arrives through
 with, and `MockBackend` honors requests on the spot (`is_fullscreen()`,
 `with_fullscreen()`, and `DispatchOutcome::fullscreen_request`), so they can be
 tested offscreen.
+
+#### Overlay windows
+
+`WindowConfig::overlay` makes the main window a layer on the desktop rather
+than an application window: no frame, no title bar, no background pattern,
+the size of the whole display, and see-through wherever the widget tree
+leaves a pixel's alpha at zero — which is also where a click goes through to
+whatever is beneath. A root that paints a few cards puts just those cards on
+the desktop:
+
+```rust
+App::new(WindowConfig::new("Notes").overlay(Stacking::Below), root).run();
+```
+
+`Stacking::Below` keeps it above the wallpaper and below every window, where
+sticky notes and desktop widgets live; `Stacking::Above` puts it over the
+windows. The root is laid out to the display's usable size, and requests to
+resize or fullscreen the window are ignored.
+
+On Wayland the window is a `zwlr_layer_shell_v1` surface (the `bottom` or
+`top` layer) that takes the keyboard on demand, its input region cut to the
+painted pixels; its menus and dropdowns are `xdg_popup`s of it, and a dialog
+stands on its own. A compositor without layer shell — GNOME's Mutter — gets a
+borderless fullscreen toplevel instead. On X11, Windows and macOS it is an
+undecorated, transparent window over the primary display at winit's
+always-on-bottom or always-on-top level: a layered window on Windows, a
+non-opaque one on macOS, and one with a 32-bit visual and an input shape
+on X11. `cargo run --example overlay` shows three cards to drag about.
 
 #### Window title
 
@@ -2604,6 +2633,7 @@ pub struct WindowConfig {
     pub fullscreen: bool,         // open filling the display; see "Fullscreen"
     pub app_id: Option<String>,   // the desktop-entry name; see "Application icon"
     pub position: Option<Point>,  // where to open it; see "Window position"
+    pub overlay: Option<Stacking>, // a layer on the desktop; see "Overlay windows"
 }
 
 WindowConfig::new("About Retrofetch"); // as big as the root widget
