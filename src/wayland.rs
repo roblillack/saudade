@@ -465,7 +465,8 @@ struct State {
     /// Whether the main window is an overlay toplevel that covers the display
     /// by being maximized: it asks to be maximized again whenever the
     /// compositor takes that away (the user dragged it off, say), and pins
-    /// its size while maximized, so it can't be resized either.
+    /// its size while maximized, so it can't be resized either. A compositor
+    /// that never maximizes it is asked once (see `remaximizes`).
     stay_maximized: bool,
     /// An overlay's input region as last sent, in surface units: the parts of
     /// the surface something is painted on. `None` until first sent.
@@ -3319,6 +3320,7 @@ impl WindowHandler for State {
             .is_some_and(|main| main.xdg_toplevel() == window.xdg_toplevel())
         {
             let current = (self.surface_w.max(1), self.surface_h.max(1));
+            let was_placed = self.decor.maximized || self.fullscreen;
             // Whether our decorations came on or went off: a size suggested
             // for a fixed window was then worked out from hints that didn't
             // count them in (or did), so it is no size to take.
@@ -3361,7 +3363,9 @@ impl WindowHandler for State {
                 suggested.unwrap_or(current)
             };
             self.fullscreen = fullscreen;
-            if self.stay_maximized && !configure.is_maximized() && !fullscreen {
+            if self.stay_maximized
+                && remaximizes(was_placed, configure.is_maximized() || fullscreen)
+            {
                 // Moved off its place, or unmaximized some other way: back.
                 window.set_maximized();
             }
@@ -4517,6 +4521,15 @@ fn map_button(button: u32) -> Option<MouseButton> {
 /// Map a saudade [`Cursor`] onto a `wp_cursor_shape` [`Shape`]. The two
 /// vocabularies are both CSS-derived, so every saudade variant has a direct
 /// equivalent (the one rename is [`Cursor::Hand`] → [`Shape::Pointer`]).
+/// Whether an overlay that stays maximized asks to be maximized again, now
+/// that a configure has it `placed` (maximized or fullscreen) or not, after
+/// it `was_placed`: only when the compositor took that away. One that never
+/// maximizes it — a tiling compositor, like Sway — answers each request
+/// with another configure, so asking on every one would never end.
+fn remaximizes(was_placed: bool, placed: bool) -> bool {
+    was_placed && !placed
+}
+
 fn wayland_shape(cursor: Cursor) -> Shape {
     match cursor {
         Cursor::Default => Shape::Default,
@@ -4875,6 +4888,18 @@ mod tests {
     use crate::mime_drop::parse_uri_list;
     use std::path::PathBuf;
     use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
+
+    #[test]
+    fn an_overlay_remaximizes_only_when_the_compositor_takes_it_away() {
+        // Snapped or dragged off its place: back.
+        assert!(super::remaximizes(true, false));
+        // Still maximized, or never yet: nothing to ask for. A tiling
+        // compositor answers every request with an unmaximized configure,
+        // which must not be met with another request.
+        assert!(!super::remaximizes(true, true));
+        assert!(!super::remaximizes(false, false));
+        assert!(!super::remaximizes(false, true));
+    }
 
     #[test]
     fn serializes_paths_to_a_crlf_uri_list() {
