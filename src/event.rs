@@ -343,6 +343,16 @@ pub enum Event {
     /// [`Event::Char`], and only ever sent while a widget asks for it with
     /// [`EventCtx::set_ime_area`].
     Ime(Ime),
+    /// The app got the keyboard (`focused: true`), or lost it to another app
+    /// or window (`false`): sent when none of its windows — the main one, a
+    /// menu, a dialog — has had it and now one has, or the other way round,
+    /// not when it passes between them. Like [`Event::PointerLeave`] it is
+    /// broadcast to every widget. The widget with the keyboard focus keeps it
+    /// — it gets the keys again once the app has the keyboard back — but may
+    /// stop blinking its caret, say, or commit what is being edited.
+    WindowFocus {
+        focused: bool,
+    },
     /// Periodic animation tick, fired by the runtime at roughly 60 Hz while
     /// any widget in the tree returns `wants_ticks() == true`.
     Tick,
