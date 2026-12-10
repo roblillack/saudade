@@ -117,7 +117,7 @@ pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use theme::Theme;
 pub use waker::Waker;
-pub use widget::{PopupKind, PopupRequest, Widget};
+pub use widget::{Pane, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,

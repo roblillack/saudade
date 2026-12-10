@@ -268,14 +268,19 @@ impl WindowConfig {
     /// window puts that one in front of it — but it can't be moved, resized
     /// or maximized.
     ///
-    /// On Wayland the overlay is a `zwlr_layer_shell_v1` surface, which takes
-    /// the keyboard when it is clicked. [`Stacking::Below`] keeps it in the
-    /// `bottom` layer and [`Stacking::Above`] in the `top` one;
-    /// [`Stacking::Normal`] starts in the `bottom` layer, goes to the `top`
-    /// one when clicked, and back when the keyboard goes to another window. A
-    /// compositor without layer shell (GNOME's Mutter) gets a toplevel without
-    /// decorations instead — maximized for `Normal`, fullscreen otherwise —
-    /// which the window manager can move about. On X11, Windows and macOS it is
+    /// On Wayland a [`Stacking::Normal`] overlay is a maximized toplevel
+    /// without decorations: a window, which the compositor raises, lists in
+    /// its taskbar and switches to (Alt-Tab) like any other. Its min and max
+    /// size are pinned to the size it is maximized to, and it asks to be
+    /// maximized again should the compositor let the user drag it off.
+    /// [`Stacking::Below`]
+    /// and [`Stacking::Above`] are a `zwlr_layer_shell_v1` surface in the
+    /// `bottom` or `top` layer, which takes the keyboard when it is clicked; a
+    /// compositor without layer shell (GNOME's Mutter) gets a fullscreen
+    /// toplevel without decorations instead. An overlay that puts what it
+    /// shows into [panes](crate::Widget::collect_panes) has each of them on a
+    /// surface of its own there, which the compositor moves without anything
+    /// being drawn again. On X11, Windows and macOS it is
     /// an undecorated, transparent window the size of the primary display, at
     /// winit's normal, always-on-bottom or always-on-top level.
     pub fn overlay(mut self, stacking: Stacking) -> Self {
@@ -2515,7 +2520,7 @@ impl AppHandler {
             } else {
                 painter.fill_pattern(theme.background, bg.pattern, bg.ink(theme));
             }
-            root.paint(&mut painter, theme);
+            crate::widget::paint_with_panes(root.as_mut(), &mut painter, theme);
         };
         let into_retained = clips.is_some() && retained;
         let target: &mut [u32] = match self.retained.as_mut() {

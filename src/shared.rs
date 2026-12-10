@@ -9,7 +9,7 @@ use crate::event::{Event, EventCtx};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::theme::Theme;
-use crate::widget::{PopupRequest, Widget};
+use crate::widget::{Pane, PopupRequest, Widget};
 
 /// A value shared between the widget tree and the handlers that change it: a
 /// widget one handler rewrites, or a model several of them read.
@@ -318,6 +318,12 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     }
     fn wants_ticks(&self) -> bool {
         self.read(|w| w.wants_ticks())
+    }
+    fn collect_panes(&self, out: &mut Vec<Pane>) {
+        self.read(|w| w.collect_panes(out));
+    }
+    fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
+        self.with_mut(false, |w| w.paint_pane(id, painter, theme));
     }
 }
 

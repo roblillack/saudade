@@ -45,6 +45,21 @@ pub struct PopupRequest {
     pub title: Option<String>,
 }
 
+/// A part of the window a widget asks to have shown on a surface of its own,
+/// which the compositor moves about and stacks without anything being drawn
+/// again: see [`Widget::collect_panes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pane {
+    /// What the widget knows the pane by, handed back to
+    /// [`Widget::paint_pane`]. It has to stay the same for as long as the pane
+    /// is shown — it is what tells a pane that moved from one that went away
+    /// and another that came.
+    pub id: u64,
+    /// Where the pane is, in the *root widget's* coordinate space. What is
+    /// painted outside it is cut off.
+    pub rect: Rect,
+}
+
 /// The fundamental UI abstraction.
 ///
 /// A widget owns its state, draws itself, and reacts to typed input events.
@@ -241,6 +256,25 @@ pub trait Widget {
         }
     }
 
+    /// Collect the panes the window shows, bottom to top: parts of it that
+    /// are each painted by [`paint_pane`](Widget::paint_pane), on top of what
+    /// [`paint`](Widget::paint) draws. Only the *root* widget is asked.
+    ///
+    /// On Wayland each pane is a surface of its own (a subsurface of the
+    /// window's), so moving one is the compositor's business and costs no
+    /// drawing, and a pane is drawn again only when what it shows changes.
+    /// Elsewhere the panes are painted into the window like everything else.
+    /// An [overlay](crate::WindowConfig::overlay) with panes shows *only* its
+    /// panes on Wayland — its own surface is left bare, so that changing one
+    /// part of it doesn't mean drawing the whole display again — so an overlay
+    /// that has any should put everything it shows into them. Default: none.
+    fn collect_panes(&self, _out: &mut Vec<Pane>) {}
+
+    /// Paint pane `id`, in the root's coordinates like
+    /// [`paint`](Widget::paint), with the painter clipped to the pane's rect.
+    /// Default: nothing.
+    fn paint_pane(&mut self, _id: u64, _painter: &mut Painter, _theme: &Theme) {}
+
     /// Try to give keyboard focus to this widget or one of its descendants.
     /// Returns `true` if a focusable target was located and now holds focus.
     ///
@@ -399,6 +433,12 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn wants_ticks(&self) -> bool {
         self.borrow().wants_ticks()
     }
+    fn collect_panes(&self, out: &mut Vec<Pane>) {
+        self.borrow().collect_panes(out);
+    }
+    fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
+        self.borrow_mut().paint_pane(id, painter, theme);
+    }
 }
 
 /// [Fit](Widget::fit) `widget` and everything in it, children first.
@@ -437,4 +477,17 @@ pub(crate) fn fit_with_system_fonts(widget: &mut dyn Widget) {
         .with_borrow(|theme| theme.clone())
         .unwrap_or_default();
     fit_tree(widget, &painter, &theme);
+}
+
+/// Paint `root` the way a window that has no surfaces to give its panes shows
+/// it: [`Widget::paint`], then each pane on top in turn, clipped to its rect.
+pub(crate) fn paint_with_panes(root: &mut dyn Widget, painter: &mut Painter, theme: &Theme) {
+    root.paint(painter, theme);
+    let mut panes = Vec::new();
+    root.collect_panes(&mut panes);
+    for pane in panes {
+        let clip = painter.push_clip(pane.rect);
+        root.paint_pane(pane.id, painter, theme);
+        painter.restore_clip(clip);
+    }
 }

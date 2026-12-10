@@ -584,7 +584,7 @@ impl MockBackend {
                     self.bg.ink(&self.theme),
                 ),
             }
-            root.paint(&mut painter, &self.theme);
+            crate::widget::paint_with_panes(root, &mut painter, &self.theme);
         }
 
         // Composite the popup stack outermost-first, so a dropdown opened
