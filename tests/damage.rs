@@ -173,6 +173,45 @@ fn partial_repaints_match_full_ones() {
     }
 }
 
+/// In the editor a blink repaints just the caret's line — found where the
+/// view has scrolled to — and nothing goes stale.
+#[test]
+fn a_blinking_caret_in_the_editor_damages_only_its_line() {
+    let text: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+    for scale in [1.0, 1.5, 2.0] {
+        let backend = backend(scale);
+        let mut root = Container::new(W, H).add(TextEditor::new(EDITOR).with_text(&text));
+        let mut frame = backend.render(&mut root);
+        backend.dispatch(&mut root, &down(at(EDITOR)));
+        backend.dispatch(&mut root, &up(at(EDITOR)));
+        // Down past the bottom of the view, so it scrolls, then back up a
+        // few lines into the middle of it.
+        for k in std::iter::repeat_n(NamedKey::Down, 12).chain(std::iter::repeat_n(NamedKey::Up, 3))
+        {
+            backend.dispatch(&mut root, &key(k));
+        }
+        backend.repaint(&mut root, &mut frame, &Damage::FULL);
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(560));
+            let damage = backend.dispatch(&mut root, &Event::Tick).damage;
+            let [line] = damage.rects() else {
+                panic!("one line, not {damage:?}");
+            };
+            assert!(
+                line.h <= 14 && line.x >= EDITOR.x && line.right() <= EDITOR.right(),
+                "{line:?}"
+            );
+            assert!(
+                line.y > EDITOR.y + 14,
+                "the caret's line, not the first: {line:?}"
+            );
+            backend.repaint(&mut root, &mut frame, &damage);
+            let fresh = backend.render(&mut root);
+            assert_eq!(first_difference(&frame, &fresh), None, "at {scale}x");
+        }
+    }
+}
+
 #[test]
 fn a_blinking_caret_damages_only_its_field() {
     let backend = backend(1.0);

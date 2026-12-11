@@ -40,6 +40,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   focus, a `TextInput` edit that reaches its `on_change` handler and a
   `Button` click that reaches its `on_click` handler still repaint the whole
   window, so handlers that change other widgets keep showing without asking.
+  A blink of `TextEditor`'s caret repaints only the caret's line.
 - `Painter::fill_pattern` and `fill_pattern_around` honour the clip.
 
 ### Performance

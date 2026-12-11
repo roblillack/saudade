@@ -1710,11 +1710,29 @@ impl TextEditor {
                 let on = (elapsed_ms / BLINK_HALF_MS).is_multiple_of(2);
                 if on != self.blink_on {
                     self.blink_on = on;
-                    ctx.request_paint_rect(self.rect);
+                    // Only the caret's line shows the blink — none, if the
+                    // caret is scrolled out of view.
+                    if let Some(line) = self.caret_line() {
+                        ctx.request_paint_rect(line);
+                    }
                 }
             }
             _ => {}
         }
+    }
+
+    /// The visible line the caret is on, across the text area — what a blink
+    /// of the caret, or of a composition's, repaints. `None` while that line
+    /// is scrolled out of view.
+    fn caret_line(&self) -> Option<Rect> {
+        let text = self.text_area();
+        let row = self.cursor.0.checked_sub(self.scroll_top())?;
+        if row >= self.visible_rows() as usize {
+            return None;
+        }
+        let y = text.y + PADDING_Y + row as i32 * LINE_HEIGHT;
+        let bottom = (y + LINE_HEIGHT).min(text.bottom());
+        (bottom > y).then(|| Rect::new(text.x, y, text.w, bottom - y))
     }
 
     fn paint_line(
