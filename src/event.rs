@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::damage::Damage;
 use crate::geometry::{Point, Rect, Size};
 
 /// How many document lines one mouse-wheel detent (notch) scrolls. Matches the
@@ -499,6 +500,9 @@ pub enum Cursor {
 /// the runtime applies them after dispatch completes.
 pub struct EventCtx {
     pub(crate) paint_requested: bool,
+    /// The rectangles widgets reported with [`Self::request_paint_rect`].
+    /// Moot once `paint_requested` is set, which repaints everything.
+    pub(crate) damage: Damage,
     pub(crate) close_requested: bool,
     pub(crate) focus_requested: bool,
     pub(crate) focus_released: bool,
@@ -581,6 +585,7 @@ impl EventCtx {
     pub(crate) fn new() -> Self {
         Self {
             paint_requested: false,
+            damage: Damage::NONE,
             close_requested: false,
             focus_requested: false,
             focus_released: false,
@@ -643,8 +648,40 @@ impl EventCtx {
     }
 
     /// Mark the window dirty so the runtime repaints on the next idle tick.
+    ///
+    /// The whole window is repainted. A widget whose change stays inside a
+    /// known rectangle can say so with [`Self::request_paint_rect`] instead,
+    /// which is much cheaper on a large window.
     pub fn request_paint(&mut self) {
         self.paint_requested = true;
+    }
+
+    /// Repaint only `rect`, in the same logical coordinates as the widget's
+    /// bounds.
+    ///
+    /// Use it for a change that shows nowhere else — a caret blinking, a
+    /// button pressed in, text typed into a field — and pass a rectangle that
+    /// holds everything the change touches, including any frame or focus ring
+    /// drawn outside the widget. Anything else on screen keeps the pixels it
+    /// had, so a change that also shows elsewhere (a value another widget
+    /// displays, a layout that moves) needs [`Self::request_paint`].
+    ///
+    /// The widget tree is painted as usual, clipped to the damage: `paint`
+    /// needn't know which part was asked for. Several calls in one event add
+    /// up, and a [`Self::request_paint`] anywhere in it repaints everything.
+    pub fn request_paint_rect(&mut self, rect: Rect) {
+        self.damage.add(rect);
+    }
+
+    /// What this dispatch asked to have repainted: everything after
+    /// [`Self::request_paint`], else the rectangles given to
+    /// [`Self::request_paint_rect`].
+    pub fn damage(&self) -> Damage {
+        if self.paint_requested {
+            Damage::FULL
+        } else {
+            self.damage
+        }
     }
 
     /// Ask the runtime to deliver at least one more [`Event::Tick`] soon.

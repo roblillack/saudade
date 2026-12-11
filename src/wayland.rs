@@ -17,6 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
+
+use crate::damage::{Damage, PhysRect, overlaps, to_physical};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::data_device_manager::data_source::{DataSourceHandler, DragSource};
@@ -297,6 +299,8 @@ pub(crate) fn run(app: App) {
         windowed_size: window_cfg.fullscreen.then_some((initial_w, initial_h)),
         configured: false,
         needs_redraw: true,
+        damage: Damage::NONE,
+        frames: Vec::new(),
         exit: false,
         tick_requested: false,
         tick_deadline: None,
@@ -458,6 +462,12 @@ struct State {
     /// Without this flag we'd hammer the compositor with one buffer per
     /// loop iteration (~60Hz) and eventually get a BrokenPipe.
     needs_redraw: bool,
+    /// Parts of the main window widgets asked to have repainted (see
+    /// [`EventCtx::request_paint_rect`]), when `needs_redraw` isn't set.
+    damage: Damage,
+    /// The main window's buffers, kept from frame to frame so that drawing
+    /// into one only has to repaint what changed since it was last drawn.
+    frames: Vec<KeptBuffer>,
     exit: bool,
     /// The earliest deadline a widget asked to be ticked at with
     /// [`EventCtx::request_tick_at`]; cleared when its tick is dispatched. The
@@ -1131,9 +1141,15 @@ impl State {
             self.dispatch(Event::Tick);
         }
 
-        if self.configured && self.needs_redraw {
-            self.draw_main();
+        if self.configured && (self.needs_redraw || !self.damage.is_empty()) {
+            let damage = if self.needs_redraw {
+                Damage::FULL
+            } else {
+                self.damage
+            };
+            self.draw_main(&damage);
             self.needs_redraw = false;
+            self.damage = Damage::NONE;
         }
         for idx in 0..self.popups.len() {
             let should_draw = self.popups[idx].configured && self.popups[idx].needs_redraw;
@@ -1513,6 +1529,15 @@ impl State {
         if ctx.paint_requested {
             self.needs_redraw = true;
             self.mark_popups_dirty();
+        } else if !ctx.damage.is_empty() {
+            self.damage.merge(&ctx.damage);
+            // A popup paints the app beneath it where its surface can't be
+            // see-through.
+            for p in &mut self.popups {
+                if ctx.damage.rects().iter().any(|r| overlaps(*r, p.anchor)) {
+                    p.needs_redraw = true;
+                }
+            }
         }
         // Push-based tick keep-alive (see `EventCtx::request_tick`): latch the
         // request so the next `tick()` keeps the clock running, regardless of
@@ -1944,7 +1969,15 @@ impl State {
         }
     }
 
-    fn draw_main(&mut self) {
+    /// Draw `damage` of the main window into one of [`Self::frames`] and
+    /// commit it.
+    ///
+    /// The buffer picked is one the compositor has let go of. It holds the
+    /// frame it was last drawn with, so what it needs repainting is what
+    /// changed since: its [`KeptBuffer::stale`] rectangles, which every frame
+    /// adds its own damage to. Only this frame's damage is reported to the
+    /// compositor.
+    fn draw_main(&mut self, damage: &Damage) {
         let scale = self.scale.max(1);
         // Read off `self` before the pool hands out the canvas, which borrows
         // it for as long as the painter lives.
@@ -1960,15 +1993,63 @@ impl State {
         });
         let (origin_x, origin_y) = layout.content_px(raster);
         let (buf_w, buf_h) = self.buffer_size(layout.surface.0, layout.surface.1);
-        let stride = buf_w * 4;
-        let buffer = match self
-            .pool
-            .create_buffer(buf_w, buf_h, stride, wl_shm::Format::Argb8888)
-        {
-            Ok((b, _)) => b,
-            Err(_) => return,
+        // Where the widget tree draws: inside the decorations, if any. Damage
+        // is kept to it, so the frame around is never painted over, nor
+        // premultiplied twice.
+        let content = match &decorations {
+            Some((_, m)) => {
+                let c = m.content;
+                (c.x, c.y, c.x + c.w, c.y + c.h)
+            }
+            None => (0, 0, buf_w, buf_h),
         };
-        let canvas = match self.pool.canvas(&buffer) {
+        let now: Option<Vec<PhysRect>> = (!damage.is_full()).then(|| {
+            to_physical(damage, paint_scale, (origin_x, origin_y), buf_w, buf_h)
+                .into_iter()
+                .filter_map(|r| intersect(r, content))
+                .collect()
+        });
+        // A resize leaves every kept buffer the wrong size.
+        self.frames.retain(|f| f.w == buf_w && f.h == buf_h);
+        for f in &mut self.frames {
+            f.stale(now.as_deref());
+        }
+        let free = {
+            let pool = &mut self.pool;
+            self.frames
+                .iter()
+                .position(|f| f.buffer.canvas(pool).is_some())
+        };
+        let idx = match free {
+            Some(idx) => idx,
+            None => {
+                let stride = buf_w * 4;
+                let buffer =
+                    match self
+                        .pool
+                        .create_buffer(buf_w, buf_h, stride, wl_shm::Format::Argb8888)
+                    {
+                        Ok((b, _)) => b,
+                        Err(_) => return,
+                    };
+                // All of them still on screen or queued: the compositor is
+                // holding on to more than it should, so let the oldest go
+                // (SCTK destroys it once released) rather than pile them up.
+                if self.frames.len() >= KEPT_BUFFERS {
+                    self.frames.remove(0);
+                }
+                self.frames.push(KeptBuffer {
+                    buffer,
+                    w: buf_w,
+                    h: buf_h,
+                    stale: None,
+                });
+                self.frames.len() - 1
+            }
+        };
+        // What this buffer needs repainting: `None` for all of it.
+        let clips = self.frames[idx].stale.replace(Vec::new());
+        let canvas = match self.frames[idx].buffer.canvas(&mut self.pool) {
             Some(c) => c,
             None => return,
         };
@@ -1983,7 +2064,9 @@ impl State {
         // tree's logical coords by `paint_scale` to land on them — the surface
         // units a saudade pixel is worth, times the integer buffer scale —
         // from the content's corner, inside the decorations if there are any.
-        {
+        let theme = self.themes.current();
+        let (root, bg) = (&mut self.root, &self.bg);
+        let mut paint = |pixels: &mut [u32], rects: &[PhysRect]| {
             let mut painter = Painter::with_popup_anchor(
                 pixels,
                 buf_w,
@@ -2000,33 +2083,52 @@ impl State {
             // scale the UI is drawn at: widgets asking what the *display* is
             // set to want this one.
             painter.set_system_scale(system_scale);
-            let theme = self.themes.current();
-            // As on the other backends: a root that paints its own background
-            // covers the pattern anyway, so only the letterbox around it is
-            // worth laying down — usually nothing. Otherwise this is a full
-            // pass over the buffer on every frame.
-            if self.root.paints_own_background() {
-                painter.fill_pattern_around(
-                    theme.background,
-                    self.bg.pattern,
-                    self.bg.ink(theme),
-                    self.root.bounds(),
-                );
-            } else {
-                painter.fill_pattern(theme.background, self.bg.pattern, self.bg.ink(theme));
+            for &(x0, y0, x1, y1) in rects {
+                painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
+                // As on the other backends: a root that paints its own
+                // background covers the pattern anyway, so only the letterbox
+                // around it is worth laying down — usually nothing.
+                if root.paints_own_background() {
+                    painter.fill_pattern_around(
+                        theme.background,
+                        bg.pattern,
+                        bg.ink(theme),
+                        root.bounds(),
+                    );
+                } else {
+                    painter.fill_pattern(theme.background, bg.pattern, bg.ink(theme));
+                }
+                root.paint(&mut painter, theme);
             }
-            if let Some((_, m)) = &decorations {
-                let c = m.content;
-                painter.set_clip_phys(c.x, c.y, c.w, c.h);
-            }
-            self.root.paint(&mut painter, theme);
+        };
+        paint(pixels, clips.as_deref().unwrap_or(&[content]));
+        if clips.is_some() && crate::damage::checking() {
+            let mut whole = vec![0; pixels.len()];
+            paint(&mut whole, &[content]);
+            crate::damage::report_stale(pixels, &whole, buf_w, content, damage);
         }
         if let Some((chrome, m)) = &decorations {
-            // The frame around it, drawn 1:1 in the device pixels its metrics
-            // are already in, and the shadow, see-through.
-            let mut painter = Painter::new(pixels, buf_w, buf_h, 1.0, 0, 0, fonts);
-            chrome::paint_decorations(&mut painter, m, chrome);
-            crate::painter::premultiply(pixels);
+            match &clips {
+                // The frame around it, drawn 1:1 in the device pixels its
+                // metrics are already in, and the shadow, see-through.
+                None => {
+                    let mut painter = Painter::new(pixels, buf_w, buf_h, 1.0, 0, 0, fonts);
+                    chrome::paint_decorations(&mut painter, m, chrome);
+                    crate::painter::premultiply(pixels);
+                }
+                // The frame is as it was; only what was painted inside needs
+                // premultiplying.
+                Some(clips) => {
+                    for &(x0, y0, x1, y1) in clips {
+                        for y in y0..y1 {
+                            let row = (y * buf_w) as usize;
+                            crate::painter::premultiply(
+                                &mut pixels[row + x0 as usize..row + x1 as usize],
+                            );
+                        }
+                    }
+                }
+            }
         }
 
         let surface = self.window.wl_surface();
@@ -2036,9 +2138,16 @@ impl State {
             self.window.xdg_surface(),
             surface,
         );
-        let _ = buffer.attach_to(surface);
+        let _ = self.frames[idx].buffer.attach_to(surface);
         // damage_buffer takes buffer-pixel coordinates.
-        surface.damage_buffer(0, 0, buf_w, buf_h);
+        match &now {
+            Some(rects) => {
+                for &(x0, y0, x1, y1) in rects {
+                    surface.damage_buffer(x0, y0, x1 - x0, y1 - y0);
+                }
+            }
+            None => surface.damage_buffer(0, 0, buf_w, buf_h),
+        }
         // Say how big the surface is, so the compositor doesn't scale what we
         // drew — it is already at the display's own resolution.
         Self::apply_surface_scale(
@@ -3906,6 +4015,43 @@ fn map_keysym(keysym: Keysym) -> Option<Key> {
         }
     };
     Some(Key::Named(named))
+}
+
+/// How many buffers the main window keeps. Two alternate while the compositor
+/// holds the one on screen; a third covers one it is slow to let go of.
+const KEPT_BUFFERS: usize = 3;
+
+/// One of the main window's buffers, kept for the frames after.
+struct KeptBuffer {
+    buffer: Buffer,
+    w: i32,
+    h: i32,
+    /// What changed since this buffer was last drawn, in its pixels: what the
+    /// next frame drawn into it has to repaint. `None` for all of it, as for a
+    /// buffer never drawn.
+    stale: Option<Vec<PhysRect>>,
+}
+
+impl KeptBuffer {
+    /// Past this many rectangles the whole buffer is repainted instead.
+    const MAX_STALE: usize = 16;
+
+    /// A frame repainted `damage` — `None` for everything — into another
+    /// buffer, so this one has fallen behind there.
+    fn stale(&mut self, damage: Option<&[PhysRect]>) {
+        match (&mut self.stale, damage) {
+            (Some(stale), Some(rects)) if stale.len() + rects.len() <= Self::MAX_STALE => {
+                stale.extend_from_slice(rects)
+            }
+            _ => self.stale = None,
+        }
+    }
+}
+
+/// The part `a` and `b`, two physical rectangles, share — `None` if nothing.
+fn intersect(a: PhysRect, b: PhysRect) -> Option<PhysRect> {
+    let r = (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
+    (r.2 > r.0 && r.3 > r.1).then_some(r)
 }
 
 /// Reinterpret an `[u8]` framebuffer as `[u32]`. The SCTK slot pool gives us

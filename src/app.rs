@@ -32,6 +32,7 @@ use winit::platform::macos::WindowAttributesExtMacOS;
 
 use crate::appearance::{Appearance, Themes};
 use crate::background::BackgroundState;
+use crate::damage::{Damage, overlaps};
 use crate::event::{
     Cursor, DragData, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey,
     SCROLL_PIXELS_PER_LINE, WHEEL_LINES_PER_DETENT,
@@ -466,7 +467,23 @@ struct AppHandler {
     /// The release of a click too quick to have shown — see [`QuickRelease`].
     quick_release: QuickRelease,
     modifiers: Modifiers,
+    /// The whole main window is to be repainted.
     needs_redraw: bool,
+    /// Parts of the main window widgets asked to have repainted (see
+    /// [`EventCtx::request_paint_rect`]), when `needs_redraw` isn't set.
+    damage: Damage,
+    /// What the redraw requested from winit is to repaint. Taken by the
+    /// `RedrawRequested` it brings; one that arrives with none pending came
+    /// from the window system and repaints everything.
+    frame_damage: Damage,
+    /// The main window's last frame, kept for a surface that can't say what
+    /// its buffer still holds (softbuffer on macOS): painted in part, then
+    /// copied over whole. `None` where the surface buffer keeps the last frame
+    /// itself, which is painted in part directly.
+    retained: Option<Vec<u32>>,
+    /// The main surface has handed back a buffer still holding the last
+    /// frame, so it needs no [`Self::retained`] copy.
+    surface_keeps_frames: bool,
     /// Background pattern + color for the main window, toggled with the
     /// `p` / `c` debug keys. Popups/dialogs ignore it and stay plain.
     bg: BackgroundState,
@@ -721,6 +738,10 @@ impl AppHandler {
             buttons: PointerButtons::default(),
             modifiers: Modifiers::default(),
             needs_redraw: true,
+            damage: Damage::NONE,
+            frame_damage: Damage::NONE,
+            retained: None,
+            surface_keeps_frames: false,
             bg: BackgroundState::from_env(),
             screen: None,
             display_dpi: None,
@@ -935,11 +956,17 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         self.apply_ime();
         self.pump_ticks(event_loop);
 
-        if self.needs_redraw
+        if (self.needs_redraw || !self.damage.is_empty())
             && let Some(win) = self.main_win.as_ref()
         {
+            if self.needs_redraw {
+                self.frame_damage.add_full();
+            } else {
+                self.frame_damage.merge(&self.damage);
+            }
             win.request_redraw();
             self.needs_redraw = false;
+            self.damage = Damage::NONE;
         }
         for p in &mut self.popups {
             if p.needs_redraw {
@@ -1190,8 +1217,12 @@ impl AppHandler {
             }
             WindowEvent::Ime(ime) => self.dispatch_ime(ime, None, event_loop),
             WindowEvent::RedrawRequested => {
-                self.paint_main();
-                self.mark_popups_dirty();
+                let mut damage = std::mem::take(&mut self.frame_damage);
+                if damage.is_empty() {
+                    damage.add_full();
+                }
+                self.paint_main(&damage);
+                self.mark_popups_under(&damage);
             }
             _ => {}
         }
@@ -1423,6 +1454,20 @@ impl AppHandler {
     fn mark_popups_dirty(&mut self) {
         for p in &mut self.popups {
             p.needs_redraw = true;
+        }
+    }
+
+    /// Repaint the popups `damage` to the main window shows through: a popup
+    /// without a see-through surface paints the app beneath itself.
+    fn mark_popups_under(&mut self, damage: &Damage) {
+        if damage.is_full() {
+            self.mark_popups_dirty();
+            return;
+        }
+        for p in &mut self.popups {
+            if damage.rects().iter().any(|r| overlaps(*r, p.anchor)) {
+                p.needs_redraw = true;
+            }
         }
     }
 
@@ -1677,6 +1722,9 @@ impl AppHandler {
         if ctx.paint_requested {
             self.needs_redraw = true;
             self.mark_popups_dirty();
+        } else if !ctx.damage.is_empty() {
+            self.damage.merge(&ctx.damage);
+            self.mark_popups_under(&ctx.damage);
         }
         // Push-based tick keep-alive: any widget that asked for another tick
         // (e.g. a scrollbar auto-repeating while held) latches it here, no
@@ -2150,51 +2198,104 @@ impl AppHandler {
         );
     }
 
-    fn paint_main(&mut self) {
+    /// Paint `damage` of the main window and present it.
+    ///
+    /// Where the surface buffer still holds the last frame (softbuffer on X11
+    /// and Windows, from the second frame on) only the damage is painted, in
+    /// place, and only it is sent to the window system. A surface that never
+    /// says what its buffer holds (macOS) gets the last frame kept in
+    /// [`Self::retained`]: the damage is painted there and the whole of it
+    /// copied over. Anything else — a full repaint, a buffer fresh from a
+    /// resize — is painted whole, straight into the surface buffer.
+    fn paint_main(&mut self, damage: &Damage) {
         let content = self.root.bounds().into();
         let (origin_x, origin_y) = origin(content, self.scale, self.physical);
         let system_scale = self.os_scale();
+        let (width, height) = (self.physical.width as i32, self.physical.height as i32);
         let Some(surface) = self.main_surface.as_mut() else {
             return;
         };
         let Some(mut surface_buf) = surface.frame() else {
             return;
         };
-        let mut painter = Painter::with_popup_anchor(
-            surface_buf.pixels(),
-            self.physical.width as i32,
-            self.physical.height as i32,
-            self.scale,
-            origin_x,
-            origin_y,
-            FontSet {
-                sans: self.font.as_deref(),
-                serif: self.serif_font.as_deref(),
-                mono: self.mono_font.as_deref(),
-            },
-            None,
-        )
-        .with_screen(self.screen)
-        .with_display_dpi(self.display_dpi);
-        // `scale` above is saudade's logical→physical factor, which a UI scale
-        // lifts above the display's own; widgets asking what the *display* is
-        // set to want that one.
-        painter.set_system_scale(system_scale);
-        // A root that paints its own background covers the pattern anyway, so
-        // only the letterbox around it is worth laying down — usually nothing.
-        let theme = self.themes.current();
-        if self.root.paints_own_background() {
-            painter.fill_pattern_around(
-                theme.background,
-                self.bg.pattern,
-                self.bg.ink(theme),
-                self.root.bounds(),
-            );
-        } else {
-            painter.fill_pattern(theme.background, self.bg.pattern, self.bg.ink(theme));
+        let len = (width * height) as usize;
+        let direct = surface_buf.age() == 1 && surface_buf.pixels().len() == len;
+        if direct {
+            // A buffer that comes back holding the last frame doesn't need
+            // another copy kept: one fresh from a resize is painted whole.
+            self.surface_keeps_frames = true;
+            self.retained = None;
         }
-        self.root.paint(&mut painter, theme);
-        surface_buf.present();
+        let retained = !direct && self.retained.as_ref().is_some_and(|r| r.len() == len);
+        // Painting in part needs a whole last frame to paint over.
+        let clips = ((direct || retained) && !damage.is_full()).then(|| {
+            crate::damage::to_physical(damage, self.scale, (origin_x, origin_y), width, height)
+        });
+        let fonts = FontSet {
+            sans: self.font.as_deref(),
+            serif: self.serif_font.as_deref(),
+            mono: self.mono_font.as_deref(),
+        };
+        let theme = self.themes.current();
+        let (screen, display_dpi, bg) = (self.screen, self.display_dpi, &self.bg);
+        let root = &mut self.root;
+        let mut paint = |pixels: &mut [u32], clip: Option<crate::damage::PhysRect>| {
+            let mut painter = Painter::with_popup_anchor(
+                pixels, width, height, self.scale, origin_x, origin_y, fonts, None,
+            )
+            .with_screen(screen)
+            .with_display_dpi(display_dpi);
+            // `scale` above is saudade's logical→physical factor, which a UI
+            // scale lifts above the display's own; widgets asking what the
+            // *display* is set to want that one.
+            painter.set_system_scale(system_scale);
+            if let Some((x0, y0, x1, y1)) = clip {
+                painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
+            }
+            // A root that paints its own background covers the pattern anyway,
+            // so only the letterbox around it is worth laying down — usually
+            // nothing.
+            if root.paints_own_background() {
+                painter.fill_pattern_around(
+                    theme.background,
+                    bg.pattern,
+                    bg.ink(theme),
+                    root.bounds(),
+                );
+            } else {
+                painter.fill_pattern(theme.background, bg.pattern, bg.ink(theme));
+            }
+            root.paint(&mut painter, theme);
+        };
+        let into_retained = clips.is_some() && retained;
+        let target: &mut [u32] = match self.retained.as_mut() {
+            Some(kept) if into_retained => kept,
+            _ => surface_buf.pixels(),
+        };
+        match &clips {
+            Some(clips) => clips.iter().for_each(|&clip| paint(target, Some(clip))),
+            None => paint(target, None),
+        }
+        if clips.is_some() && crate::damage::checking() {
+            let mut whole = vec![0; len];
+            paint(&mut whole, None);
+            crate::damage::report_stale(target, &whole, width, (0, 0, width, height), damage);
+        }
+        if into_retained {
+            if let Some(kept) = self.retained.as_ref() {
+                surface_buf.pixels().copy_from_slice(kept);
+            }
+        } else if clips.is_none() && !self.surface_keeps_frames {
+            // Painted whole into a surface that won't keep it: keep it here
+            // for the next frame to paint over in part.
+            let kept = self.retained.get_or_insert_with(Vec::new);
+            kept.clear();
+            kept.extend_from_slice(surface_buf.pixels());
+        }
+        match &clips {
+            Some(clips) => surface_buf.present_damaged(clips),
+            None => surface_buf.present(),
+        }
     }
 
     fn paint_popup(&mut self, idx: usize) {

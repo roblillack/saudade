@@ -111,6 +111,9 @@ impl Button {
     fn fire(&mut self, ctx: &mut EventCtx) {
         if let Some(handler) = self.on_click.as_mut() {
             handler(ctx);
+            // The click may have changed anything, and apps have always relied
+            // on the button's repaint to show it.
+            ctx.request_paint();
         }
     }
 
@@ -230,6 +233,9 @@ impl Widget for Button {
         if !self.enabled {
             return;
         }
+        // A press repaints the whole window, as it takes the focus; sinking
+        // and raising the button after that only repaints the button, and a
+        // click repaints everything again (see `fire`).
         match event {
             Event::PointerDown {
                 pos,
@@ -245,7 +251,7 @@ impl Widget for Button {
                 let armed_now = self.rect.contains(*pos);
                 if armed_now != self.armed {
                     self.armed = armed_now;
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             Event::PointerUp {
@@ -256,14 +262,14 @@ impl Widget for Button {
                 let fire = self.armed && self.rect.contains(*pos);
                 self.press = Press::None;
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
                 if fire {
                     self.fire(ctx);
                 }
             }
             Event::PointerLeave if self.press == Press::Mouse && self.armed => {
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             // Keyboard arm: Enter / Space while focused (or Enter anywhere when
             // we're the default-button accelerator) sinks the button; the action
@@ -280,7 +286,7 @@ impl Widget for Button {
                 if self.press == Press::None {
                     self.press = Press::Keyboard;
                     self.armed = true;
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
                 ctx.consume_event();
             }
@@ -295,7 +301,7 @@ impl Widget for Button {
                 let fire = self.armed;
                 self.press = Press::None;
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
                 if fire {
                     self.fire(ctx);
                 }
@@ -312,7 +318,7 @@ impl Widget for Button {
             } if self.press == Press::Keyboard => {
                 self.press = Press::None;
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
                 ctx.consume_event();
             }
             _ => {}

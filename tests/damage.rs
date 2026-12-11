@@ -1,0 +1,192 @@
+//! Repainting only what changed: after every event, a window repainted in
+//! part — the damage the widgets reported, over the last frame — must look
+//! exactly like one painted from scratch. A widget whose damage misses
+//! something it changed leaves stale pixels behind and fails here.
+
+#[allow(dead_code)] // Only the fonts are wanted here.
+mod common;
+
+use saudade::mock::{MockBackend, Snapshot};
+use saudade::{
+    Button, Container, Damage, Event, Key, Label, Modifiers, MouseButton, NamedKey, Point, Rect,
+    TextEditor, TextInput,
+};
+
+const W: i32 = 320;
+const H: i32 = 220;
+const FIELD: Rect = Rect::new(10, 10, 140, 22);
+const EDITOR: Rect = Rect::new(10, 40, 200, 100);
+const BUTTON: Rect = Rect::new(10, 150, 80, 24);
+const LABEL: Rect = Rect::new(100, 154, 120, 16);
+
+fn window() -> Container {
+    Container::new(W, H)
+        .add(TextInput::new(FIELD).with_text("hello"))
+        .add(TextEditor::new(EDITOR).with_text("first line\nsecond line\nthird"))
+        .add(Button::new(BUTTON, "OK"))
+        .add(Label::new(LABEL, "A label"))
+}
+
+fn backend(scale: f32) -> MockBackend {
+    MockBackend::new(W, H)
+        .with_scale(scale)
+        .with_sans_font(common::sans_font())
+        .with_mono_font(common::mono_font())
+}
+
+fn at(rect: Rect) -> Point {
+    Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2)
+}
+
+fn mods() -> Modifiers {
+    Modifiers::default()
+}
+
+fn down(pos: Point) -> Event {
+    Event::PointerDown {
+        pos,
+        button: MouseButton::Left,
+        modifiers: mods(),
+    }
+}
+
+fn up(pos: Point) -> Event {
+    Event::PointerUp {
+        pos,
+        button: MouseButton::Left,
+        modifiers: mods(),
+    }
+}
+
+fn key(k: NamedKey) -> Event {
+    Event::KeyDown {
+        key: Key::Named(k),
+        modifiers: mods(),
+    }
+}
+
+fn char(ch: char) -> Event {
+    Event::Char {
+        ch,
+        modifiers: mods(),
+    }
+}
+
+/// What a user does to the window: focus each widget, type, move about,
+/// select, press and release the button, let the caret blink.
+fn script() -> Vec<Event> {
+    let mut events = vec![down(at(FIELD)), up(at(FIELD))];
+    events.extend("abc".chars().map(char));
+    events.extend([
+        key(NamedKey::Left),
+        key(NamedKey::Home),
+        key(NamedKey::Backspace),
+    ]);
+    events.extend([key(NamedKey::Delete), key(NamedKey::End)]);
+    events.extend([down(at(EDITOR)), up(at(EDITOR))]);
+    events.extend("xyz".chars().map(char));
+    events.extend([key(NamedKey::Enter), char('!'), key(NamedKey::Up)]);
+    events.extend([key(NamedKey::Down), key(NamedKey::Backspace)]);
+    // Enough lines to scroll the view.
+    for _ in 0..8 {
+        events.extend([key(NamedKey::Enter), char('-')]);
+    }
+    events.extend([key(NamedKey::PageUp), key(NamedKey::PageDown)]);
+    // A drag selection in the editor.
+    let from = Point::new(EDITOR.x + 8, EDITOR.y + 8);
+    let to = Point::new(EDITOR.x + 60, EDITOR.y + 30);
+    events.extend([down(from), Event::PointerMove { pos: to }, up(to)]);
+    // The button pressed, dragged off and back, then released.
+    events.extend([
+        down(at(BUTTON)),
+        Event::PointerMove {
+            pos: Point::new(W - 5, H - 5),
+        },
+        Event::PointerMove { pos: at(BUTTON) },
+        up(at(BUTTON)),
+    ]);
+    // Keyboard press of the focused button, and one cancelled by Escape.
+    events.extend([key(NamedKey::Space)]);
+    events.push(Event::KeyUp {
+        key: Key::Named(NamedKey::Space),
+        modifiers: mods(),
+    });
+    events.extend([key(NamedKey::Space), key(NamedKey::Escape)]);
+    events
+}
+
+/// Play `events` into a window at `scale`, repainting in part whenever the
+/// widgets allow it, and compare each frame with a fresh render. Returns how
+/// many frames were partial.
+fn replay(scale: f32, events: &[Event]) -> usize {
+    let backend = backend(scale);
+    let mut root = window();
+    let mut frame: Snapshot = backend.render(&mut root);
+    let mut partial = 0;
+    for (i, event) in events.iter().enumerate() {
+        let mut damage = backend.dispatch(&mut root, event).damage;
+        // The caret blinks on a clock: after the first letter typed into
+        // each widget, wait until it has, so the blink's damage is checked as
+        // well.
+        if matches!(event, Event::Char { ch: 'a' | 'x', .. }) {
+            std::thread::sleep(std::time::Duration::from_millis(560));
+            damage.merge(&backend.dispatch(&mut root, &Event::Tick).damage);
+        }
+        if damage.is_empty() {
+            continue;
+        }
+        if !damage.is_full() {
+            partial += 1;
+        }
+        backend.repaint(&mut root, &mut frame, &damage);
+        let fresh = backend.render(&mut root);
+        if let Some(px) = first_difference(&frame, &fresh) {
+            panic!(
+                "at {scale}x, after event {i} ({event:?}) with damage {damage:?}: \
+                 pixel {px:?} differs from a full repaint"
+            );
+        }
+        frame = fresh;
+    }
+    partial
+}
+
+fn first_difference(a: &Snapshot, b: &Snapshot) -> Option<(i32, i32)> {
+    let w = a.width();
+    a.pixels()
+        .iter()
+        .zip(b.pixels())
+        .position(|(x, y)| x != y)
+        .map(|i| (i as i32 % w, i as i32 / w))
+}
+
+#[test]
+fn partial_repaints_match_full_ones() {
+    let events = script();
+    for scale in [1.0, 1.5, 2.0] {
+        let partial = replay(scale, &events);
+        assert!(
+            partial > events.len() / 2,
+            "most of these events only change one widget ({partial} of {} were partial)",
+            events.len()
+        );
+    }
+}
+
+#[test]
+fn a_blinking_caret_damages_only_its_field() {
+    let backend = backend(1.0);
+    let mut root = window();
+    backend.dispatch(&mut root, &down(at(FIELD)));
+    backend.dispatch(&mut root, &up(at(FIELD)));
+    std::thread::sleep(std::time::Duration::from_millis(560));
+    let damage = backend.dispatch(&mut root, &Event::Tick).damage;
+    assert_eq!(damage, Damage::rect(FIELD));
+}
+
+#[test]
+fn a_full_repaint_absorbs_damage() {
+    let mut damage = Damage::rect(FIELD);
+    damage.merge(&Damage::FULL);
+    assert!(damage.is_full());
+}

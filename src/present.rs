@@ -128,4 +128,46 @@ impl Frame<'_> {
             Self::Layered(frame) => frame.present(),
         }
     }
+
+    /// How many frames ago [`Self::pixels`] was last presented: 1 when it
+    /// still holds the last frame — so painting only what changed is enough —
+    /// and 0 when what it holds is unknown. softbuffer keeps one buffer per
+    /// window on X11 and Windows, which reports 1 from the second frame on;
+    /// macOS always reports 0.
+    pub(crate) fn age(&self) -> u8 {
+        match self {
+            Self::Soft(buffer) => buffer.age(),
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Layered(_) => 0,
+        }
+    }
+
+    /// [`Self::present`], telling the window system that only `damage`
+    /// changed since the last frame (physical pixels, end exclusive). X11 then
+    /// sends only those pixels to the server.
+    pub(crate) fn present_damaged(self, damage: &[crate::damage::PhysRect]) {
+        match self {
+            Self::Soft(buffer) => {
+                let rects: Vec<softbuffer::Rect> = damage
+                    .iter()
+                    .filter_map(|&(x0, y0, x1, y1)| {
+                        Some(softbuffer::Rect {
+                            x: x0 as u32,
+                            y: y0 as u32,
+                            width: NonZeroU32::new((x1 - x0) as u32)?,
+                            height: NonZeroU32::new((y1 - y0) as u32)?,
+                        })
+                    })
+                    .collect();
+                if rects.is_empty() {
+                    buffer.present()
+                } else {
+                    buffer.present_with_damage(&rects)
+                }
+                .expect("saudade: failed to present buffer")
+            }
+            #[cfg(any(windows, target_os = "macos"))]
+            Self::Layered(frame) => frame.present(),
+        }
+    }
 }

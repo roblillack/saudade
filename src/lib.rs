@@ -39,6 +39,7 @@ mod background;
 pub mod chrome;
 #[cfg(target_os = "macos")]
 mod coretext;
+mod damage;
 mod event;
 mod font;
 mod font_scan;
@@ -91,6 +92,7 @@ pub use accel::{Accel, AccelMods, ModifierScheme};
 pub use app::{App, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
+pub use damage::Damage;
 pub use event::{
     Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers, MouseButton,
     NamedKey,
