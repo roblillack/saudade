@@ -2001,7 +2001,20 @@ impl State {
             // set to want this one.
             painter.set_system_scale(system_scale);
             let theme = self.themes.current();
-            painter.fill_pattern(theme.background, self.bg.pattern, self.bg.ink(theme));
+            // As on the other backends: a root that paints its own background
+            // covers the pattern anyway, so only the letterbox around it is
+            // worth laying down — usually nothing. Otherwise this is a full
+            // pass over the buffer on every frame.
+            if self.root.paints_own_background() {
+                painter.fill_pattern_around(
+                    theme.background,
+                    self.bg.pattern,
+                    self.bg.ink(theme),
+                    self.root.bounds(),
+                );
+            } else {
+                painter.fill_pattern(theme.background, self.bg.pattern, self.bg.ink(theme));
+            }
             if let Some((_, m)) = &decorations {
                 let c = m.content;
                 painter.set_clip_phys(c.x, c.y, c.w, c.h);
