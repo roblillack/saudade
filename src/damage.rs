@@ -92,8 +92,8 @@ impl Damage {
     }
 
     /// Repaint `rect` too. A rectangle that touches one already held is
-    /// merged into it; past [`MAX_RECTS`] the two whose union adds the least
-    /// area are merged.
+    /// merged into it; past four rectangles the two whose union adds the
+    /// least area are merged.
     pub fn add(&mut self, rect: Rect) {
         if self.full || rect.w <= 0 || rect.h <= 0 {
             return;
