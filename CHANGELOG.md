@@ -18,6 +18,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
   a root that paints its own background, as the winit backends already
   didn't — one pass over the whole buffer less per frame. (#125)
 
+### Fixed
+
+- A popup opened from the keyboard — a `Dropdown` dropped open with Space,
+  say — now gets the clicks on it, and a click elsewhere closes it. A
+  container used to route clicks to a child's popup only when a press had set
+  off the child's capture, so such clicks went to whatever lay underneath.
+  It now also routes them to its focused child while that child's
+  `captures_pointer` says it holds the pointer. (#124)
+
 ## [0.10.0] - 2026-11-25
 
 ### Added
