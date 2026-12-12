@@ -674,18 +674,11 @@ impl<'a> Painter<'a> {
     /// none of it would show — as most of a window doesn't, when only part of
     /// it is repainted (see [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect)).
     pub fn visible(&self, rect: Rect) -> bool {
-        let s = self.scale;
-        let x0 = (rect.x as f32 * s).floor() as i32 - 1;
-        let y0 = (rect.y as f32 * s).floor() as i32 - 1;
-        let x1 = (rect.right() as f32 * s).ceil() as i32 + 1;
-        let y1 = (rect.bottom() as f32 * s).ceil() as i32 + 1;
-        let clip = self.clip_rel();
-        rect.w > 0
-            && rect.h > 0
-            && x0 < clip.right()
-            && clip.x < x1
-            && y0 < clip.bottom()
-            && clip.y < y1
+        if rect.w <= 0 || rect.h <= 0 {
+            return false;
+        }
+        let (x0, y0, x1, y1) = crate::damage::device_reach(rect, self.scale);
+        Rect::new(x0, y0, x1 - x0, y1 - y0).intersects(self.clip_rel())
     }
 
     /// The active clip in the device pixels the rasterizer works in — physical,

@@ -172,11 +172,22 @@ pub(crate) fn intersect_phys(a: PhysRect, b: PhysRect) -> Option<PhysRect> {
     (r.2 > r.0 && r.3 > r.1).then_some(r)
 }
 
+/// The device pixels drawing inside the logical rectangle `r` at `scale` can
+/// touch, relative to the logical origin: `r` grown outward to whole device
+/// pixels, plus one more all round for the anti-aliased edge of a shape or
+/// glyph that leans a fraction over its logical bounds.
+pub(crate) fn device_reach(r: Rect, scale: f32) -> PhysRect {
+    (
+        (r.x as f32 * scale).floor() as i32 - 1,
+        (r.y as f32 * scale).floor() as i32 - 1,
+        (r.right() as f32 * scale).ceil() as i32 + 1,
+        (r.bottom() as f32 * scale).ceil() as i32 + 1,
+    )
+}
+
 /// `damage` in the physical pixels of a buffer `width × height` whose logical
-/// origin sits at `origin` and which is drawn at `scale`: each rectangle
-/// grown outward to whole device pixels, plus one more all round for the
-/// anti-aliased edge of a shape or glyph that leans a fraction over its
-/// logical bounds, and clipped to the buffer. Empty rectangles are dropped.
+/// origin sits at `origin` and which is drawn at `scale`: each rectangle's
+/// [`device_reach`], clipped to the buffer. Empty rectangles are dropped.
 pub(crate) fn to_physical(
     damage: &Damage,
     scale: f32,
@@ -187,14 +198,10 @@ pub(crate) fn to_physical(
     damage
         .rects()
         .iter()
-        .filter_map(|r| {
-            let x0 = origin.0 + (r.x as f32 * scale).floor() as i32 - 1;
-            let y0 = origin.1 + (r.y as f32 * scale).floor() as i32 - 1;
-            let x1 = origin.0 + (r.right() as f32 * scale).ceil() as i32 + 1;
-            let y1 = origin.1 + (r.bottom() as f32 * scale).ceil() as i32 + 1;
-            let (x0, y0) = (x0.max(0), y0.max(0));
-            let (x1, y1) = (x1.min(width), y1.min(height));
-            (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+        .filter_map(|&r| {
+            let (x0, y0, x1, y1) = device_reach(r, scale);
+            let moved = (x0 + origin.0, y0 + origin.1, x1 + origin.0, y1 + origin.1);
+            intersect_phys(moved, (0, 0, width, height))
         })
         .collect()
 }
