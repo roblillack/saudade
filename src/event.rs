@@ -669,6 +669,13 @@ impl EventCtx {
     /// The widget tree is painted as usual, clipped to the damage: `paint`
     /// needn't know which part was asked for. Several calls in one event add
     /// up, and a [`Self::request_paint`] anywhere in it repaints everything.
+    ///
+    /// A widget that hands an event to a child and changes something of its
+    /// own on the way — moves its focus, updates a count it shows — must ask
+    /// for that repaint itself: the child's damage covers only the child.
+    /// `TextInput`, `TextEditor` and `Button` ask for this little for most
+    /// events. `SAUDADE_CHECK_DAMAGE=1` reports what a repaint missed, live
+    /// and in tests through [`MockBackend`](crate::mock::MockBackend).
     pub fn request_paint_rect(&mut self, rect: Rect) {
         self.damage.add(rect);
     }

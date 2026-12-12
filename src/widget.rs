@@ -51,6 +51,16 @@ pub trait Widget {
     fn bounds(&self) -> Rect;
 
     /// Render the widget in the normal pass.
+    ///
+    /// Paint what the widget's state is, and leave the state alone: a window
+    /// repainted in part (see
+    /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect))
+    /// still paints the whole tree, clipped to the damage, up to a few times
+    /// a frame. A model brought up to date here, or anything else changed,
+    /// shows only inside the damage; the rest of the window keeps showing
+    /// what was there. Bring state up to date in `event` (an
+    /// [`Event::Tick`](crate::Event::Tick) for polling) and ask for the
+    /// repaint it needs.
     fn paint(&mut self, painter: &mut Painter, theme: &Theme);
 
     /// Render anything that needs to float on top of *every* sibling — open

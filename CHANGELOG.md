@@ -30,17 +30,31 @@ While pre-1.0, the minor version is bumped for breaking changes.
   would be clipped away.
 - `SAUDADE_CHECK_DAMAGE=1` repaints every partial frame again in full,
   offscreen, and reports any pixel that differs on stderr (`verbose` also
-  reports the frames that matched).
+  reports the frames that matched). It also keeps the last frame of every
+  window and reports any pixel that changed outside the damage the window
+  system was told about.
+- `MockBackend::with_damage_check`, on by default when `SAUDADE_CHECK_DAMAGE`
+  is set: every `dispatch` after the first `render` checks that the event's
+  damage covers what it changed, and panics if not. Run an app's UI tests with
+  `SAUDADE_CHECK_DAMAGE=1 cargo test` to find widgets that rely on a repaint
+  they no longer get.
+- `Rect::intersects`, `Rect::intersection`, `Rect::union` and
+  `Damage::intersects`.
 
 ### Changed
 
-- `TextInput`, `TextEditor` and `Button` repaint only themselves for changes
-  that show nowhere else: typing, the caret blinking, moving the caret,
-  selecting, scrolling, a button sinking and rising. A click that takes the
-  focus, a `TextInput` edit that reaches its `on_change` handler and a
-  `Button` click that reaches its `on_click` handler still repaint the whole
-  window, so handlers that change other widgets keep showing without asking.
-  A blink of `TextEditor`'s caret repaints only the caret's line.
+- **Breaking:** `TextInput`, `TextEditor` and `Button` repaint only
+  themselves for changes that show nowhere else: typing, the caret blinking,
+  moving the caret, selecting, scrolling, a button sinking and rising. A click
+  that takes the focus, a `TextInput` edit that reaches its `on_change`
+  handler and a `Button` click that reaches its `on_click` handler still
+  repaint the whole window, so handlers that change other widgets keep
+  showing without asking. A blink of `TextEditor`'s caret repaints only the
+  caret's line. A widget that hands events to one of them and changes
+  something of its own on the way — moves its own focus, say — used to be
+  repainted along with it and now has to ask with `request_paint` itself.
+  A widget whose `paint` updates state (polls a model, re-places children)
+  shows the update only where the window is repainted.
 - `Painter::fill_pattern` and `fill_pattern_around` honour the clip.
 
 ### Performance
