@@ -1222,7 +1222,12 @@ impl AppHandler {
                     damage.add_full();
                 }
                 self.paint_main(&damage);
-                self.mark_popups_under(&damage);
+                // A popup over a part repainted has been marked already, when
+                // the damage was reported; a whole repaint (which the window
+                // system can ask for, too) reaches all of them.
+                if damage.is_full() {
+                    self.mark_popups_dirty();
+                }
             }
             _ => {}
         }
