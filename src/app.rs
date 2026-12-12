@@ -471,11 +471,9 @@ struct AppHandler {
     needs_redraw: bool,
     /// Parts of the main window widgets asked to have repainted (see
     /// [`EventCtx::request_paint_rect`]), when `needs_redraw` isn't set.
+    /// Painted straight from `about_to_wait`, never through a
+    /// `RedrawRequested` — see there.
     damage: Damage,
-    /// What the redraw requested from winit is to repaint. Taken by the
-    /// `RedrawRequested` it brings; one that arrives with none pending came
-    /// from the window system and repaints everything.
-    frame_damage: Damage,
     /// The main window's last frame, kept for a surface that can't say what
     /// its buffer still holds (softbuffer on macOS): painted in part, then
     /// copied over whole. `None` where the surface buffer keeps the last frame
@@ -742,7 +740,6 @@ impl AppHandler {
             modifiers: Modifiers::default(),
             needs_redraw: true,
             damage: Damage::NONE,
-            frame_damage: Damage::NONE,
             retained: None,
             surface_keeps_frames: false,
             damage_check: DamageCheck::default(),
@@ -960,17 +957,21 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         self.apply_ime();
         self.pump_ticks(event_loop);
 
-        if (self.needs_redraw || !self.damage.is_empty())
-            && let Some(win) = self.main_win.as_ref()
-        {
+        // A whole repaint waits for the `RedrawRequested` it asks for. A
+        // partial one is painted right here instead: winit folds a redraw the
+        // window system asks for — an expose, after another window uncovered
+        // part of this one — into one already requested, and a partial frame
+        // standing in for it would leave the exposed part as it was. Painted
+        // here, it never stands in, and every `RedrawRequested` repaints all.
+        if let Some(win) = self.main_win.as_ref() {
             if self.needs_redraw {
-                self.frame_damage.add_full();
-            } else {
-                self.frame_damage.merge(&self.damage);
+                win.request_redraw();
+                self.needs_redraw = false;
+                self.damage = Damage::NONE;
+            } else if !self.damage.is_empty() {
+                let damage = std::mem::take(&mut self.damage);
+                self.paint_main(&damage);
             }
-            win.request_redraw();
-            self.needs_redraw = false;
-            self.damage = Damage::NONE;
         }
         for p in &mut self.popups {
             if p.needs_redraw {
@@ -1220,18 +1221,11 @@ impl AppHandler {
                 self.dispatch_key(&key, None, is_synthetic, event_loop);
             }
             WindowEvent::Ime(ime) => self.dispatch_ime(ime, None, event_loop),
+            // Ours or the window system's, always the whole window: partial
+            // frames are painted from `about_to_wait`.
             WindowEvent::RedrawRequested => {
-                let mut damage = std::mem::take(&mut self.frame_damage);
-                if damage.is_empty() {
-                    damage.add_full();
-                }
-                self.paint_main(&damage);
-                // A popup over a part repainted has been marked already, when
-                // the damage was reported; a whole repaint (which the window
-                // system can ask for, too) reaches all of them.
-                if damage.is_full() {
-                    self.mark_popups_dirty();
-                }
+                self.paint_main(&Damage::FULL);
+                self.mark_popups_dirty();
             }
             _ => {}
         }
