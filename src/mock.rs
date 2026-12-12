@@ -471,6 +471,17 @@ impl MockBackend {
             let popup_phys_y = origin_y + (req.rect.y as f32 * self.scale).round() as i32;
             let popup_phys_w = (req.rect.w as f32 * self.scale).round() as i32;
             let popup_phys_h = (req.rect.h as f32 * self.scale).round() as i32;
+            let popup = (
+                popup_phys_x,
+                popup_phys_y,
+                popup_phys_x + popup_phys_w,
+                popup_phys_y + popup_phys_h,
+            );
+            let Some((x0, y0, x1, y1)) =
+                crate::damage::intersect_phys(popup, (clip_x0, clip_y0, clip_x1, clip_y1))
+            else {
+                continue;
+            };
             let mut painter = Painter::with_popup_anchor(
                 pixels,
                 physical.w,
@@ -483,13 +494,7 @@ impl MockBackend {
             )
             .with_screen(self.screen)
             .with_display_dpi(self.display_dpi);
-            painter.set_clip_phys(clip_x0, clip_y0, clip_x1 - clip_x0, clip_y1 - clip_y0);
-            let _ = painter.push_clip_phys(
-                popup_phys_x,
-                popup_phys_y,
-                popup_phys_x + popup_phys_w,
-                popup_phys_y + popup_phys_h,
-            );
+            painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
             root.paint(&mut painter, &self.theme);
             painter.clear_clip();
         }

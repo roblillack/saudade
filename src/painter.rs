@@ -582,13 +582,6 @@ impl<'a> Painter<'a> {
         self.clip = None;
     }
 
-    /// Narrow the clip to the physical rectangle `x0..x1 × y0..y1`, within any
-    /// clip already in effect. Returns the previous clip for
-    /// [`Self::restore_clip`].
-    pub(crate) fn push_clip_phys(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) -> SavedClip {
-        self.intersect_clip(x0, y0, x1, y1)
-    }
-
     /// Restrict subsequent draws to the intersection of `rect` (in logical
     /// pixels) and any clip already in effect. Returns the previous clip
     /// state — pass it to [`Painter::restore_clip`] when done. Widget code
