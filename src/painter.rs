@@ -1480,11 +1480,16 @@ impl<'a> Painter<'a> {
         let y0 = y.max(cy0);
         let x1 = (x + w).min(cx1);
         let y1 = (y + h).min(cy1);
-        for yy in y0..y1 {
-            let row = (yy * self.width) as usize;
-            for xx in x0..x1 {
-                self.pixels[row + xx as usize] = color.0;
-            }
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        // One bounds check per row, then a plain slice fill the compiler
+        // turns into wide stores, rather than an indexed, bounds-checked
+        // write per pixel. Every rectangle, line and bevel goes through here.
+        let width = self.width as usize;
+        let (x0, x1) = (x0 as usize, x1 as usize);
+        for yy in y0 as usize..y1 as usize {
+            self.pixels[yy * width + x0..yy * width + x1].fill(color.0);
         }
     }
 

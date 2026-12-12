@@ -10,6 +10,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ## [Unreleased] - ReleaseDate
 
+### Performance
+
+- `fill_rect` and the other solid fills write a row at a time: about four
+  times faster in unoptimized builds. (#125)
+- The Wayland backend no longer lays down the window background pattern under
+  a root that paints its own background, as the winit backends already
+  didn't — one pass over the whole buffer less per frame. (#125)
+
 ### Fixed
 
 - A popup opened from the keyboard — a `Dropdown` dropped open with Space,
