@@ -32,7 +32,7 @@ use winit::platform::macos::WindowAttributesExtMacOS;
 
 use crate::appearance::{Appearance, Themes};
 use crate::background::BackgroundState;
-use crate::damage::Damage;
+use crate::damage::{Damage, DamageCheck};
 use crate::event::{
     Cursor, DragData, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey,
     SCROLL_PIXELS_PER_LINE, WHEEL_LINES_PER_DETENT,
@@ -484,6 +484,9 @@ struct AppHandler {
     /// The main surface has handed back a buffer still holding the last
     /// frame, so it needs no [`Self::retained`] copy.
     surface_keeps_frames: bool,
+    /// The main window's last frame, for `SAUDADE_CHECK_DAMAGE` (see
+    /// [`DamageCheck`]).
+    damage_check: DamageCheck,
     /// Background pattern + color for the main window, toggled with the
     /// `p` / `c` debug keys. Popups/dialogs ignore it and stay plain.
     bg: BackgroundState,
@@ -742,6 +745,7 @@ impl AppHandler {
             frame_damage: Damage::NONE,
             retained: None,
             surface_keeps_frames: false,
+            damage_check: DamageCheck::default(),
             bg: BackgroundState::from_env(),
             screen: None,
             display_dpi: None,
@@ -2277,10 +2281,18 @@ impl AppHandler {
             Some(clips) => clips.iter().for_each(|&clip| paint(target, Some(clip))),
             None => paint(target, None),
         }
-        if clips.is_some() && crate::damage::checking() {
-            let mut whole = vec![0; len];
-            paint(&mut whole, None);
-            crate::damage::report_stale(target, &whole, width, (0, 0, width, height), damage);
+        if crate::damage::checking() {
+            let area = (0, 0, width, height);
+            let whole = if clips.is_some() {
+                let mut whole = vec![0; len];
+                paint(&mut whole, None);
+                crate::damage::report_stale(target, &whole, width, area, damage);
+                whole
+            } else {
+                target.to_vec()
+            };
+            self.damage_check
+                .presented(&whole, width, height, area, clips.as_deref());
         }
         if into_retained {
             if let Some(kept) = self.retained.as_ref() {

@@ -80,7 +80,7 @@ use crate::app::{App, KeySwallow};
 use crate::appearance::{Appearance, Themes};
 use crate::background::BackgroundState;
 use crate::chrome::{self, Edges, Hit, TitleButton, WindowChrome, WindowFrame};
-use crate::damage::{Damage, PhysRect, intersect_phys, to_physical};
+use crate::damage::{Damage, DamageCheck, PhysRect, intersect_phys, to_physical};
 use crate::event::{
     Cursor, DragData, DropAction, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey,
     SCROLL_PIXELS_PER_LINE, WHEEL_LINES_PER_DETENT,
@@ -300,6 +300,7 @@ pub(crate) fn run(app: App) {
         needs_redraw: true,
         damage: Damage::NONE,
         frames: Vec::new(),
+        damage_check: DamageCheck::default(),
         exit: false,
         tick_requested: false,
         tick_deadline: None,
@@ -467,6 +468,8 @@ struct State {
     /// The main window's buffers, kept from frame to frame so that drawing
     /// into one only has to repaint what changed since it was last drawn.
     frames: Vec<KeptBuffer>,
+    /// The last frame, for `SAUDADE_CHECK_DAMAGE` (see [`DamageCheck`]).
+    damage_check: DamageCheck,
     exit: bool,
     /// The earliest deadline a widget asked to be ticked at with
     /// [`EventCtx::request_tick_at`]; cleared when its tick is dispatched. The
@@ -2101,10 +2104,18 @@ impl State {
             }
         };
         paint(pixels, clips.as_deref().unwrap_or(&[content]));
-        if clips.is_some() && crate::damage::checking() {
-            let mut whole = vec![0; pixels.len()];
-            paint(&mut whole, &[content]);
-            crate::damage::report_stale(pixels, &whole, buf_w, content, damage);
+        if crate::damage::checking() {
+            let whole = if clips.is_some() {
+                let mut whole = vec![0; pixels.len()];
+                paint(&mut whole, &[content]);
+                crate::damage::report_stale(pixels, &whole, buf_w, content, damage);
+                whole
+            } else {
+                // Painted whole already, and not yet premultiplied.
+                pixels.to_vec()
+            };
+            self.damage_check
+                .presented(&whole, buf_w, buf_h, content, now.as_deref());
         }
         if let Some((chrome, m)) = &decorations {
             match &clips {

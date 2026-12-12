@@ -206,15 +206,56 @@ pub(crate) fn to_physical(
         .collect()
 }
 
-/// Whether `SAUDADE_CHECK_DAMAGE` is set (to anything but `0`): every
-/// frame repainted in part is then painted again in full, offscreen, and any
-/// pixel that differs is reported on stderr — a widget that changed more than
-/// it gave [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect),
-/// or a backend that lost track of what its buffer holds. Costs a full frame
-/// every frame, so it is for debugging only.
+/// Whether `SAUDADE_CHECK_DAMAGE` is set (to anything but `0`). Every frame
+/// is then painted whole as well, offscreen, and two things are checked,
+/// with whatever fails reported on stderr:
+///
+/// - a frame repainted in part must match the same frame painted whole
+///   ([`report_stale`]) — or a widget changed more than it gave
+///   [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect),
+///   or a backend lost track of what its buffer holds;
+/// - nothing may have changed since the last frame outside the damage the
+///   window system was told about ([`DamageCheck`]) — or the window system
+///   keeps showing what was there, even where the buffer itself is right.
+///
+/// Costs a full frame every frame, so it is for debugging only.
 pub(crate) fn checking() -> bool {
     static CHECKING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CHECKING.get_or_init(|| std::env::var_os("SAUDADE_CHECK_DAMAGE").is_some_and(|v| v != "0"))
+}
+
+/// Whether `SAUDADE_CHECK_DAMAGE=verbose`: frames that pass are reported too.
+fn verbose() -> bool {
+    std::env::var_os("SAUDADE_CHECK_DAMAGE").is_some_and(|v| v == "verbose")
+}
+
+/// How many pixels of `area` differ between `a` and `b`, both `width` wide,
+/// leaving out those inside any of `skip` — and the first that does.
+fn differing(
+    a: &[u32],
+    b: &[u32],
+    width: i32,
+    area: PhysRect,
+    skip: &[PhysRect],
+) -> Option<(usize, (i32, i32))> {
+    let (x0, y0, x1, y1) = area;
+    let mut count = 0usize;
+    let mut first = None;
+    for y in y0..y1 {
+        let row = (y * width) as usize;
+        for x in x0..x1 {
+            let i = row + x as usize;
+            if a[i] != b[i]
+                && !skip
+                    .iter()
+                    .any(|&(sx0, sy0, sx1, sy1)| x >= sx0 && x < sx1 && y >= sy0 && y < sy1)
+            {
+                count += 1;
+                first.get_or_insert((x, y));
+            }
+        }
+    }
+    first.map(|first| (count, first))
 }
 
 /// Report on stderr where `partial` — a frame repainted where `damage` said —
@@ -227,26 +268,58 @@ pub(crate) fn report_stale(
     area: PhysRect,
     damage: &Damage,
 ) {
-    let (x0, y0, x1, y1) = area;
-    let mut stale = 0usize;
-    let mut first = None;
-    for y in y0..y1 {
-        let row = (y * width) as usize;
-        for x in x0..x1 {
-            let i = row + x as usize;
-            if partial[i] != full[i] {
-                stale += 1;
-                first.get_or_insert((x, y));
-            }
-        }
-    }
-    if let Some((x, y)) = first {
+    if let Some((stale, (x, y))) = differing(partial, full, width, area, &[]) {
         eprintln!(
             "saudade: {stale} stale pixels after repainting {:?} (first at device pixel {x}, {y})",
             damage.rects()
         );
-    } else if std::env::var_os("SAUDADE_CHECK_DAMAGE").is_some_and(|v| v == "verbose") {
+    } else if verbose() {
         eprintln!("saudade: repainted {:?}, no stale pixels", damage.rects());
+    }
+}
+
+/// The second half of `SAUDADE_CHECK_DAMAGE` (see [`checking`]): a window's
+/// last frame, painted whole, to tell what changed since.
+///
+/// Comparing a frame repainted in part with the same frame painted whole
+/// can't see a change the damage missed when the buffer was painted whole
+/// anyway — as one fresh from the pool, or one that fell behind by more than
+/// a few rectangles, is — while the window system was still told only of the
+/// damage. This compares frame with frame instead.
+#[derive(Default)]
+pub(crate) struct DamageCheck {
+    last: Vec<u32>,
+    width: i32,
+    height: i32,
+}
+
+impl DamageCheck {
+    /// `frame`, painted whole and `width × height`, is being presented, with
+    /// the window system told that only `reported` changed (`None` for
+    /// everything). Report on stderr any pixel of `area` that changed
+    /// elsewhere since the last frame.
+    pub(crate) fn presented(
+        &mut self,
+        frame: &[u32],
+        width: i32,
+        height: i32,
+        area: PhysRect,
+        reported: Option<&[PhysRect]>,
+    ) {
+        let comparable = self.width == width && self.height == height && !self.last.is_empty();
+        if let (true, Some(reported)) = (comparable, reported) {
+            if let Some((count, (x, y))) = differing(&self.last, frame, width, area, reported) {
+                eprintln!(
+                    "saudade: {count} pixels changed outside the damage reported to the window \
+                     system, {reported:?} (first at device pixel {x}, {y})"
+                );
+            } else if verbose() {
+                eprintln!("saudade: reported {reported:?}, nothing changed outside it");
+            }
+        }
+        self.last.clear();
+        self.last.extend_from_slice(frame);
+        (self.width, self.height) = (width, height);
     }
 }
 
@@ -298,5 +371,26 @@ mod tests {
         assert_eq!(to_physical(&d, 1.5, (0, 0), 100, 100), vec![(0, 0, 4, 4)]);
         assert_eq!(to_physical(&d, 1.0, (10, 0), 12, 100), vec![(10, 0, 12, 3)]);
         assert!(to_physical(&d, 1.0, (0, 0), 0, 0).is_empty());
+    }
+
+    #[test]
+    fn only_changes_outside_the_reported_damage_count() {
+        let (w, h) = (4, 3);
+        let mut frame = vec![0u32; 12];
+        frame[5] = 1; // (1, 1)
+        frame[11] = 1; // (3, 2)
+        let reported = [(0, 0, 2, 2)];
+        assert_eq!(
+            differing(&[0; 12], &frame, w, (0, 0, w, h), &reported),
+            Some((1, (3, 2)))
+        );
+        assert_eq!(differing(&frame, &frame, w, (0, 0, w, h), &[]), None);
+
+        // The first frame, and one after a resize, have nothing to compare
+        // with; neither panics.
+        let mut check = DamageCheck::default();
+        check.presented(&frame, w, h, (0, 0, w, h), Some(&reported));
+        check.presented(&[0; 6], 3, 2, (0, 0, 3, 2), Some(&reported));
+        assert_eq!((check.width, check.height, check.last.len()), (3, 2, 6));
     }
 }
