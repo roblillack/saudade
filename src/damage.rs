@@ -231,7 +231,7 @@ fn verbose() -> bool {
 
 /// How many pixels of `area` differ between `a` and `b`, both `width` wide,
 /// leaving out those inside any of `skip` — and the first that does.
-fn differing(
+pub(crate) fn differing(
     a: &[u32],
     b: &[u32],
     width: i32,

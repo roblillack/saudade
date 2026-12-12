@@ -84,6 +84,12 @@ pub struct MockBackend {
     /// Whether the focused widget takes text, and what is being composed, as
     /// the live runtime keeps track of it — see [`Self::ime_area`].
     ime: std::cell::RefCell<ImeTracker>,
+    /// Whether every [`Self::dispatch`] checks that the repaint it asks for
+    /// covers what it changed — see [`Self::with_damage_check`].
+    check_damage: bool,
+    /// Whether [`Self::render`] or one of its kind has painted a tree yet:
+    /// the damage check waits for it — see [`Self::with_damage_check`].
+    rendered: std::cell::Cell<bool>,
 }
 
 /// Which backdrop the content pass fills behind the widget tree, mirroring the
@@ -122,7 +128,34 @@ impl MockBackend {
             dragging_out: std::cell::Cell::new(false),
             title: std::cell::RefCell::new(None),
             ime: std::cell::RefCell::new(ImeTracker::default()),
+            check_damage: crate::damage::checking(),
+            rendered: std::cell::Cell::new(false),
         }
+    }
+
+    /// Check, on every [`Self::dispatch`], that what the event asked to have
+    /// repainted covers everything it changed, and panic if it doesn't.
+    ///
+    /// The widget tree is painted before the event and after it, as it is laid
+    /// out (no layout pass runs, as none does between frames in the live
+    /// runtime), and the first frame is repainted where the event's damage
+    /// says, the way the runtime would: any pixel that then still differs from
+    /// the second frame is one the window would show stale. An event that
+    /// asked for no repaint at all must change nothing; one that asked for a
+    /// whole repaint is not checked.
+    ///
+    /// Events are checked only once this backend has rendered, as the live
+    /// runtime always has painted the window before it delivers one. A widget
+    /// that learns something while it paints (an editor its text metrics,
+    /// say) would otherwise behave differently with the check on in a test
+    /// that sends it events before it was ever painted.
+    ///
+    /// On by default when `SAUDADE_CHECK_DAMAGE` is set, so an app's existing
+    /// UI tests check every event they send with
+    /// `SAUDADE_CHECK_DAMAGE=1 cargo test`. Costs two extra paints per event.
+    pub fn with_damage_check(mut self, check: bool) -> Self {
+        self.check_damage = check;
+        self
     }
 
     /// Start with the pretend window fullscreen (or not, the default). Widgets
@@ -249,7 +282,62 @@ impl MockBackend {
     /// [`Event::Ime`](crate::Event::Ime) dispatched here counts as the
     /// platform's, so a later [`Ime::Preedit`](crate::Ime::Preedit) a probe
     /// sends repeats it.
+    ///
+    /// With [`Self::with_damage_check`] on, panics if the repaint the event
+    /// asked for misses something it changed.
     pub fn dispatch(&self, root: &mut dyn Widget, event: &Event) -> DispatchOutcome {
+        let before =
+            (self.check_damage && self.rendered.get()).then(|| self.paint_as_laid_out(root));
+        let outcome = self.dispatch_unchecked(root, event);
+        if let Some(before) = before {
+            self.check_damage(root, event, before, &outcome.damage);
+        }
+        outcome
+    }
+
+    /// Panic if repainting `before` — `root` painted before `event` — where
+    /// `damage` says doesn't give `root` as it paints now.
+    fn check_damage(
+        &self,
+        root: &mut dyn Widget,
+        event: &Event,
+        before: Snapshot,
+        damage: &Damage,
+    ) {
+        if damage.is_full() {
+            return;
+        }
+        let mut repainted = before;
+        if !damage.is_empty() {
+            self.repaint(root, &mut repainted, damage);
+        }
+        let after = self.paint_as_laid_out(root);
+        let area = (0, 0, after.width, after.height);
+        if let Some((count, (x, y))) =
+            crate::damage::differing(&repainted.pixels, &after.pixels, after.width, area, &[])
+        {
+            panic!(
+                "saudade: {count} stale pixels after {event:?}, which asked to repaint {:?} \
+                 (first at device pixel {x}, {y}); whatever changed there needs \
+                 EventCtx::request_paint or a request_paint_rect covering it",
+                damage.rects()
+            );
+        }
+    }
+
+    /// Paint `root` as it is laid out now, without a layout pass.
+    fn paint_as_laid_out(&self, root: &mut dyn Widget) -> Snapshot {
+        let physical = self.physical_size();
+        let mut pixels = vec![0u32; (physical.w * physical.h) as usize];
+        self.paint_pass(root, &mut pixels, physical, Backdrop::Plain, true, None);
+        Snapshot {
+            width: physical.w,
+            height: physical.h,
+            pixels,
+        }
+    }
+
+    fn dispatch_unchecked(&self, root: &mut dyn Widget, event: &Event) -> DispatchOutcome {
         self.ime.borrow_mut().observe(event);
         let ctx = self.dispatch_once(root, event);
         let probe = self.ime.borrow_mut().settle(event, ctx.ime_area);
@@ -357,6 +445,7 @@ impl MockBackend {
 
         let mut pixels = vec![0u32; (physical.w * physical.h) as usize];
         self.paint_pass(root, &mut pixels, physical, backdrop, dialogs, None);
+        self.rendered.set(true);
         Snapshot {
             width: physical.w,
             height: physical.h,

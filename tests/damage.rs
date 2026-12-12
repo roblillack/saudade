@@ -8,8 +8,8 @@ mod common;
 
 use saudade::mock::{MockBackend, Snapshot};
 use saudade::{
-    Button, Container, Damage, Event, Key, Label, Modifiers, MouseButton, NamedKey, Point, Rect,
-    TextEditor, TextInput,
+    Button, Color, Container, Damage, Event, EventCtx, Key, Label, Modifiers, MouseButton,
+    NamedKey, Painter, Point, Rect, TextEditor, TextInput, Theme, Widget,
 };
 
 const W: i32 = 320;
@@ -228,4 +228,69 @@ fn a_full_repaint_absorbs_damage() {
     let mut damage = Damage::rect(FIELD);
     damage.merge(&Damage::FULL);
     assert!(damage.is_full());
+}
+
+/// A field with a marker beside it that comes on once something was typed —
+/// like a list whose focus ring goes when typing moves the keyboard to a
+/// field. The field repaints only itself; whether the marker shows depends on
+/// the parent asking for its own repaint.
+struct Typist {
+    input: TextInput,
+    typed: bool,
+    asks_to_repaint: bool,
+}
+
+const MARKER: Rect = Rect::new(200, 10, 20, 20);
+
+impl Widget for Typist {
+    fn bounds(&self) -> Rect {
+        Rect::new(0, 0, W, H)
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.input.paint(painter, theme);
+        if self.typed {
+            painter.fill_rect(MARKER, Color::BLACK);
+        }
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        self.input.event(event, ctx);
+        if matches!(event, Event::Char { .. }) && !self.typed {
+            self.typed = true;
+            if self.asks_to_repaint {
+                ctx.request_paint_rect(MARKER);
+            }
+        }
+    }
+}
+
+fn typist(asks_to_repaint: bool) -> Typist {
+    let mut input = TextInput::new(FIELD);
+    input.set_focused(true);
+    Typist {
+        input,
+        typed: false,
+        asks_to_repaint,
+    }
+}
+
+#[test]
+#[should_panic(expected = "stale pixels after Char")]
+fn the_mock_damage_check_catches_a_change_left_out_of_the_damage() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = typist(false);
+    backend.render(&mut root);
+    backend.dispatch(&mut root, &char('a'));
+}
+
+#[test]
+fn the_mock_damage_check_passes_a_change_inside_the_damage() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = typist(true);
+    backend.render(&mut root);
+    let damage = backend.dispatch(&mut root, &char('a')).damage;
+    assert_eq!(
+        damage.rects().len(),
+        2,
+        "the field and the marker: {damage:?}"
+    );
 }
