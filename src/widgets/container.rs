@@ -113,9 +113,14 @@ impl Container {
     /// with a press but need not end with a pointer event: Escape closes the
     /// popup a child kept the pointer for. Nothing tells the container, so it
     /// asks the child rather than trust what it noted down.
+    ///
+    /// Nor need a capture begin with a press: the focused child may open a
+    /// popup from the keyboard (a `Dropdown` dropped open with Space). The
+    /// popup reaches past the child's bounds, so hit testing would hand a
+    /// click on it to whatever sits underneath.
     fn capturing(&self) -> Option<usize> {
-        self.captured
-            .filter(|&idx| self.children[idx].captures_pointer())
+        let holds = |idx: &usize| self.children[*idx].captures_pointer();
+        self.captured.filter(holds).or(self.focused.filter(holds))
     }
 
     fn choose_target(&self, event: &Event) -> Option<usize> {
@@ -483,6 +488,10 @@ mod tests {
                     key: Key::Named(crate::event::NamedKey::Escape),
                     ..
                 } => self.open = false,
+                Event::KeyDown {
+                    key: Key::Named(crate::event::NamedKey::Down),
+                    ..
+                } => self.open = true,
                 _ => {}
             }
         }
@@ -524,6 +533,36 @@ mod tests {
 
         press(&mut c, 150, 10);
         assert!(hit.get(), "the next press goes where it lands");
+    }
+
+    /// A popup opened from the keyboard never saw a press, so nothing noted
+    /// its holder: a click on it, which lands outside the widget's bounds,
+    /// went to the sibling underneath instead.
+    #[test]
+    fn a_popup_opened_by_a_key_gets_the_clicks() {
+        let hit = Rc::new(Cell::new(false));
+        let mut c = Container::new(200, 100)
+            .add(Popup {
+                rect: Rect::new(0, 0, 100, 20),
+                open: false,
+            })
+            .add(Probe {
+                rect: Rect::new(0, 20, 100, 80),
+                hit: hit.clone(),
+            });
+        assert!(c.focus_first());
+        let mut ctx = EventCtx::new();
+        c.event(
+            &Event::KeyDown {
+                key: Key::Named(crate::event::NamedKey::Down),
+                modifiers: Modifiers::default(),
+            },
+            &mut ctx,
+        );
+        assert!(c.captures_pointer(), "the open popup holds the pointer");
+
+        press(&mut c, 10, 40);
+        assert!(!hit.get(), "the click on the popup reaches the popup");
     }
 
     fn press(c: &mut Container, x: i32, y: i32) {
