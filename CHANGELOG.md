@@ -20,26 +20,26 @@ While pre-1.0, the minor version is bumped for breaking changes.
   everything. The Wayland backend keeps its buffers from frame to frame to
   make this possible, each tracking what changed since it was last drawn; on
   macOS, whose surface can't say what its buffer still holds, the last frame
-  is kept and copied over.
+  is kept and copied over. (#128)
 - `Damage`, what a dispatch asked to have repainted: `EventCtx::damage`,
   `DispatchOutcome::damage`, and `MockBackend::repaint`, which repaints the
   damaged part of a snapshot the way the runtime does — compare it with a
-  fresh `render` to test that a widget's damage covers what it changed.
+  fresh `render` to test that a widget's damage covers what it changed. (#128)
 - `Painter::visible`, whether any of a rectangle lies inside the clip, for a
   widget to skip costly preparation (an offscreen render, a long layout) that
-  would be clipped away.
+  would be clipped away. (#128)
 - `SAUDADE_CHECK_DAMAGE=1` repaints every partial frame again in full,
   offscreen, and reports any pixel that differs on stderr (`verbose` also
   reports the frames that matched). It also keeps the last frame of every
   window and reports any pixel that changed outside the damage the window
-  system was told about.
+  system was told about. (#128)
 - `MockBackend::with_damage_check`, on by default when `SAUDADE_CHECK_DAMAGE`
   is set: every `dispatch` after the first `render` checks that the event's
   damage covers what it changed, and panics if not. Run an app's UI tests with
   `SAUDADE_CHECK_DAMAGE=1 cargo test` to find widgets that rely on a repaint
-  they no longer get.
+  they no longer get. (#128)
 - `Rect::intersects`, `Rect::intersection`, `Rect::union` and
-  `Damage::intersects`.
+  `Damage::intersects`. (#128)
 
 ### Changed
 
@@ -54,15 +54,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
   something of its own on the way — moves its own focus, say — used to be
   repainted along with it and now has to ask with `request_paint` itself.
   A widget whose `paint` updates state (polls a model, re-places children)
-  shows the update only where the window is repainted.
-- `Painter::fill_pattern` and `fill_pattern_around` honour the clip.
+  shows the update only where the window is repainted. (#128)
+- `Painter::fill_pattern` and `fill_pattern_around` honour the clip. (#128)
 
 ### Performance
 
 - Shapes and SVG images wholly outside the clip are no longer rasterized,
   and those partly outside only where they show: `fill_ellipse`,
   `fill_polygon`, `line` and `draw_svg` cost next to nothing when clipped
-  away.
+  away. (#128)
 - `fill_rect` and the other solid fills write a row at a time: about four
   times faster in unoptimized builds. (#125)
 - The Wayland backend no longer lays down the window background pattern under
