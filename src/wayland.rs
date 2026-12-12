@@ -1006,6 +1006,9 @@ struct Decor {
     /// only when they change. `None` until the decorations are first drawn: a
     /// window that never has any never sends either.
     sent: Option<(Rect, Option<Rect>)>,
+    /// The window geometry last sent for a window without decorations that
+    /// has panes: see [`DecorLayout::pin_geometry`].
+    pinned: Option<Rect>,
 }
 
 impl Decor {
@@ -1023,6 +1026,7 @@ impl Decor {
             title_click: None,
             close_click: None,
             sent: None,
+            pinned: None,
         }
     }
 
@@ -1183,6 +1187,30 @@ impl DecorLayout {
             None => surface.set_input_region(None),
         }
         decor.sent = Some(want);
+    }
+
+    /// Like [`Self::sync`], for a window with panes: send the window geometry
+    /// even without decorations. A window that never sends one is, to the
+    /// compositor, the bounding box of its surface and all its subsurfaces, so
+    /// a pane hanging off an edge of the window would make it bigger there —
+    /// and a maximized one would be moved over to keep that box on the
+    /// display, and everything in it with it.
+    fn pin_geometry(
+        &self,
+        decor: &mut Decor,
+        compositor: &CompositorState,
+        xdg: &XdgSurfaceObj,
+        surface: &wl_surface::WlSurface,
+    ) {
+        if decor.on || decor.sent.is_some() {
+            self.sync(decor, compositor, xdg, surface);
+            return;
+        }
+        let g = self.geometry;
+        if decor.pinned != Some(g) {
+            xdg.set_window_geometry(g.x, g.y, g.w.max(1), g.h.max(1));
+            decor.pinned = Some(g);
+        }
     }
 }
 
@@ -2474,7 +2502,7 @@ impl State {
         let layout = self.main_layout();
         let surface = self.main.wl_surface().clone();
         if let MainShell::Window(window) = &self.main {
-            layout.sync(
+            layout.pin_geometry(
                 &mut self.decor,
                 &self.compositor,
                 window.xdg_surface(),
