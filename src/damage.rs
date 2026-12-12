@@ -78,7 +78,12 @@ impl Damage {
     /// The smallest rectangle holding all of the damage, or `None` when there
     /// is none or it is the whole window.
     pub fn bounds(&self) -> Option<Rect> {
-        self.rects().iter().copied().reduce(union)
+        self.rects().iter().copied().reduce(|a, b| a.union(b))
+    }
+
+    /// Whether any of the damage lies over `rect`.
+    pub fn intersects(&self, rect: Rect) -> bool {
+        self.full || self.rects().iter().any(|r| r.intersects(rect))
     }
 
     /// Repaint the whole window.
@@ -98,7 +103,7 @@ impl Damage {
         let mut i = 0;
         while i < self.len as usize {
             if touches(self.rects[i], rect) {
-                rect = union(self.rects[i], rect);
+                rect = rect.union(self.rects[i]);
                 self.remove(i);
                 i = 0;
             } else {
@@ -135,7 +140,7 @@ impl Damage {
         let mut best = (0, 1, i64::MAX);
         for a in 0..len {
             for b in a + 1..len {
-                let u = union(self.rects[a], self.rects[b]);
+                let u = self.rects[a].union(self.rects[b]);
                 let grown = area(u) - area(self.rects[a]) - area(self.rects[b]);
                 if grown < best.2 {
                     best = (a, b, grown);
@@ -143,7 +148,7 @@ impl Damage {
             }
         }
         let (a, b, _) = best;
-        self.rects[a] = union(self.rects[a], self.rects[b]);
+        self.rects[a] = self.rects[a].union(self.rects[b]);
         self.remove(b);
     }
 }
@@ -152,26 +157,20 @@ fn area(r: Rect) -> i64 {
     r.w as i64 * r.h as i64
 }
 
-fn union(a: Rect, b: Rect) -> Rect {
-    let x0 = a.x.min(b.x);
-    let y0 = a.y.min(b.y);
-    let x1 = a.right().max(b.right());
-    let y1 = a.bottom().max(b.bottom());
-    Rect::new(x0, y0, x1 - x0, y1 - y0)
-}
-
-/// Whether `a` and `b` share any pixel.
-pub(crate) fn overlaps(a: Rect, b: Rect) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
-}
-
-/// Overlapping or sharing an edge.
+/// Overlapping or sharing an edge: close enough that keeping the two apart
+/// saves nothing.
 fn touches(a: Rect, b: Rect) -> bool {
     a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
 }
 
 /// A physical-pixel rectangle `(x0, y0, x1, y1)`, end exclusive.
 pub(crate) type PhysRect = (i32, i32, i32, i32);
+
+/// The part `a` and `b` share, or `None` if they share no pixel.
+pub(crate) fn intersect_phys(a: PhysRect, b: PhysRect) -> Option<PhysRect> {
+    let r = (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
+    (r.2 > r.0 && r.3 > r.1).then_some(r)
+}
 
 /// `damage` in the physical pixels of a buffer `width × height` whose logical
 /// origin sits at `origin` and which is drawn at `scale`: each rectangle

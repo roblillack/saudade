@@ -59,6 +59,33 @@ impl Rect {
     pub fn bottom(&self) -> i32 {
         self.y + self.h
     }
+
+    /// Whether `self` and `other` share any pixel. Rectangles that only
+    /// meet along an edge don't.
+    pub fn intersects(&self, other: Rect) -> bool {
+        self.x < other.right()
+            && other.x < self.right()
+            && self.y < other.bottom()
+            && other.y < self.bottom()
+    }
+
+    /// The part `self` and `other` share, or `None` if they share no pixel.
+    pub fn intersection(&self, other: Rect) -> Option<Rect> {
+        let x0 = self.x.max(other.x);
+        let y0 = self.y.max(other.y);
+        let x1 = self.right().min(other.right());
+        let y1 = self.bottom().min(other.bottom());
+        (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+
+    /// The smallest rectangle holding both `self` and `other`.
+    pub fn union(&self, other: Rect) -> Rect {
+        let x0 = self.x.min(other.x);
+        let y0 = self.y.min(other.y);
+        let x1 = self.right().max(other.right());
+        let y1 = self.bottom().max(other.bottom());
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,4 +147,25 @@ impl Color {
     pub const RED: Color = Color::rgb(0xCC, 0x00, 0x00);
     pub const GREEN: Color = Color::rgb(0x00, 0xA0, 0x00);
     pub const YELLOW: Color = Color::rgb(0xCC, 0xCC, 0x00);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rects_meet_only_where_they_share_pixels() {
+        let a = Rect::new(0, 0, 10, 10);
+        assert!(a.intersects(Rect::new(9, 9, 5, 5)));
+        assert!(
+            !a.intersects(Rect::new(10, 0, 5, 5)),
+            "an edge is not a pixel"
+        );
+        assert_eq!(
+            a.intersection(Rect::new(5, -5, 10, 10)),
+            Some(Rect::new(5, 0, 5, 5))
+        );
+        assert_eq!(a.intersection(Rect::new(10, 0, 5, 5)), None);
+        assert_eq!(a.union(Rect::new(20, 5, 5, 10)), Rect::new(0, 0, 25, 15));
+    }
 }

@@ -32,7 +32,7 @@ use winit::platform::macos::WindowAttributesExtMacOS;
 
 use crate::appearance::{Appearance, Themes};
 use crate::background::BackgroundState;
-use crate::damage::{Damage, overlaps};
+use crate::damage::Damage;
 use crate::event::{
     Cursor, DragData, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey,
     SCROLL_PIXELS_PER_LINE, WHEEL_LINES_PER_DETENT,
@@ -1460,12 +1460,8 @@ impl AppHandler {
     /// Repaint the popups `damage` to the main window shows through: a popup
     /// without a see-through surface paints the app beneath itself.
     fn mark_popups_under(&mut self, damage: &Damage) {
-        if damage.is_full() {
-            self.mark_popups_dirty();
-            return;
-        }
         for p in &mut self.popups {
-            if damage.rects().iter().any(|r| overlaps(*r, p.anchor)) {
+            if damage.intersects(p.anchor) {
                 p.needs_redraw = true;
             }
         }

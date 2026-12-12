@@ -17,8 +17,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
-
-use crate::damage::{Damage, PhysRect, overlaps, to_physical};
 use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::data_device_manager::data_source::{DataSourceHandler, DragSource};
@@ -82,6 +80,7 @@ use crate::app::{App, KeySwallow};
 use crate::appearance::{Appearance, Themes};
 use crate::background::BackgroundState;
 use crate::chrome::{self, Edges, Hit, TitleButton, WindowChrome, WindowFrame};
+use crate::damage::{Damage, PhysRect, intersect_phys, to_physical};
 use crate::event::{
     Cursor, DragData, DropAction, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey,
     SCROLL_PIXELS_PER_LINE, WHEEL_LINES_PER_DETENT,
@@ -1534,7 +1533,7 @@ impl State {
             // A popup paints the app beneath it where its surface can't be
             // see-through.
             for p in &mut self.popups {
-                if ctx.damage.rects().iter().any(|r| overlaps(*r, p.anchor)) {
+                if ctx.damage.intersects(p.anchor) {
                     p.needs_redraw = true;
                 }
             }
@@ -2006,7 +2005,7 @@ impl State {
         let now: Option<Vec<PhysRect>> = (!damage.is_full()).then(|| {
             to_physical(damage, paint_scale, (origin_x, origin_y), buf_w, buf_h)
                 .into_iter()
-                .filter_map(|r| intersect(r, content))
+                .filter_map(|r| intersect_phys(r, content))
                 .collect()
         });
         // A resize leaves every kept buffer the wrong size.
@@ -4046,12 +4045,6 @@ impl KeptBuffer {
             _ => self.stale = None,
         }
     }
-}
-
-/// The part `a` and `b`, two physical rectangles, share — `None` if nothing.
-fn intersect(a: PhysRect, b: PhysRect) -> Option<PhysRect> {
-    let r = (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
-    (r.2 > r.0 && r.3 > r.1).then_some(r)
 }
 
 /// Reinterpret an `[u8]` framebuffer as `[u32]`. The SCTK slot pool gives us
