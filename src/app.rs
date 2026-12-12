@@ -584,6 +584,10 @@ struct AppHandler {
     /// An overlay's input region as last given to X11, in physical pixels.
     #[cfg(all(unix, not(target_os = "macos")))]
     input_region: Option<Vec<Rect>>,
+    /// X11: the size an overlay pinned itself to while maximized, `None`
+    /// while it isn't (see [`Self::keep_overlay_maximized`]).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    overlay_pinned: Option<PhysicalSize<u32>>,
     physical: PhysicalSize<u32>,
     /// Logical→physical scale factor: [`Window::scale_factor`], which the OS
     /// owns, times [`Self::ui_scale`], which follows from it. Refreshed when
@@ -907,6 +911,8 @@ impl AppHandler {
             main_surface: None,
             #[cfg(all(unix, not(target_os = "macos")))]
             input_region: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            overlay_pinned: None,
             physical: PhysicalSize::new(0, 0),
             scale: 1.0,
             ui_scale: 1.0,
@@ -999,7 +1005,9 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
             attrs = attrs
                 .with_decorations(false)
                 .with_transparent(true)
-                .with_resizable(false)
+                // X11 pins an unresizable window's size to the one it starts
+                // with, which keeps the window manager from maximizing it.
+                .with_resizable(cfg!(all(unix, not(target_os = "macos"))))
                 .with_window_level(match stacking {
                     Stacking::Normal => WindowLevel::Normal,
                     Stacking::Below => WindowLevel::AlwaysOnBottom,
@@ -1009,6 +1017,14 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
                 attrs = attrs
                     .with_inner_size(monitor.size())
                     .with_position(monitor.position());
+            }
+            // X11: a window manager places a managed window where it likes
+            // and lets it be moved — whatever size and position it asks for.
+            // A maximized one it gives the display, and pinned to that size
+            // (see `keep_overlay_maximized`) it can't be moved or resized.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                attrs = attrs.with_maximized(true);
             }
             // One kept out of the way of the windows is no window to switch
             // to; one stacked among them is.
@@ -1256,6 +1272,49 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
 
 impl AppHandler {
     fn handle_main_event(&mut self, event: WindowEvent, event_loop: &ActiveEventLoop) {
+        // What the window manager did to the window shows in these.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let placed = matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_)
+        );
+        self.handle_main_event_inner(event, event_loop);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if placed {
+            self.keep_overlay_maximized();
+        }
+    }
+
+    /// X11: keep an overlay maximized, the way the Wayland backend keeps a
+    /// [`Stacking::Normal`] one. While maximized, its min and max size are
+    /// pinned to the size it has, so the window manager offers no way to
+    /// resize it, and — a maximized window that can't be resized having no
+    /// other size to go back to — no way to move it either. Should it be
+    /// unmaximized all the same, it asks to be maximized again; only then, so
+    /// a window manager that never maximizes it isn't asked over and over.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn keep_overlay_maximized(&mut self) {
+        if self.window_config.overlay.is_none() {
+            return;
+        }
+        let Some(win) = self.main_win.clone() else {
+            return;
+        };
+        if win.is_maximized() {
+            let size = win.inner_size();
+            if self.overlay_pinned != Some(size) {
+                win.set_min_inner_size(Some(size));
+                win.set_max_inner_size(Some(size));
+                self.overlay_pinned = Some(size);
+            }
+        } else if self.overlay_pinned.take().is_some() {
+            win.set_min_inner_size(None::<PhysicalSize<u32>>);
+            win.set_max_inner_size(None::<PhysicalSize<u32>>);
+            win.set_maximized(true);
+        }
+    }
+
+    fn handle_main_event_inner(&mut self, event: WindowEvent, event_loop: &ActiveEventLoop) {
         match event {
             WindowEvent::CloseRequested => self.close_window(event_loop),
             WindowEvent::Moved(_) => {
