@@ -40,6 +40,7 @@ pub mod chrome;
 #[cfg(target_os = "macos")]
 mod coretext;
 mod damage;
+pub mod decorator;
 mod event;
 mod font;
 mod font_scan;

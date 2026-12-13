@@ -36,8 +36,8 @@
 //! blank record. Surname filtering is case-insensitive.
 
 use saudade::{
-    App, Button, Container, Event, EventCtx, Label, List, ListItem, Painter, Rect, Redraw, Shared,
-    TextInput, Theme, Widget, WidgetExt, WindowConfig, clone, shared,
+    App, Button, Container, EventCtx, Label, List, ListItem, Rect, Redraw, Shared, TextInput,
+    Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 420;
@@ -275,42 +275,27 @@ impl ActionButton {
     }
 }
 
-impl Widget for ActionButton {
+impl saudade::decorator::Decorator for ActionButton {
+    type Inner = Button;
+    fn inner(&self) -> &Button {
+        &self.button
+    }
+    fn inner_mut(&mut self) -> &mut Button {
+        &mut self.button
+    }
+
     fn redraw_handle(&self) -> Option<&Redraw> {
         Some(&self.redraw)
-    }
-
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.button);
-    }
-
-    fn bounds(&self) -> Rect {
-        self.button.bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.button.paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.button.event(event, ctx);
     }
     /// Enable or disable the button as the predicate says now. The button
     /// repaints itself if that changed it.
     fn on_update(&mut self, _ctx: &mut EventCtx) {
         self.button.set_enabled((self.enabled)());
     }
-    fn captures_pointer(&self) -> bool {
-        self.button.captures_pointer()
-    }
     fn focusable(&self) -> bool {
         // Pull the live flag so a disabled button drops out of Tab cycling
         // immediately, even mid-event, before `on_update` has caught up.
         (self.enabled)()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.button.set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.button.layout(bounds);
     }
 }
 
@@ -323,6 +308,7 @@ impl Widget for ActionButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use saudade::Event;
 
     fn seeded() -> (Shared<Model>, Shared<List>) {
         let model = shared(Model {
