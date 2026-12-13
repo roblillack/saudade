@@ -269,6 +269,7 @@ impl Widget for Dialog {
         self.modal.layout(bounds);
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.open_pending(painter, theme);
         self.modal.paint(painter, theme);
     }
@@ -332,7 +333,7 @@ impl MessageBody {
         // confirm key; dismissing the modal is all OK needs to do.
         let ok = Button::new(Rect::new(0, 0, BUTTON_W, BUTTON_H), "OK")
             .default(true)
-            .on_click(|ctx| ctx.request_dismiss());
+            .on_click(|_, ctx| ctx.request_dismiss());
         Self {
             icon,
             message,
@@ -423,7 +424,7 @@ impl ConfirmBody {
         let by = size.h - BUTTON_H - PADDING;
 
         let affirm_btn =
-            Button::new(Rect::new(bx, by, aw, BUTTON_H), affirm).on_click(move |ctx| {
+            Button::new(Rect::new(bx, by, aw, BUTTON_H), affirm).on_click(move |_, ctx| {
                 on_confirm(ctx);
                 ctx.request_dismiss();
             });
@@ -434,7 +435,7 @@ impl ConfirmBody {
             CANCEL_LABEL,
         )
         .default(true)
-        .on_click(|ctx| ctx.request_dismiss());
+        .on_click(|_, ctx| ctx.request_dismiss());
 
         let mut body = Container::new(size.w, size.h);
         body.push(affirm_btn);

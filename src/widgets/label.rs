@@ -117,7 +117,7 @@ impl Label {
     pub fn set_rect(&mut self, rect: Rect) {
         if rect != self.rect {
             self.rect = rect;
-            self.redraw.request();
+            self.redraw.request_moved();
         }
     }
 
@@ -154,6 +154,7 @@ impl Widget for Label {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         if let Some(bg) = self.background {
             painter.fill_rect(self.rect, bg);
         }

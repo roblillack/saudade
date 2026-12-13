@@ -21,7 +21,7 @@
 //!     .add(
 //!         Button::new(Rect::new(60, 40, 80, 24), "OK")
 //!             .default(true)
-//!             .on_click(|cx| cx.close()),
+//!             .on_click(|_, cx| cx.close()),
 //!     );
 //!
 //! App::new(WindowConfig::new("Hello", 200, 80), root).run();

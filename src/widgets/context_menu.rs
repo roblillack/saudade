@@ -400,6 +400,7 @@ impl Widget for ContextMenu {
     /// own. All the main pass does is measure the labels and settle where the
     /// panel goes, so `popup_request` has a rect to open that window at.
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         if self.open && !painter.is_popup_pass() {
             self.place(painter, theme);
         }

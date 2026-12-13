@@ -8,7 +8,7 @@ use crate::widget::Widget;
 use crate::widgets::button::paint_face;
 use crate::widgets::scrollbar::Orientation;
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, usize)>;
+type ChangeHandler = Box<dyn FnMut(&mut ButtonGroup, &mut EventCtx, usize)>;
 
 /// One button of a [`ButtonGroup`]: a label, an icon, or both, drawn the way a
 /// [`Button`](crate::widgets::Button) draws its own.
@@ -163,9 +163,13 @@ impl ButtonGroup {
 
     /// Call `handler` with the index of the button the user selected, whenever
     /// that is a different one than before.
+    ///
+    /// The handler gets the group itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut ButtonGroup, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -175,7 +179,7 @@ impl ButtonGroup {
     /// that wire it up once the widgets it talks to exist.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut ButtonGroup, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -240,8 +244,10 @@ impl ButtonGroup {
             return;
         }
         self.selected = Some(index);
-        if let Some(handler) = self.on_change.as_mut() {
-            handler(ctx, index);
+        if let Some(mut handler) = self.on_change.take() {
+            handler(self, ctx, index);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
             ctx.note_handler_ran();
         }
     }
@@ -274,6 +280,7 @@ impl Widget for ButtonGroup {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         for (i, button) in self.buttons.iter().enumerate() {
             let rect = self.button_rect(i);
             let merged = self.merged(i);
@@ -388,7 +395,7 @@ impl Widget for ButtonGroup {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }
@@ -410,7 +417,7 @@ mod tests {
         let sink = changes.clone();
         let group = ButtonGroup::horizontal(Rect::new(0, 0, 151, 24))
             .with_buttons(["Left", "Center", "Right"])
-            .on_change(move |_cx, i| sink.borrow_mut().push(i));
+            .on_change(move |_, _cx, i| sink.borrow_mut().push(i));
         (group, changes)
     }
 

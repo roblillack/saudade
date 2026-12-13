@@ -120,7 +120,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             .with_precision(1)
             .with_unit("mm")
             .with_value(value)
-            .on_change(move |_cx, mm| setup.borrow_mut().margins[side] = mm)
+            .on_change(move |_, _cx, mm| setup.borrow_mut().margins[side] = mm)
     };
 
     let scale = NumberInput::new(Rect::new(72, 184, 72, 24))
@@ -130,14 +130,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_value(100.0)
         .on_change({
             let setup = setup.clone();
-            move |_cx, percent| setup.borrow_mut().scale = percent
+            move |_, _cx, percent| setup.borrow_mut().scale = percent
         });
     let copies = NumberInput::new(Rect::new(216, 184, 72, 24))
         .with_range(1.0, 99.0)
         .with_value(1.0)
         .on_change({
             let setup = setup.clone();
-            move |_cx, n| setup.borrow_mut().copies = n as u32
+            move |_, _cx, n| setup.borrow_mut().copies = n as u32
         });
 
     let paper = Dropdown::new(Rect::new(104, 16, 184, 24))
@@ -145,7 +145,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_selected(setup.borrow().paper)
         .on_change({
             let setup = setup.clone();
-            move |_cx, index| setup.borrow_mut().paper = index
+            move |_, _cx, index| setup.borrow_mut().paper = index
         });
 
     // The buttons are in the order of `ORIENTATIONS`, so the index of the
@@ -158,19 +158,19 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_selected(setup.borrow().orientation)
         .on_change({
             let setup = setup.clone();
-            move |_cx, index| setup.borrow_mut().orientation = index
+            move |_, _cx, index| setup.borrow_mut().orientation = index
         });
 
     let ok = Button::new(Rect::new(320, 184, 60, 24), "OK")
         .default(true)
         .on_click({
             let setup = setup.clone();
-            move |cx| {
+            move |_, cx| {
                 print_settings(&setup.borrow());
                 cx.close();
             }
         });
-    let cancel = Button::new(Rect::new(388, 184, 60, 24), "Cancel").on_click(|cx| cx.close());
+    let cancel = Button::new(Rect::new(388, 184, 60, 24), "Cancel").on_click(|_, cx| cx.close());
 
     let caption = |x, y, w, text| FocusLabel::new(Rect::new(x, y, w, 24), text);
 

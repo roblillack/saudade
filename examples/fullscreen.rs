@@ -139,7 +139,7 @@ pub fn window(start_fullscreen: bool) -> (WindowConfig, impl Widget) {
     let demo = Demo {
         rect: Rect::new(0, 0, 0, 0),
         button: Button::new(Rect::new(0, 0, 0, 0), button_label(start_fullscreen))
-            .on_click(|cx| cx.toggle_fullscreen()),
+            .on_click(|_, cx| cx.toggle_fullscreen()),
         fullscreen: start_fullscreen,
     };
     (

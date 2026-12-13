@@ -59,9 +59,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
   (#126)
 - `Widget::for_each_child` and `Widget::redraw_handle`. The runtime finds
   the widgets' `Redraw` handles through `redraw_handle`, walking the tree
-  with `for_each_child`, which every container implements. A request from a
-  widget the runtime can't reach repaints the whole window, so a tree whose
-  containers don't implement it repaints as it always did. (#126)
+  with `for_each_child`, which every container implements. A widget the
+  runtime can't reach — inside a widget of the app's own without
+  `for_each_child` — still repaints only what it asked for where that says
+  where: a `Redraw::request_rect`, or a built-in widget, which notes where
+  it was painted. One that moved, or a `Redraw::request` of a widget of the
+  app's own, repaints the whole window. So a widget of the app's own needs
+  no more than a `Redraw` it asks with `request_rect`, and one that holds
+  others needn't implement `for_each_child`. (#126)
 - `Widget::on_update`, called after every event on the widgets whose handle
   is `Redraw::polling()`: for a widget that shows state it can't hear change
   — a model other widgets share — to compare and ask for the repaint that
@@ -114,6 +119,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
   (see `Redraw`), and widgets of the app's own have to ask, or the app turns
   on `App::repaint_after_handlers`. `SAUDADE_CHECK_DAMAGE=1` reports what a
   repaint missed. (#126)
+- **Breaking:** handlers get the widget they belong to first:
+  `Button::on_click(|button, ctx| …)`, and likewise `Checkbox::on_toggle`,
+  `Dropdown`, `TextInput`, `Slider`, `NumberInput` and `ButtonGroup`'s
+  `on_change`, and `SpinButton::on_step`, the value they had as their last
+  argument. A handler can change its own widget there, which it couldn't
+  through the `Rc` the tree holds it in: that is borrowed while the handler
+  runs. (#126)
 - **Breaking:** the fields that change what a widget shows are private, so
   that changing them repaints it; use the setters: `Label` (`set_text`,
   `set_size`, `set_color`, `set_background`, `set_rect`), `Button`

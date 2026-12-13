@@ -1483,7 +1483,7 @@ fn tab_propagates_through_single_child_outer_container() {
     let fired: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let make_btn = |x: i32, label: &'static str| {
         let f = fired.clone();
-        Button::new(Rect::new(x, 10, 60, 24), label).on_click(move |_cx| {
+        Button::new(Rect::new(x, 10, 60, 24), label).on_click(move |_, _cx| {
             *f.borrow_mut() = Some(label.to_string());
         })
     };
@@ -1568,7 +1568,7 @@ fn default_button_fires_on_enter_from_any_focus() {
     let fired: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
     let make_btn = |x: i32, label: &'static str, default: bool| {
         let f = fired.clone();
-        let mut b = Button::new(Rect::new(x, 40, 60, 24), label).on_click(move |_cx| {
+        let mut b = Button::new(Rect::new(x, 40, 60, 24), label).on_click(move |_, _cx| {
             f.borrow_mut().push(label.to_string());
         });
         if default {
@@ -1673,7 +1673,7 @@ fn dropdown_open_select_and_keyboard() {
     let mut dd = Dropdown::new(Rect::new(0, 0, 100, 24)).with_items(["a", "b", "c"]);
     dd.set_on_change({
         let changes = changes.clone();
-        move |_cx, idx| changes.borrow_mut().push(idx)
+        move |_, _cx, idx| changes.borrow_mut().push(idx)
     });
     assert_eq!(dd.selected_index(), Some(0));
 
@@ -1762,13 +1762,13 @@ fn open_dropdown_blocks_default_button_enter() {
     let mut dd = Dropdown::new(Rect::new(10, 10, 120, 24)).with_items(["a", "b", "c"]);
     dd.set_on_change({
         let changes = changes.clone();
-        move |_cx, idx| changes.borrow_mut().push(idx)
+        move |_, _cx, idx| changes.borrow_mut().push(idx)
     });
     let book = Button::new(Rect::new(10, 50, 80, 24), "Book")
         .default(true)
         .on_click({
             let booked = booked.clone();
-            move |_cx| *booked.borrow_mut() += 1
+            move |_, _cx| *booked.borrow_mut() += 1
         });
 
     let mut container = Container::new(160, 90).add(dd).add(book);

@@ -10,7 +10,7 @@ use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widgets::scrollbar::{Orientation, REPEAT_DELAY, REPEAT_INTERVAL};
 
-type StepHandler = Box<dyn FnMut(&mut EventCtx, i32)>;
+type StepHandler = Box<dyn FnMut(&mut SpinButton, &mut EventCtx, i32)>;
 
 // The scrollbar's arrow glyphs. Each sits centered in a 16-unit viewBox, the
 // scrollbar's arrow button, and is drawn into a box of that size (see
@@ -124,9 +124,13 @@ impl SpinButton {
     /// steps: positive for the up / right arrow, negative for the down / left
     /// one. A click and each auto-repeat are one step (`1` or `-1`); a quick
     /// turn of the wheel may deliver several at once.
+    ///
+    /// The handler gets the spin button itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_step<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, i32) + 'static,
+        F: FnMut(&mut SpinButton, &mut EventCtx, i32) + 'static,
     {
         self.on_step = Some(Box::new(handler));
         self
@@ -136,7 +140,7 @@ impl SpinButton {
     /// that wire it up once the widgets it talks to exist.
     pub fn set_on_step<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, i32) + 'static,
+        F: FnMut(&mut SpinButton, &mut EventCtx, i32) + 'static,
     {
         self.on_step = Some(Box::new(handler));
     }
@@ -311,6 +315,7 @@ impl Widget for SpinButton {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // The scrollbar's light button chrome for each half. The second one
         // drawn overlaps the first by a pixel, and marks that edge merged so
         // their borders land on the same device pixels at every scale.
@@ -357,9 +362,11 @@ impl Widget for SpinButton {
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         let steps = self.handle(event, ctx);
         if steps != 0
-            && let Some(handler) = self.on_step.as_mut()
+            && let Some(mut handler) = self.on_step.take()
         {
-            handler(ctx, steps);
+            handler(self, ctx, steps);
+            // A handler that set another one in its place keeps that.
+            self.on_step.get_or_insert(handler);
             ctx.note_handler_ran();
         }
     }
@@ -374,7 +381,7 @@ impl Widget for SpinButton {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }
@@ -396,7 +403,7 @@ mod tests {
     fn counting(spin: SpinButton) -> (SpinButton, Rc<RefCell<i32>>) {
         let total = Rc::new(RefCell::new(0));
         let sink = total.clone();
-        let spin = spin.on_step(move |_cx, steps| *sink.borrow_mut() += steps);
+        let spin = spin.on_step(move |_, _cx, steps| *sink.borrow_mut() += steps);
         (spin, total)
     }
 

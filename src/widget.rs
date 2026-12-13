@@ -85,9 +85,15 @@ pub trait Widget {
     /// The runtime walks the tree through this to find the widgets'
     /// [`Redraw`] handles — what lets a widget ask for its own repaint from a
     /// setter, see [`redraw_handle`](Self::redraw_handle) — and the widgets
-    /// that want [`on_update`](Self::on_update). A widget it can't reach can't
-    /// ask for less than the whole window. Every container implements it, and
-    /// so does a shared `Rc<RefCell<W>>`, handing over the widget inside.
+    /// that want [`on_update`](Self::on_update). Every container implements
+    /// it, and so does a shared `Rc<RefCell<W>>`, handing over the widget
+    /// inside.
+    ///
+    /// A widget of the app's own that holds others needn't: the built-in
+    /// widgets inside it still repaint just where they were painted. Only
+    /// what can't say where it shows repaints the whole window — a widget
+    /// that moved, a [`Redraw::request`] of a widget of the app's own — and
+    /// the widgets that poll aren't polled.
     ///
     /// Default: no children.
     fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn Widget)) {}
@@ -97,7 +103,8 @@ pub trait Widget {
     ///
     /// A widget whose look changes only in its own `event`, through
     /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect),
-    /// needs none, nor does one that only passes things on to its children.
+    /// needs none, nor does one that only passes things on to its children,
+    /// nor one that only asks with [`Redraw::request_rect`], which says where.
     /// Default: none.
     fn redraw_handle(&self) -> Option<&Redraw> {
         None
@@ -274,7 +281,7 @@ pub trait Widget {
 /// let button = Rc::new(RefCell::new(Button::new(rect, "Launch")));
 /// let check = Checkbox::new(rect, "Armed").on_toggle({
 ///     let button = button.clone();
-///     move |_, on| button.borrow_mut().set_enabled(on)
+///     move |_, _, on| button.borrow_mut().set_enabled(on)
 /// });
 /// let root = Container::new(w, h).add(check).add(button);
 /// ```

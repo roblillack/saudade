@@ -2299,12 +2299,14 @@ impl AppHandler {
         let theme = self.themes.current();
         let (screen, display_dpi, bg) = (self.screen, self.display_dpi, &self.bg);
         let root = &mut self.root;
+        let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], clip: Option<crate::damage::PhysRect>| {
             let mut painter = Painter::with_popup_anchor(
                 pixels, width, height, self.scale, origin_x, origin_y, fonts, None,
             )
             .with_screen(screen)
-            .with_display_dpi(display_dpi);
+            .with_display_dpi(display_dpi)
+            .with_redraw_root(redraw_root.clone());
             // `scale` above is saudade's logical→physical factor, which a UI
             // scale lifts above the display's own; widgets asking what the
             // *display* is set to want that one.

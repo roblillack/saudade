@@ -101,7 +101,7 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let undo = ToolButton::new(
         Button::new(Rect::new(12, 12, 84, 26), "Undo").on_click({
             let doc = doc.clone();
-            move |_| doc.borrow_mut().undo()
+            move |_, _| doc.borrow_mut().undo()
         }),
         {
             let doc = doc.clone();
@@ -112,7 +112,7 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let redo = ToolButton::new(
         Button::new(Rect::new(104, 12, 84, 26), "Redo").on_click({
             let doc = doc.clone();
-            move |_| doc.borrow_mut().redo()
+            move |_, _| doc.borrow_mut().redo()
         }),
         {
             let doc = doc.clone();
@@ -344,7 +344,7 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
             MAX_DIAMETER,
         )
         .with_value(current)
-        .on_change(move |_, value| {
+        .on_change(move |_, _, value| {
             if let Some(a) = adjust.borrow_mut().as_mut() {
                 a.diameter = value;
             }
@@ -354,7 +354,7 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
             "OK",
         )
         .default(true)
-        .on_click(|cx| cx.request_dismiss());
+        .on_click(|_, cx| cx.request_dismiss());
         let body = Container::new(DIALOG_W, DIALOG_H)
             .add(Label::new(
                 Rect::new(16, 14, DIALOG_W - 32, 20),

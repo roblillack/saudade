@@ -7,7 +7,7 @@ use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
-type ClickHandler = Box<dyn FnMut(&mut EventCtx)>;
+type ClickHandler = Box<dyn FnMut(&mut Button, &mut EventCtx)>;
 
 /// Edge of the square box a button's [icon](Button::with_icon) is fit into.
 const ICON_SIZE: i32 = 12;
@@ -132,7 +132,7 @@ impl Button {
     pub fn set_rect(&mut self, rect: Rect) {
         if rect != self.rect {
             self.rect = rect;
-            self.redraw.request();
+            self.redraw.request_moved();
         }
     }
 
@@ -150,17 +150,25 @@ impl Button {
         }
     }
 
+    /// Call `handler` when the button is clicked, or pressed with Enter or
+    /// Space.
+    ///
+    /// The handler gets the button itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_click<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx) + 'static,
+        F: FnMut(&mut Button, &mut EventCtx) + 'static,
     {
         self.on_click = Some(Box::new(handler));
         self
     }
 
     fn fire(&mut self, ctx: &mut EventCtx) {
-        if let Some(handler) = self.on_click.as_mut() {
-            handler(ctx);
+        if let Some(mut handler) = self.on_click.take() {
+            handler(self, ctx);
+            // A handler that set another one in its place keeps that.
+            self.on_click.get_or_insert(handler);
             ctx.note_handler_ran();
         }
     }
@@ -251,6 +259,7 @@ impl Widget for Button {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let pressed_visual = self.press != Press::None && self.armed;
         // The painter decides per-scale whether the frame needs a crisp
         // physical-pixel pass — this widget just hands it logical bounds.

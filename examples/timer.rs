@@ -58,7 +58,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let elapsed = elapsed.clone();
             let gauge = gauge.clone();
             let duration_label = duration_label.clone();
-            move |_, d| {
+            move |_, _, d| {
                 // The gauge must follow the duration *immediately*, even while
                 // the timer is stopped — so recompute the fill right here
                 // instead of waiting for the next tick.
@@ -74,7 +74,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let elapsed = elapsed.clone();
         let gauge = gauge.clone();
         let elapsed_label = elapsed_label.clone();
-        move |_| {
+        move |_, _| {
             *elapsed.borrow_mut() = 0.0;
             gauge.borrow_mut().set_fraction(0.0);
             elapsed_label.borrow_mut().set_text("0.0 s".to_string());

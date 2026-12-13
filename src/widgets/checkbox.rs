@@ -7,7 +7,7 @@ use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
-type ToggleHandler = Box<dyn FnMut(&mut EventCtx, bool)>;
+type ToggleHandler = Box<dyn FnMut(&mut Checkbox, &mut EventCtx, bool)>;
 
 const BOX_SIZE: i32 = 13;
 const LABEL_GAP: i32 = 4;
@@ -80,9 +80,14 @@ impl Checkbox {
         }
     }
 
+    /// Call `handler` with the new value whenever the user toggles the box.
+    ///
+    /// The handler gets the checkbox itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, bool) + 'static,
+        F: FnMut(&mut Checkbox, &mut EventCtx, bool) + 'static,
     {
         self.on_toggle = Some(Box::new(handler));
         self
@@ -103,7 +108,7 @@ impl Checkbox {
     /// anchored to the bottom of a resizable window.
     pub fn set_rect(&mut self, rect: Rect) {
         if self.rect != rect {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = rect;
     }
@@ -111,8 +116,10 @@ impl Checkbox {
     fn toggle(&mut self, ctx: &mut EventCtx) {
         self.checked = !self.checked;
         ctx.request_paint_rect(self.box_rect());
-        if let Some(handler) = self.on_toggle.as_mut() {
-            handler(ctx, self.checked);
+        if let Some(mut handler) = self.on_toggle.take() {
+            handler(self, ctx, self.checked);
+            // A handler that set another one in its place keeps that.
+            self.on_toggle.get_or_insert(handler);
             ctx.note_handler_ran();
         }
     }
@@ -140,6 +147,7 @@ impl Widget for Checkbox {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let box_rect = self.box_rect();
         let pressed_visual = self.pressed && self.armed;
 
@@ -260,7 +268,7 @@ impl Widget for Checkbox {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }

@@ -72,7 +72,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 let start = start.clone();
                 let back = back.clone();
                 let dialog = dialog.clone();
-                move |_| {
+                move |_, _| {
                     let is_return = flight_type.borrow().selected_index() == Some(RETURN);
                     let start_date = start.borrow().text();
                     let message = if is_return {
@@ -96,7 +96,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |_, idx| {
+        move |_, _, idx| {
             let is_return = idx == RETURN;
             // Safe to mutate `back` here: this runs from the dropdown's event,
             // not the return field's.
@@ -120,7 +120,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |_, text| {
+        move |_, _, text| {
             let is_return = flight_type.borrow().selected_index() == Some(RETURN);
             let back_text = back.borrow().text();
             revalidate(text, &back_text, is_return, &book, &start_err, &back_err);
@@ -133,7 +133,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |_, text| {
+        move |_, _, text| {
             let is_return = flight_type.borrow().selected_index() == Some(RETURN);
             let start_text = start.borrow().text();
             revalidate(&start_text, text, is_return, &book, &start_err, &back_err);

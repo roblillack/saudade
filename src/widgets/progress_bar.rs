@@ -61,7 +61,7 @@ impl ProgressBar {
 
     pub fn set_rect(&mut self, rect: Rect) {
         if self.rect != rect {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = rect;
     }
@@ -77,6 +77,7 @@ impl Widget for ProgressBar {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // Sunken white field with a 1px black border — the same chrome a
         // single-line input wears, so the bar reads as a recessed gauge.
         painter.fill_rect(self.rect, theme.background);
@@ -114,7 +115,7 @@ impl Widget for ProgressBar {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }

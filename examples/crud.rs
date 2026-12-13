@@ -87,7 +87,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let filter = TextInput::new(Rect::new(104, 14, 150, 22)).on_change({
         let model = model.clone();
         let list = list.clone();
-        move |_, text| {
+        move |_, _, text| {
             // Note which database row is selected under the *old* filter before
             // we change it, so it survives the rebuild if it still matches.
             let keep = {
@@ -107,7 +107,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let list = list.clone();
             let name = name.clone();
             let surname = surname.clone();
-            move |_| {
+            move |_, _| {
                 let person = read_person(&name, &surname);
                 let new_db = {
                     let mut m = model.borrow_mut();
@@ -132,7 +132,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let list = list.clone();
             let name = name.clone();
             let surname = surname.clone();
-            move |_| {
+            move |_, _| {
                 let target = {
                     let m = model.borrow();
                     m.selected_db(list.borrow().selected_index())
@@ -158,7 +158,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         Button::new(DELETE_RECT, "Delete").on_click({
             let model = model.clone();
             let list = list.clone();
-            move |_| {
+            move |_, _| {
                 let target = {
                     let m = model.borrow();
                     m.selected_db(list.borrow().selected_index())

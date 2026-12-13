@@ -127,7 +127,7 @@ impl ScrollBar {
 
     pub fn set_rect(&mut self, rect: Rect) {
         if self.rect != rect {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = rect;
     }
@@ -429,6 +429,7 @@ impl Widget for ScrollBar {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let up = self.neg_arrow_rect();
         let down = self.pos_arrow_rect();
         let thumb_opt = (self.max > 0).then(|| self.thumb_rect());
@@ -604,7 +605,7 @@ impl Widget for ScrollBar {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }

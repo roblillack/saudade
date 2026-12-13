@@ -514,6 +514,7 @@ impl Widget for MenuBar {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.rebuild_label_rects(painter, theme);
         self.cache.popup = self.open.map(|idx| self.compute_popup(idx, painter, theme));
 

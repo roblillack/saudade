@@ -347,7 +347,7 @@ impl Widget for Column {
 
     fn layout(&mut self, bounds: Rect) {
         if bounds != self.bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.bounds = bounds;
 
@@ -405,6 +405,7 @@ impl Widget for Column {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // Reconcile the focus visual with menu / overlay state just before
         // drawing, so an open menu or modal's keyboard ownership is reflected
         // (suspended content focus) regardless of which event-dispatch path

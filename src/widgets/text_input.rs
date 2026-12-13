@@ -14,7 +14,7 @@ const MULTI_CLICK_SLOP: i32 = 3;
 /// How long each half of the caret blink lasts while the widget is focused.
 const BLINK_HALF_MS: u64 = 500;
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, &str)>;
+type ChangeHandler = Box<dyn FnMut(&mut TextInput, &mut EventCtx, &str)>;
 
 /// Everything an edit can change about a [`TextInput`]: its text, caret,
 /// selection, and how far it is scrolled. A field that only takes some texts —
@@ -142,9 +142,15 @@ impl TextInput {
         self
     }
 
+    /// Call `handler` with the text whenever the user changes it — typing,
+    /// deleting, cutting or pasting. Never for [`set_text`](Self::set_text).
+    ///
+    /// The handler gets the field itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, &str) + 'static,
+        F: FnMut(&mut TextInput, &mut EventCtx, &str) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -158,7 +164,7 @@ impl TextInput {
     /// each other without looping.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, &str) + 'static,
+        F: FnMut(&mut TextInput, &mut EventCtx, &str) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -175,7 +181,7 @@ impl TextInput {
     pub fn set_rect(&mut self, rect: Rect) {
         if rect != self.rect {
             self.rect = rect;
-            self.redraw.request();
+            self.redraw.request_moved();
         }
     }
 
@@ -589,8 +595,10 @@ impl TextInput {
             return;
         }
         let text: String = self.chars.iter().collect();
-        if let Some(handler) = self.on_change.as_mut() {
-            handler(ctx, &text);
+        if let Some(mut handler) = self.on_change.take() {
+            handler(self, ctx, &text);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
             ctx.note_handler_ran();
         }
         ctx.request_paint_rect(self.rect);
@@ -607,6 +615,7 @@ impl Widget for TextInput {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let font_size = self.font_size_for(theme);
 
         let field_bg = if self.enabled {

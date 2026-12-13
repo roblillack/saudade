@@ -94,7 +94,7 @@ fn main() {
         .add(
             Button::new(Rect::new(70, 60, 80, 24), "OK")
                 .default(true)
-                .on_click(|cx| cx.close()),
+                .on_click(|_, cx| cx.close()),
         );
 
     App::new(WindowConfig::new("Hello", 220, 100), root).run();
@@ -895,7 +895,7 @@ action.
 ```rust
 Button::new(Rect::new(317, 16, 60, 22), "OK")
     .default(true)
-    .on_click(|cx| cx.close());
+    .on_click(|_, cx| cx.close());
 ```
 
 Press behavior matches Windows: pressing inside arms the button,
@@ -941,7 +941,7 @@ let orientation = ButtonGroup::horizontal(Rect::new(104, 48, 184, 24))
         GroupButton::new("Portrait").with_icon(PORTRAIT), // icon and label
         GroupButton::new("Landscape").with_icon(LANDSCAPE),
     ])
-    .on_change(|cx, index| {
+    .on_change(|_, cx, index| {
         // fires when the user selects a different button
         cx.request_paint();
     });
@@ -977,7 +977,7 @@ label to the right.
 ```rust
 Checkbox::new(Rect::new(16, 200, 200, 16), "Add to favorites")
     .checked(true)
-    .on_toggle(|cx, checked| {
+    .on_toggle(|_, cx, checked| {
         // fires with the new state
         cx.request_paint();
     });
@@ -1325,7 +1325,7 @@ control — use it to dial a number.
 let slider = Slider::new(Rect::new(16, 16, 200, 24), 0, 100)
     .with_value(40)
     .with_step(5)                       // arrow-key increment (default 1)
-    .on_change(|cx, value| {
+    .on_change(|_, cx, value| {
         // fires on every change, including continuously during a drag
         cx.request_paint();
     });
@@ -1359,7 +1359,7 @@ in already.
 
 ```rust
 let paper = SpinButton::vertical(Rect::new(272, 16, 16, 24))
-    .on_step(|cx, steps| {
+    .on_step(|_, cx, steps| {
         // +1 for the up / right arrow, -1 for the down / left one
         cx.request_paint();
     });
@@ -1406,7 +1406,7 @@ anywhere one line is enough.
 ```rust
 let celsius = TextInput::new(Rect::new(16, 16, 120, 22))
     .with_text("0")
-    .on_change(|cx, text| {
+    .on_change(|_, cx, text| {
         // fires on every edit made in the field, with the new text
         cx.request_paint();
     });
@@ -1466,7 +1466,7 @@ let margin = NumberInput::new(Rect::new(72, 120, 72, 24))
     .with_precision(1)                  // decimals shown (default 0) — set it
     .with_value(25.0)                   // before the value, which it rounds
     .with_unit("mm")                    // grey, next to the arrows (default none)
-    .on_change(|cx, mm| {
+    .on_change(|_, cx, mm| {
         // fires whenever the user changes the value
         cx.request_paint();
     });
@@ -1724,7 +1724,7 @@ edge.
 let flight_type = Dropdown::new(Rect::new(16, 16, 200, 24))
     .with_items(["one-way flight", "return flight"])
     .with_selected(0)
-    .on_change(|cx, index| {
+    .on_change(|_, cx, index| {
         // fires whenever the selection changes
         cx.request_paint();
     });
@@ -1975,7 +1975,9 @@ pub trait Widget {
 - `event` reacts to typed input; default is no-op.
 - `for_each_child` hands every widget this one holds to `f`. The runtime
   walks the tree through it to find the widgets' repaint handles; every
-  container implements it.
+  container implements it. A widget of the app's own that holds others
+  needn't: the built-in widgets inside still repaint just where they were
+  painted, and only one that moved repaints the whole window.
 - An `Rc<RefCell<W>>` of a widget is a widget too, passing every hook on to
   the one inside: add one clone of it to the tree and keep another in the
   handlers that change it, with no wrapper to write.
@@ -1984,10 +1986,11 @@ pub trait Widget {
   own `event` — the way FLTK's `redraw()` works. The built-in widgets'
   setters do, so a handler can call `button.set_enabled(false)` or
   `list.set_items(…)` and ask for no repaint. A request repaints the
-  widget's `paint_bounds`, where it is and where it last was; one from a
-  widget the runtime can't reach through `for_each_child` repaints the whole
-  window. Clones share the handle, so a handler can hold the handle of a
-  widget it changes and ask for its repaint.
+  widget's `paint_bounds`, where it is and where it last was. A widget of
+  the app's own that asks with `request_rect(self.bounds())` needn't hand
+  out its handle at all: keeping one is all the wiring it needs. Clones
+  share the handle, so a handler can hold the handle of a widget it changes
+  and ask for its repaint.
 - `paint_bounds` is everything the widget paints — its bounds unless it
   paints a focus ring or shadow outside them. Containers skip a child whose
   paint bounds lie outside the part of the window being repainted

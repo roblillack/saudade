@@ -287,7 +287,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             .with_step(5)
             .on_change({
                 let factor = factor.clone();
-                move |_, pct| factor.set(pct as f32 / 100.0)
+                move |_, _, pct| factor.set(pct as f32 / 100.0)
             }),
     ));
     let labels: Vec<FlexLabel> = vec![
@@ -323,7 +323,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let button = Button::new(preset_rect(i as i32, init_w), label).on_click({
                 let slider = slider.clone();
                 let factor = factor.clone();
-                move |_| {
+                move |_, _| {
                     slider.borrow_mut().set_value(pct);
                     factor.set(pct as f32 / 100.0);
                 }
@@ -335,7 +335,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let zoom_box = Rc::new(RefCell::new(
         Checkbox::new(zoom_rect(init_h), "Zoom in 2x").on_toggle({
             let zoom = zoom.clone();
-            move |_, on| zoom.set(on)
+            move |_, _, on| zoom.set(on)
         }),
     ));
     // Fitting the preview to the window takes the zoom out of play: the fit is
@@ -346,7 +346,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         Checkbox::new(fit_rect(init_h), "Scale to fit").on_toggle({
             let fit = fit.clone();
             let zoom_box = zoom_box.clone();
-            move |_, on| {
+            move |_, _, on| {
                 fit.set(on);
                 zoom_box.borrow_mut().set_enabled(!on);
             }

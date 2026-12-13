@@ -70,7 +70,7 @@ impl Image {
     pub fn set_position(&mut self, x: i32, y: i32) {
         if (x, y) != (self.x, self.y) {
             (self.x, self.y) = (x, y);
-            self.redraw.request();
+            self.redraw.request_moved();
         }
     }
 
@@ -114,6 +114,7 @@ impl Widget for Image {
     }
 
     fn paint(&mut self, painter: &mut Painter, _theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         for py in 0..self.height {
             for px in 0..self.width {
                 let color = Color(self.pixels[(py * self.width + px) as usize]);

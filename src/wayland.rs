@@ -2080,6 +2080,7 @@ impl State {
         // from the content's corner, inside the decorations if there are any.
         let theme = self.themes.current();
         let (root, bg) = (&mut self.root, &self.bg);
+        let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], rects: &[PhysRect]| {
             let mut painter = Painter::with_popup_anchor(
                 pixels,
@@ -2091,7 +2092,8 @@ impl State {
                 fonts,
                 None,
             )
-            .with_display_dpi(display_dpi);
+            .with_display_dpi(display_dpi)
+            .with_redraw_root(redraw_root.clone());
             // Report the scale the display is presented at (e.g. 1.25), which
             // is neither the integer scale the buffer is rasterized at nor the
             // scale the UI is drawn at: widgets asking what the *display* is

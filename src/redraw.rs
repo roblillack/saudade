@@ -17,10 +17,13 @@
 //! widget without a handle is passed through: its children link to whatever
 //! is above it.
 //!
-//! A request from a handle that isn't linked to a window — a widget nothing
-//! visits, one whose parent has no `for_each_child`, one taken out of the
-//! tree — repaints the whole window: it can't say where it shows, if at all,
-//! so it is treated like [`EventCtx::request_paint`](crate::EventCtx::request_paint).
+//! A widget the runtime can't reach — one inside a widget of the app's own
+//! that has no `for_each_child` — still repaints only what it asked for, as
+//! long as that says where: a [`Redraw::request_rect`], or a
+//! [`Redraw::request`] from a built-in widget, which notes where it was
+//! painted. Anything else — a request from a widget that was never painted,
+//! or one that moved — repaints the whole window, as
+//! [`EventCtx::request_paint`](crate::EventCtx::request_paint) does.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -41,6 +44,13 @@ const FULL: u8 = 1 << 2;
 const RECTS: u8 = 1 << 3;
 /// The node is in [`UNLINKED`], to be checked once the tree is linked again.
 const PENDING: u8 = 1 << 4;
+/// The widget moved: where it is painted now is known only to the widget.
+const MOVED: u8 = 1 << 5;
+/// The node hangs straight off a window's root, which keeps it in
+/// [`Node::direct`]: the runtime found no way to it through the tree, but it
+/// was painted in the window, or asked for something while that window was
+/// being looked at.
+const DIRECT: u8 = 1 << 6;
 
 thread_local! {
     /// A handle has been created, or has asked for something without being
@@ -48,7 +58,7 @@ thread_local! {
     static RELINK: Cell<bool> = const { Cell::new(false) };
     /// Handles that asked for something while they weren't linked to a
     /// window. Those still not linked once the tree has been linked again
-    /// repaint the whole window.
+    /// are hung straight off the window's root (see [`DIRECT`]).
     static UNLINKED: RefCell<Vec<Weak<Node>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -68,6 +78,8 @@ struct Node {
     /// A descendant wants `on_update`; worked out each time the tree is
     /// linked.
     poll_child: Cell<bool>,
+    /// On a root: the [`DIRECT`] nodes hanging off it.
+    direct: RefCell<Vec<Weak<Node>>>,
 }
 
 impl Node {
@@ -80,6 +92,7 @@ impl Node {
             root,
             polls,
             poll_child: Cell::new(false),
+            direct: RefCell::new(Vec::new()),
         })
     }
 
@@ -106,6 +119,13 @@ impl Node {
             UNLINKED.with_borrow_mut(|unlinked| unlinked.push(Rc::downgrade(self)));
         }
         RELINK.set(true);
+    }
+
+    /// Hang the node straight off `root`, a window's.
+    fn attach(self: &Rc<Self>, root: &Rc<Node>) {
+        *self.parent.borrow_mut() = Rc::downgrade(root);
+        self.set(DIRECT);
+        root.direct.borrow_mut().push(Rc::downgrade(self));
     }
 
     fn reaches_root(&self) -> bool {
@@ -151,9 +171,26 @@ impl Node {
 /// }
 /// ```
 ///
-/// Every container between the widget and the window has to let the runtime
-/// reach it, through [`Widget::for_each_child`](crate::Widget::for_each_child).
-/// A request from a widget the runtime can't reach repaints the whole window.
+/// The runtime reaches the widget through the containers'
+/// [`Widget::for_each_child`](crate::Widget::for_each_child). A widget it
+/// can't reach can't say where it is: there, a `request` repaints the whole
+/// window, and [`request_rect`](Self::request_rect) — which says where — is
+/// the one to use. A widget of the app's own that only ever asks with
+/// `request_rect` needn't hand out its handle at all:
+///
+/// ```
+/// # use saudade::*;
+/// struct Lamp { rect: Rect, on: bool, redraw: Redraw }
+///
+/// impl Lamp {
+///     fn set_on(&mut self, on: bool) {
+///         if on != self.on {
+///             self.on = on;
+///             self.redraw.request_rect(self.rect);
+///         }
+///     }
+/// }
+/// ```
 ///
 /// Clones share the one handle, so a handler can hold on to the handle of the
 /// widget it changes and ask for its repaint: what FLTK does with
@@ -195,9 +232,27 @@ impl Redraw {
     /// Repaint the widget: its
     /// [`paint_bounds`](crate::Widget::paint_bounds) as they are when the
     /// runtime collects the request, after the event — and, if the widget has
-    /// moved, as they were when it was last painted.
+    /// moved, as they were when it was last painted. That takes a widget the
+    /// runtime can reach; for one it can't, this repaints the whole window.
     pub fn request(&self) {
         self.0.mark(SELF);
+    }
+
+    /// [`request`](Self::request), for a widget that moved: one the runtime
+    /// can't reach, which knows only where it was painted, repaints the whole
+    /// window rather than leave its new place unpainted.
+    pub(crate) fn request_moved(&self) {
+        self.0.mark(SELF | MOVED);
+    }
+
+    /// The widget was painted at `bounds` in the window whose root is
+    /// `root`: a request of a widget the runtime can't reach repaints there.
+    pub(crate) fn painted_in(&self, root: &Redraw, bounds: Rect) {
+        let node = &self.0;
+        node.painted.set(Some(bounds));
+        if node.parent.borrow().upgrade().is_none() {
+            node.attach(&root.0);
+        }
     }
 
     /// Repaint `rect`, in the same logical coordinates as the widget's bounds:
@@ -241,6 +296,13 @@ impl WindowRedraw {
         self.repaint_after_handlers = on;
     }
 
+    /// The handle a painter of the window's main pass hands the widgets'
+    /// handles, for them to note where they were painted (see
+    /// [`Painter::track`](crate::Painter::track)).
+    pub(crate) fn root_handle(&self) -> Redraw {
+        Redraw(self.root.clone())
+    }
+
     /// After an event, and once before the first frame: link the tree if it
     /// needs it, call [`Widget::on_update`] on the widgets that poll, and add
     /// what the tree's handles asked for to `ctx` — rectangles to its damage,
@@ -256,13 +318,14 @@ impl WindowRedraw {
         let flags = self.root.flags.replace(0);
         if flags & CHILD != 0 {
             collect(root, &mut out);
+            collect_direct(&self.root, &mut out);
         }
         if flags & FULL != 0 {
             out.full = true;
         }
         // A handle that asked for something during `on_update` without being
-        // linked can't say where it shows either.
-        settle_unlinked(&mut out);
+        // linked.
+        settle_unlinked(&self.root, &mut out);
         if self.repaint_after_handlers && ctx.handler_ran {
             out.full = true;
         }
@@ -281,6 +344,7 @@ impl WindowRedraw {
     pub(crate) fn painting_whole(&self, root: &mut dyn Widget) {
         self.root.flags.set(0);
         self.link(root, &mut Collected::default());
+        collect_direct(&self.root, &mut Collected::default());
     }
 
     /// Link every handle in the tree to its nearest ancestor that has one, or
@@ -290,24 +354,58 @@ impl WindowRedraw {
         link(root, &self.root, out);
         self.linked.set(true);
         RELINK.set(false);
-        settle_unlinked(out);
+        settle_unlinked(&self.root, out);
     }
 }
 
 /// Go through the handles that asked for something while they weren't linked
-/// to a window. Any that still aren't, now that the tree has been linked,
-/// can't say where they show, if at all: the whole window is repainted.
-fn settle_unlinked(out: &mut Collected) {
+/// to a window. Any that still aren't, now that the tree has been linked, the
+/// runtime can't reach: they are hung straight off `root`, the window being
+/// looked at, and repaint what they can say of where they show.
+fn settle_unlinked(root: &Rc<Node>, out: &mut Collected) {
     UNLINKED.with_borrow_mut(|unlinked| {
         for node in unlinked.drain(..).filter_map(|node| node.upgrade()) {
             node.flags.set(node.flags.get() & !PENDING);
             if !node.reaches_root() {
-                node.flags.set(0);
-                node.rects.set(Damage::NONE);
-                out.full = true;
+                node.attach(root);
+                settle(&node, out);
             }
         }
     });
+}
+
+/// Add what the [`DIRECT`] nodes hanging off `root` asked for to `out`, and
+/// let go of those the tree reaches now.
+fn collect_direct(root: &Node, out: &mut Collected) {
+    root.direct.borrow_mut().retain(|node| {
+        let Some(node) = node.upgrade() else {
+            return false;
+        };
+        if node.flags.get() & DIRECT == 0 {
+            return false;
+        }
+        settle(&node, out);
+        true
+    });
+}
+
+/// Add what a node the runtime can't reach asked for to `out`, and clear it.
+/// It knows where its widget was last painted, but not where it is now: a
+/// widget that moved, or was never painted, repaints the whole window.
+fn settle(node: &Node, out: &mut Collected) {
+    let flags = node.flags.get();
+    node.flags.set(flags & (PENDING | DIRECT));
+    if flags & (FULL | MOVED) != 0 {
+        out.full = true;
+    } else if flags & SELF != 0 {
+        match node.painted.get() {
+            Some(painted) => out.damage.add(painted),
+            None => out.full = true,
+        }
+    }
+    if flags & RECTS != 0 {
+        out.damage.merge(&node.rects.replace(Damage::NONE));
+    }
 }
 
 #[derive(Default)]

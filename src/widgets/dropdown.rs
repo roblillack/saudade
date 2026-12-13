@@ -8,7 +8,7 @@ use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 use crate::widgets::scrollbar::{SCROLLBAR_THICKNESS, ScrollBar};
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, usize)>;
+type ChangeHandler = Box<dyn FnMut(&mut Dropdown, &mut EventCtx, usize)>;
 
 /// Height of one row inside the open popup list.
 const ITEM_HEIGHT: i32 = 18;
@@ -127,9 +127,15 @@ impl Dropdown {
         self
     }
 
+    /// Call `handler` with the index of the item the user picked, whenever
+    /// that is a different one than before.
+    ///
+    /// The handler gets the dropdown itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut Dropdown, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -141,7 +147,7 @@ impl Dropdown {
     /// exist.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut Dropdown, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -206,7 +212,7 @@ impl Dropdown {
 
     pub fn set_rect(&mut self, rect: Rect) {
         if self.rect != rect {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = rect;
     }
@@ -409,8 +415,10 @@ impl Dropdown {
         }
         let changed = self.selected != Some(idx);
         self.selected = Some(idx);
-        if changed && let Some(handler) = self.on_change.as_mut() {
-            handler(ctx, idx);
+        if changed && let Some(mut handler) = self.on_change.take() {
+            handler(self, ctx, idx);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
             ctx.note_handler_ran();
             ctx.request_paint_rect(self.rect);
         }
@@ -501,6 +509,7 @@ impl Widget for Dropdown {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // Sunken field — the background when live, the face when disabled
         // (white and light gray on the light theme) — with a 1-px outer
         // border, matching TextInput's chrome.
@@ -701,7 +710,7 @@ impl Widget for Dropdown {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }

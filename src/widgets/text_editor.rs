@@ -1203,6 +1203,7 @@ impl Widget for TextEditor {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.sync_scrollbar();
         let text = self.text_area();
 
@@ -1425,7 +1426,7 @@ impl Widget for TextEditor {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
         // Carve the rightmost column for the vertical scrollbar and, if it is

@@ -740,6 +740,7 @@ impl Widget for List {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.sync_scrollbar();
         let text = self.text_area();
         // The field's right edge sits on the scrollbar's own left border (see
@@ -881,7 +882,7 @@ impl Widget for List {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
         let sb_rect = Rect::new(

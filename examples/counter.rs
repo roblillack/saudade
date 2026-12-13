@@ -33,7 +33,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .on_click({
             let count = count.clone();
             let display = display.clone();
-            move |_| {
+            move |_, _| {
                 *count.borrow_mut() += 1;
                 display.borrow_mut().set_text(count.borrow().to_string());
             }

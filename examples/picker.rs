@@ -63,7 +63,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let favorite = favorite.clone();
             let name = name.clone();
             let dialog = dialog.clone();
-            move |cx| {
+            move |_, cx| {
                 let picks: Vec<String> = {
                     let l = list.borrow();
                     l.selected_indices()
@@ -95,7 +95,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let cancel = Button::new(Rect::new(184, 236, 80, 24), "Cancel").on_click({
         let dialog = dialog.clone();
-        move |cx| {
+        move |_, cx| {
             dialog
                 .borrow_mut()
                 .show_info("Cancelled", "No selection was saved.");

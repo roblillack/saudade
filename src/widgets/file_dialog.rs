@@ -370,16 +370,16 @@ impl FileDialogBody {
         ));
         type_dd.borrow_mut().set_on_change({
             let signals = signals.clone();
-            move |_cx, idx| signals.filter.set(Some(idx))
+            move |_, _cx, idx| signals.filter.set(Some(idx))
         });
 
         // OK is the default action, so Enter from any field accepts. Cancel
         // just asks the modal to close.
         let ok = Button::new(geo.ok, "OK").default(true).on_click({
             let signals = signals.clone();
-            move |_cx| signals.accept.set(true)
+            move |_, _cx| signals.accept.set(true)
         });
-        let cancel = Button::new(geo.cancel, "Cancel").on_click(|cx| cx.request_dismiss());
+        let cancel = Button::new(geo.cancel, "Cancel").on_click(|_, cx| cx.request_dismiss());
 
         // Add order == Tab order: name field, list, filter, OK, Cancel. Must
         // match the IDX_LIST constant above.

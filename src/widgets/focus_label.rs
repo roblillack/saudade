@@ -108,12 +108,13 @@ impl Widget for FocusLabel {
 
     fn layout(&mut self, bounds: Rect) {
         if self.rect != bounds {
-            self.redraw.request();
+            self.redraw.request_moved();
         }
         self.rect = bounds;
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         if let Some(bg) = self.background {
             painter.fill_rect(self.rect, bg);
         }

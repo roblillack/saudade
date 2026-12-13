@@ -596,11 +596,32 @@ fn shared<W>(widget: W) -> (Rc<RefCell<W>>, Rc<RefCell<W>>) {
 }
 
 #[test]
+fn a_handler_changes_its_own_widget_while_the_tree_holds_it() {
+    let backend = backend(1.0).with_damage_check(true);
+    let clicks = Rc::new(Cell::new(0));
+    let button = Rc::new(RefCell::new(Button::new(BUTTON, "Clicked 0").on_click({
+        let clicks = clicks.clone();
+        move |button, _| {
+            clicks.set(clicks.get() + 1);
+            button.set_label(format!("Clicked {}", clicks.get()));
+        }
+    })));
+    let mut root = Container::new(W, H).add(button.clone());
+    root.focus_child(0);
+    backend.render(&mut root);
+
+    backend.dispatch(&mut root, &down(at(BUTTON)));
+    let release = backend.dispatch(&mut root, &up(at(BUTTON))).damage;
+    assert_eq!(button.borrow().label(), "Clicked 1");
+    assert_inside(&release, BUTTON);
+}
+
+#[test]
 fn what_a_handler_sets_on_other_widgets_repaints_just_them() {
     let backend = backend(1.0).with_damage_check(true);
     let (label, shared_label) = shared(Label::new(LABEL, "off"));
     let (button, shared_button) = shared(Button::new(BUTTON, "Go"));
-    let check = Checkbox::new(CHECK, "Check me").on_toggle(move |_, on| {
+    let check = Checkbox::new(CHECK, "Check me").on_toggle(move |_, _, on| {
         label.borrow_mut().set_text(if on { "on" } else { "off" });
         button.borrow_mut().set_enabled(!on);
     });
@@ -664,7 +685,7 @@ fn counted(counter: impl FnOnce(Rc<Cell<i32>>) -> (Counter, Option<Redraw>)) -> 
     let (counter, asks) = counter(count.clone());
     let combo = Dropdown::new(COMBO)
         .with_items(["one", "two", "three"])
-        .on_change(move |_, _| {
+        .on_change(move |_, _, _| {
             count.set(count.get() + 1);
             if let Some(redraw) = &asks {
                 redraw.request();
@@ -763,7 +784,7 @@ fn a_widget_that_moves_repaints_where_it_was_too() {
         rect: from,
         redraw: Redraw::new(),
     });
-    let button = Button::new(BUTTON, "Move").on_click(move |_| marker.borrow_mut().move_to(to));
+    let button = Button::new(BUTTON, "Move").on_click(move |_, _| marker.borrow_mut().move_to(to));
     let mut root = Container::new(W, H).add(button).add(shared_marker);
     backend.render(&mut root);
 
@@ -789,17 +810,84 @@ impl Widget for Hidden {
 }
 
 #[test]
-fn a_widget_the_runtime_cant_reach_repaints_everything() {
+fn a_widget_the_runtime_cant_reach_repaints_just_where_it_was_painted() {
     let backend = backend(1.0).with_damage_check(true);
     let label = Rc::new(RefCell::new(Label::new(LABEL, "off")));
     let set = label.clone();
-    let button = Button::new(BUTTON, "Go").on_click(move |_| set.borrow_mut().set_text("on"));
+    let button = Button::new(BUTTON, "Go").on_click(move |_, _| set.borrow_mut().set_text("on"));
+    let mut root = Container::new(W, H).add(button).add(Hidden { label });
+    backend.render(&mut root);
+
+    backend.dispatch(&mut root, &down(at(BUTTON)));
+    let click = backend.dispatch(&mut root, &up(at(BUTTON))).damage;
+    assert_inside(&click, BUTTON.union(LABEL));
+}
+
+#[test]
+fn a_widget_the_runtime_cant_reach_that_moves_repaints_everything() {
+    let backend = backend(1.0).with_damage_check(true);
+    let label = Rc::new(RefCell::new(Label::new(LABEL, "here")));
+    let set = label.clone();
+    let button = Button::new(BUTTON, "Go")
+        .on_click(move |_, _| set.borrow_mut().set_rect(Rect::new(10, 10, 120, 16)));
     let mut root = Container::new(W, H).add(button).add(Hidden { label });
     backend.render(&mut root);
 
     backend.dispatch(&mut root, &down(at(BUTTON)));
     let click = backend.dispatch(&mut root, &up(at(BUTTON))).damage;
     assert!(click.is_full(), "{click:?}");
+}
+
+/// A widget of an app's own that only ever asks with `request_rect`: it holds
+/// a handle and hands it to nobody.
+struct Lamp {
+    rect: Rect,
+    on: bool,
+    redraw: Redraw,
+}
+
+impl Lamp {
+    fn set_on(&mut self, on: bool) {
+        if on != self.on {
+            self.on = on;
+            self.redraw.request_rect(self.rect);
+        }
+    }
+}
+
+impl Widget for Lamp {
+    fn bounds(&self) -> Rect {
+        self.rect
+    }
+    fn paint(&mut self, painter: &mut Painter, _theme: &Theme) {
+        let color = if self.on {
+            Color::rgb(255, 255, 0)
+        } else {
+            Color::BLACK
+        };
+        painter.fill_rect(self.rect, color);
+    }
+}
+
+#[test]
+fn a_widget_that_says_where_it_shows_needs_no_more_wiring() {
+    const LAMP: Rect = Rect::new(200, 40, 20, 20);
+    let backend = backend(1.0).with_damage_check(true);
+    let (lamp, shared_lamp) = shared(Lamp {
+        rect: LAMP,
+        on: false,
+        redraw: Redraw::new(),
+    });
+    let check =
+        Checkbox::new(CHECK, "Lamp").on_toggle(move |_, _, on| lamp.borrow_mut().set_on(on));
+    let mut root = Container::new(W, H).add(check).add(shared_lamp);
+    root.focus_child(0);
+    backend.render(&mut root);
+
+    for _ in 0..2 {
+        let toggle = backend.dispatch(&mut root, &key(NamedKey::Space)).damage;
+        assert_inside(&toggle, CHECK.union(LAMP));
+    }
 }
 
 #[test]

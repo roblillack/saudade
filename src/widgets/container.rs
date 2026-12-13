@@ -96,7 +96,7 @@ impl Container {
     pub fn set_size(&mut self, size: Size) {
         if size != self.size {
             self.size = size;
-            self.redraw.request();
+            self.redraw.request_moved();
         }
     }
 
@@ -286,7 +286,7 @@ impl Widget for Container {
         let dx = bounds.x - self.origin.x;
         let dy = bounds.y - self.origin.y;
         if dx != 0 || dy != 0 {
-            self.redraw.request();
+            self.redraw.request_moved();
             for child in &mut self.children {
                 let b = child.bounds();
                 child.layout(Rect::new(b.x + dx, b.y + dy, b.w, b.h));
@@ -302,6 +302,7 @@ impl Widget for Container {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         if let Some(bg) = self.background {
             painter.fill_rect(self.bounds(), bg);
         }

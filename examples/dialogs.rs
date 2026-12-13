@@ -99,7 +99,7 @@ fn build_app() -> (
     let info = Button::new(next_row(), "Information message").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |_| {
+        move |_, _| {
             msg.borrow_mut()
                 .show_info("Information", "Your changes have been saved.");
             *status.borrow_mut() = "Showed an information box.".to_string();
@@ -108,7 +108,7 @@ fn build_app() -> (
     let warning = Button::new(next_row(), "Warning message").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |_| {
+        move |_, _| {
             msg.borrow_mut()
                 .show_warning("Warning", "This may overwrite existing data.");
             *status.borrow_mut() = "Showed a warning box.".to_string();
@@ -117,7 +117,7 @@ fn build_app() -> (
     let error = Button::new(next_row(), "Error message").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |_| {
+        move |_, _| {
             msg.borrow_mut()
                 .show_error("Error", "The file could not be opened.");
             *status.borrow_mut() = "Showed an error box.".to_string();
@@ -126,7 +126,7 @@ fn build_app() -> (
     let plain = Button::new(next_row(), "Plain message (no icon)").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |_| {
+        move |_, _| {
             msg.borrow_mut().show(
                 "Notice",
                 "A plain message with no icon decoration.",
@@ -139,7 +139,7 @@ fn build_app() -> (
         let confirm = confirm.clone();
         let confirmed = confirmed.clone();
         let status = status.clone();
-        move |_| {
+        move |_, _| {
             confirmed.set(false);
             let confirmed = confirmed.clone();
             confirm.borrow_mut().show_confirm(
@@ -155,7 +155,7 @@ fn build_app() -> (
         let custom = custom.clone();
         let value = value.clone();
         let status = status.clone();
-        move |_| {
+        move |_, _| {
             custom.borrow_mut().show(
                 "Set value",
                 Size::new(CUSTOM_W, CUSTOM_H),
@@ -323,14 +323,14 @@ impl NumberDialog {
             .with_value(original)
             .on_change({
                 let value = value.clone();
-                move |_, v| value.set(v)
+                move |_, _, v| value.set(v)
             });
         let ok = Button::new(Self::ok_rect(local), "OK")
             .default(true)
             .on_click({
                 let value = value.clone();
                 let status = status.clone();
-                move |cx| {
+                move |_, cx| {
                     *status.borrow_mut() = format!("Kept the value at {}.", value.get());
                     cx.request_dismiss();
                 }
@@ -338,7 +338,7 @@ impl NumberDialog {
         let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click({
             let value = value.clone();
             let status = status.clone();
-            move |cx| {
+            move |_, cx| {
                 revert(&value, original, &status);
                 cx.request_dismiss();
             }

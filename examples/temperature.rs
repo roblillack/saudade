@@ -31,7 +31,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     celsius.borrow_mut().set_on_change({
         let fahrenheit = fahrenheit.clone();
-        move |_cx, text| {
+        move |_, _cx, text| {
             if let Ok(c) = text.trim().parse::<f64>() {
                 let f = c * 9.0 / 5.0 + 32.0;
                 fahrenheit.borrow_mut().set_text(&fmt_temp(f));
@@ -41,7 +41,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     fahrenheit.borrow_mut().set_on_change({
         let celsius = celsius.clone();
-        move |_cx, text| {
+        move |_, _cx, text| {
             if let Ok(f) = text.trim().parse::<f64>() {
                 let c = (f - 32.0) * 5.0 / 9.0;
                 celsius.borrow_mut().set_text(&fmt_temp(c));

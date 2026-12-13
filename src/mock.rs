@@ -539,7 +539,8 @@ impl MockBackend {
                 None,
             )
             .with_screen(self.screen)
-            .with_display_dpi(self.display_dpi);
+            .with_display_dpi(self.display_dpi)
+            .with_redraw_root(self.redraw.root_handle());
             painter.set_clip_phys(clip_x0, clip_y0, clip_x1 - clip_x0, clip_y1 - clip_y0);
             match backdrop {
                 Backdrop::Plain => painter.fill_pattern(

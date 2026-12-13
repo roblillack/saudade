@@ -61,7 +61,7 @@ impl Bevel {
     pub fn set_rect(&mut self, rect: Rect) {
         if rect != self.rect {
             self.rect = rect;
-            self.redraw.request();
+            self.redraw.request_moved();
         }
     }
 }
@@ -76,6 +76,7 @@ impl Widget for Bevel {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         match self.style {
             BevelStyle::EtchedLine => {
                 painter.etched_h_line(self.rect.x, self.rect.y, self.rect.w, theme);

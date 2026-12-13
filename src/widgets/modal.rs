@@ -193,6 +193,7 @@ impl Widget for Modal {
     }
 
     fn paint(&mut self, _painter: &mut Painter, _theme: &Theme) {
+
         // The dialog body lives in its own top-level window; nothing is drawn
         // in the main window's normal pass.
     }
