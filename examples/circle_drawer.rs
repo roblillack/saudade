@@ -29,13 +29,10 @@
 //! step, as required. The right-click menu is a [`ContextMenu`], so the canvas
 //! draws no menu chrome of its own.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use saudade::{
     App, Button, Color, Column, Container, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
-    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Size, Slider, Theme, Widget,
-    WindowConfig,
+    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Shared, Size, Slider, Theme, Widget,
+    WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 480;
@@ -59,9 +56,9 @@ const DIALOG_W: i32 = 300;
 const DIALOG_H: i32 = 120;
 
 // Shared-handle aliases for the state the widgets pass around.
-type SharedDoc = Rc<RefCell<Doc>>;
-type SharedAdjust = Rc<RefCell<Option<Adjust>>>;
-type SharedModalHandle = Rc<RefCell<Modal>>;
+type SharedDoc = Shared<Doc>;
+type SharedAdjust = Shared<Option<Adjust>>;
+type SharedModalHandle = Shared<Modal>;
 
 fn main() {
     let (config, root) = window();
@@ -79,45 +76,33 @@ pub fn window() -> (WindowConfig, impl Widget) {
 /// shared handles too so tests can drive and inspect the same tree the mock
 /// backend renders.
 fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
-    let doc = Rc::new(RefCell::new(Doc::new()));
+    let doc = shared(Doc::new());
     // The live diameter being edited while the dialog is open (`None` when it
     // is closed). The dialog's slider writes it; the canvas reads it.
-    let adjust: Rc<RefCell<Option<Adjust>>> = Rc::new(RefCell::new(None));
+    let adjust: Shared<Option<Adjust>> = shared(None);
 
     // Closing the dialog commits the working diameter as one undo step.
-    let modal = Rc::new(RefCell::new(Modal::new().on_dismiss({
-        let doc = doc.clone();
-        let adjust = adjust.clone();
-        move |_| {
+    let modal = Modal::new()
+        .on_dismiss(clone!(doc, adjust, move |_| {
             if let Some(a) = adjust.borrow_mut().take() {
                 let current = doc.borrow().circles().get(a.target).map(|c| c.d);
                 if current != Some(a.diameter) {
                     doc.borrow_mut().set_diameter(a.target, a.diameter);
                 }
             }
-        }
-    })));
+        }))
+        .shared();
 
     let undo = ToolButton::new(
-        Button::new(Rect::new(12, 12, 84, 26), "Undo").on_click({
-            let doc = doc.clone();
-            move |_, _| doc.borrow_mut().undo()
-        }),
-        {
-            let doc = doc.clone();
-            move || doc.borrow().can_undo()
-        },
+        Button::new(Rect::new(12, 12, 84, 26), "Undo")
+            .on_click(clone!(doc, move |_, _| doc.borrow_mut().undo())),
+        clone!(doc, move || doc.borrow().can_undo()),
     );
 
     let redo = ToolButton::new(
-        Button::new(Rect::new(104, 12, 84, 26), "Redo").on_click({
-            let doc = doc.clone();
-            move |_, _| doc.borrow_mut().redo()
-        }),
-        {
-            let doc = doc.clone();
-            move || doc.borrow().can_redo()
-        },
+        Button::new(Rect::new(104, 12, 84, 26), "Redo")
+            .on_click(clone!(doc, move |_, _| doc.borrow_mut().redo())),
+        clone!(doc, move || doc.borrow().can_redo()),
     );
 
     let toolbar = Container::new(W, CANVAS_RECT.y).add(undo).add(redo);

@@ -18,12 +18,12 @@
 //! [`show_error`]: Dialog::show_error
 //! [`show`]: Dialog::show
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use saudade::{
     App, Button, Column, Container, Dialog, DialogIcon, Event, EventCtx, Label, Modal, Painter,
-    Rect, Redraw, Size, Slider, Theme, Widget, WindowConfig,
+    Rect, Redraw, Shared, Size, Slider, Theme, Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
@@ -36,7 +36,7 @@ const BTN_X: i32 = 16;
 const BTN_W: i32 = W - 32;
 const BTN_H: i32 = 26;
 
-type SharedStatus = Rc<RefCell<String>>;
+type SharedStatus = Shared<String>;
 type SharedValue = Rc<Cell<i32>>;
 
 fn main() {
@@ -56,38 +56,36 @@ pub fn window() -> (WindowConfig, impl Widget) {
 /// backend renders.
 #[allow(clippy::type_complexity)]
 fn build_app() -> (
-    Rc<RefCell<Dialog>>,
-    Rc<RefCell<Dialog>>,
-    Rc<RefCell<Modal>>,
+    Shared<Dialog>,
+    Shared<Dialog>,
+    Shared<Modal>,
     SharedValue,
     SharedStatus,
     Column,
 ) {
-    let status: SharedStatus = Rc::new(RefCell::new("Pick a dialog to open.".to_string()));
+    let status: SharedStatus = shared("Pick a dialog to open.".to_string());
     let value: SharedValue = Rc::new(Cell::new(42));
     // Set by the confirm box's affirmative handler; read (and cleared) by its
     // on_dismiss to tell a confirm from a cancel.
     let confirmed = Rc::new(Cell::new(false));
 
     // One message box, reused for the four icon variants.
-    let msg = Rc::new(RefCell::new(Dialog::new()));
+    let msg = Dialog::new().shared();
 
     // A separate confirm box: its on_dismiss runs on *every* close, so it reads
     // the `confirmed` flag the affirmative handler sets to report the outcome.
-    let confirm = Rc::new(RefCell::new(Dialog::new().on_dismiss({
-        let status = status.clone();
-        let confirmed = confirmed.clone();
-        move |_| {
+    let confirm = Dialog::new()
+        .on_dismiss(clone!(status, confirmed, move |_| {
             *status.borrow_mut() = if confirmed.take() {
                 "Confirmed — the file was deleted.".to_string()
             } else {
                 "Cancelled — nothing was deleted.".to_string()
             };
-        }
-    })));
+        }))
+        .shared();
 
     // The custom dialog is a general-purpose Modal we fill with our own body.
-    let custom = Rc::new(RefCell::new(Modal::new()));
+    let custom = Modal::new().shared();
 
     let mut y = 70;
     let mut next_row = || {
@@ -96,36 +94,30 @@ fn build_app() -> (
         r
     };
 
-    let info = Button::new(next_row(), "Information message").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
+    let info = Button::new(next_row(), "Information message").on_click(clone!(
+        msg,
+        status,
         move |_, _| {
             msg.borrow_mut()
                 .show_info("Information", "Your changes have been saved.");
             *status.borrow_mut() = "Showed an information box.".to_string();
         }
-    });
-    let warning = Button::new(next_row(), "Warning message").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
-        move |_, _| {
+    ));
+    let warning =
+        Button::new(next_row(), "Warning message").on_click(clone!(msg, status, move |_, _| {
             msg.borrow_mut()
                 .show_warning("Warning", "This may overwrite existing data.");
             *status.borrow_mut() = "Showed a warning box.".to_string();
-        }
-    });
-    let error = Button::new(next_row(), "Error message").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
-        move |_, _| {
+        }));
+    let error =
+        Button::new(next_row(), "Error message").on_click(clone!(msg, status, move |_, _| {
             msg.borrow_mut()
                 .show_error("Error", "The file could not be opened.");
             *status.borrow_mut() = "Showed an error box.".to_string();
-        }
-    });
-    let plain = Button::new(next_row(), "Plain message (no icon)").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
+        }));
+    let plain = Button::new(next_row(), "Plain message (no icon)").on_click(clone!(
+        msg,
+        status,
         move |_, _| {
             msg.borrow_mut().show(
                 "Notice",
@@ -134,11 +126,11 @@ fn build_app() -> (
             );
             *status.borrow_mut() = "Showed a plain box.".to_string();
         }
-    });
-    let confirm_btn = Button::new(next_row(), "Confirmation\u{2026}").on_click({
-        let confirm = confirm.clone();
-        let confirmed = confirmed.clone();
-        let status = status.clone();
+    ));
+    let confirm_btn = Button::new(next_row(), "Confirmation\u{2026}").on_click(clone!(
+        confirm,
+        confirmed,
+        status,
         move |_, _| {
             confirmed.set(false);
             let confirmed = confirmed.clone();
@@ -150,11 +142,11 @@ fn build_app() -> (
             );
             *status.borrow_mut() = "Confirm or cancel the deletion\u{2026}".to_string();
         }
-    });
-    let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click({
-        let custom = custom.clone();
-        let value = value.clone();
-        let status = status.clone();
+    ));
+    let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click(clone!(
+        custom,
+        value,
+        status,
         move |_, _| {
             custom.borrow_mut().show(
                 "Set value",
@@ -162,7 +154,7 @@ fn build_app() -> (
                 Box::new(NumberDialog::new(value.clone(), status.clone())),
             );
         }
-    });
+    ));
 
     let buttons = Container::new(W, H)
         .add(info)
@@ -321,28 +313,21 @@ impl NumberDialog {
         // and the launcher behind it update as it moves.
         let slider = Slider::new(Self::slider_rect(local), 0, 100)
             .with_value(original)
-            .on_change({
-                let value = value.clone();
-                move |_, _, v| value.set(v)
-            });
+            .on_change(clone!(value, move |_, _, v| value.set(v)));
         let ok = Button::new(Self::ok_rect(local), "OK")
             .default(true)
-            .on_click({
-                let value = value.clone();
-                let status = status.clone();
-                move |_, cx| {
-                    *status.borrow_mut() = format!("Kept the value at {}.", value.get());
-                    cx.request_dismiss();
-                }
-            });
-        let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click({
-            let value = value.clone();
-            let status = status.clone();
+            .on_click(clone!(value, status, move |_, cx| {
+                *status.borrow_mut() = format!("Kept the value at {}.", value.get());
+                cx.request_dismiss();
+            }));
+        let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click(clone!(
+            value,
+            status,
             move |_, cx| {
                 revert(&value, original, &status);
                 cx.request_dismiss();
             }
-        });
+        ));
 
         let body = Container::new(CUSTOM_W, CUSTOM_H)
             .add(Label::new(
@@ -459,7 +444,7 @@ mod tests {
     use saudade::mock::MockBackend;
     use saudade::{Key, NamedKey};
 
-    fn open_custom(custom: &Rc<RefCell<Modal>>, value: &SharedValue, status: &SharedStatus) {
+    fn open_custom(custom: &Shared<Modal>, value: &SharedValue, status: &SharedStatus) {
         custom.borrow_mut().show(
             "Set value",
             Size::new(CUSTOM_W, CUSTOM_H),
@@ -583,14 +568,11 @@ mod tests {
         let step = Rc::new(Cell::new(0));
         let mut root = Poke {
             inner: root,
-            poke: Box::new({
-                let step = step.clone();
-                move || match step.get() {
-                    1 => *status.borrow_mut() = "Something else.".to_string(),
-                    2 => value.set(7),
-                    _ => {}
-                }
-            }),
+            poke: Box::new(clone!(step, move || match step.get() {
+                1 => *status.borrow_mut() = "Something else.".to_string(),
+                2 => value.set(7),
+                _ => {}
+            })),
         };
         backend.render(&mut root);
 

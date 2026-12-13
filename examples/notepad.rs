@@ -1,12 +1,11 @@
-use std::cell::RefCell;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use saudade::{
     Accel, App, Column, Dialog, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
-    MenuRole, NamedKey, Rect, SvgImage, TextEditor, Widget, WindowConfig, include_svg,
+    MenuRole, NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
+    include_svg, shared,
 };
 
 const WINDOW_W: i32 = 520;
@@ -43,86 +42,71 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
     if let Ok(content) = fs::read_to_string(&initial_path) {
         editor.set_text(&content);
     }
-    let editor = Rc::new(RefCell::new(editor));
+    let editor = shared(editor);
     // Shared because Open / Save As retarget it at runtime.
-    let path = Rc::new(RefCell::new(initial_path));
+    let path = shared(initial_path);
 
     // Shared dialog for "not implemented yet" warnings and the About box.
     // Menu callbacks borrow it mutably to show; the OK button inside the
     // dialog calls `dismiss` itself.
-    let dialog = Rc::new(RefCell::new(Dialog::new()));
+    let dialog = Dialog::new().shared();
 
     // The Open / Save As file picker, shared so both menu items drive the same
     // overlay. Notepad edits plain text, so it offers a *.txt filter plus a
     // catch-all.
-    let file_dialog = Rc::new(RefCell::new(FileDialog::new().with_filters(vec![
-        FileFilter::new("Text Files (*.txt)", ["*.txt"]),
-        FileFilter::all_files(),
-    ])));
+    let file_dialog = FileDialog::new()
+        .with_filters(vec![
+            FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+            FileFilter::all_files(),
+        ])
+        .shared();
 
     let menu_bar = MenuBar::new(Rect::new(0, 0, WINDOW_W, MENU_BAR_H))
         .add_menu(Menu::new(
             "&File",
             vec![
-                MenuItem::action("&New", {
-                    let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().set_text("");
-                        cx.request_paint();
-                    }
-                })
+                MenuItem::action("&New", clone!(editor, move |cx| {
+                    editor.borrow_mut().set_text("");
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('n')),
-                MenuItem::action("&Open", {
-                    let file_dialog = file_dialog.clone();
+                MenuItem::action("&Open", clone!(file_dialog, editor, path, move |cx| {
+                    open_dialog_at(&file_dialog, &path);
                     let editor = editor.clone();
                     let path = path.clone();
-                    move |cx| {
-                        open_dialog_at(&file_dialog, &path);
-                        let editor = editor.clone();
-                        let path = path.clone();
-                        file_dialog.borrow_mut().show_open(move |cx, chosen| {
-                            if let Ok(content) = fs::read_to_string(chosen) {
-                                editor.borrow_mut().set_text(&content);
-                                *path.borrow_mut() = chosen.to_path_buf();
-                                cx.set_window_title(title_for(chosen));
-                                cx.request_paint();
-                            }
-                        });
-                        cx.request_paint();
-                    }
-                })
-                .with_accel(Accel::primary('o')),
-                MenuItem::action("&Save", {
-                    let editor = editor.clone();
-                    let path = path.clone();
-                    move |_cx| {
-                        let _ = fs::write(&*path.borrow(), editor.borrow().text());
-                    }
-                })
-                .with_accel(Accel::primary('s')),
-                MenuItem::action("Save &As...", {
-                    let file_dialog = file_dialog.clone();
-                    let editor = editor.clone();
-                    let path = path.clone();
-                    move |cx| {
-                        open_dialog_at(&file_dialog, &path);
-                        let suggested = path
-                            .borrow()
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "Untitled.txt".to_string());
-                        let editor = editor.clone();
-                        let path = path.clone();
-                        file_dialog.borrow_mut().show_save(suggested, move |cx, chosen| {
-                            if fs::write(chosen, editor.borrow().text()).is_ok() {
-                                *path.borrow_mut() = chosen.to_path_buf();
-                                cx.set_window_title(title_for(chosen));
-                            }
+                    file_dialog.borrow_mut().show_open(move |cx, chosen| {
+                        if let Ok(content) = fs::read_to_string(chosen) {
+                            editor.borrow_mut().set_text(&content);
+                            *path.borrow_mut() = chosen.to_path_buf();
+                            cx.set_window_title(title_for(chosen));
                             cx.request_paint();
-                        });
+                        }
+                    });
+                    cx.request_paint();
+                }))
+                .with_accel(Accel::primary('o')),
+                MenuItem::action("&Save", clone!(editor, path, move |_cx| {
+                    let _ = fs::write(&*path.borrow(), editor.borrow().text());
+                }))
+                .with_accel(Accel::primary('s')),
+                MenuItem::action("Save &As...", clone!(file_dialog, editor, path, move |cx| {
+                    open_dialog_at(&file_dialog, &path);
+                    let suggested = path
+                        .borrow()
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Untitled.txt".to_string());
+                    let editor = editor.clone();
+                    let path = path.clone();
+                    file_dialog.borrow_mut().show_save(suggested, move |cx, chosen| {
+                        if fs::write(chosen, editor.borrow().text()).is_ok() {
+                            *path.borrow_mut() = chosen.to_path_buf();
+                            cx.set_window_title(title_for(chosen));
+                        }
                         cx.request_paint();
-                    }
-                })
+                    });
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('s').shift()),
                 MenuItem::separator(),
                 MenuItem::action("Page Set&up...", warn(&dialog, "Page Setup", UNIMPL)),
@@ -137,61 +121,34 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         .add_menu(Menu::new(
             "&Edit",
             vec![
-                MenuItem::action("&Undo", {
-                    let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().undo();
-                        cx.request_paint();
-                    }
-                })
+                MenuItem::action("&Undo", clone!(editor, move |cx| {
+                    editor.borrow_mut().undo();
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('z'))
-                .with_enabled({
-                    let editor = editor.clone();
-                    move || editor.borrow().can_undo()
-                }),
-                MenuItem::action("&Redo", {
-                    let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().redo();
-                        cx.request_paint();
-                    }
-                })
+                .with_enabled(clone!(editor, move || editor.borrow().can_undo())),
+                MenuItem::action("&Redo", clone!(editor, move |cx| {
+                    editor.borrow_mut().redo();
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('z').shift())
-                .with_enabled({
-                    let editor = editor.clone();
-                    move || editor.borrow().can_redo()
-                }),
+                .with_enabled(clone!(editor, move || editor.borrow().can_redo())),
                 MenuItem::separator(),
-                MenuItem::action("Cu&t", {
-                    let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().cut();
-                        cx.request_paint();
-                    }
-                })
+                MenuItem::action("Cu&t", clone!(editor, move |cx| {
+                    editor.borrow_mut().cut();
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('x'))
-                .with_enabled({
-                    let editor = editor.clone();
-                    move || editor.borrow().has_selection()
-                }),
-                MenuItem::action("&Copy", {
-                    let editor = editor.clone();
-                    move |_cx| {
-                        editor.borrow_mut().copy();
-                    }
-                })
+                .with_enabled(clone!(editor, move || editor.borrow().has_selection())),
+                MenuItem::action("&Copy", clone!(editor, move |_cx| {
+                    editor.borrow_mut().copy();
+                }))
                 .with_accel(Accel::primary('c'))
-                .with_enabled({
-                    let editor = editor.clone();
-                    move || editor.borrow().has_selection()
-                }),
-                MenuItem::action("&Paste", {
-                    let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().paste();
-                        cx.request_paint();
-                    }
-                })
+                .with_enabled(clone!(editor, move || editor.borrow().has_selection())),
+                MenuItem::action("&Paste", clone!(editor, move |cx| {
+                    editor.borrow_mut().paste();
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('v')),
                 MenuItem::separator(),
                 MenuItem::action("&Find...", warn(&dialog, "Find", UNIMPL))
@@ -201,13 +158,10 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                 MenuItem::action("&Replace...", warn(&dialog, "Replace", UNIMPL)),
                 MenuItem::action("&Go To...", warn(&dialog, "Go To Line", UNIMPL)),
                 MenuItem::separator(),
-                MenuItem::action("Select &All", {
-                    let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().select_all();
-                        cx.request_paint();
-                    }
-                })
+                MenuItem::action("Select &All", clone!(editor, move |cx| {
+                    editor.borrow_mut().select_all();
+                    cx.request_paint();
+                }))
                 .with_accel(Accel::primary('a')),
             ],
         ))
@@ -223,16 +177,13 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
             // On a Mac this is "About Notepad", first in the application
             // menu — which leaves Help empty, so there is no Help menu there.
             vec![
-                MenuItem::action("&About Notepad", {
-                    let dialog = dialog.clone();
-                    move |cx| {
-                        dialog.borrow_mut().show_info(
-                            "About Notepad",
-                            "notepad\n\nA saudade demonstration.\n\nBuilt on saudade — a minimal Win 3.1-styled GUI toolkit in Rust.",
-                        );
-                        cx.request_paint();
-                    }
-                })
+                MenuItem::action("&About Notepad", clone!(dialog, move |cx| {
+                    dialog.borrow_mut().show_info(
+                        "About Notepad",
+                        "notepad\n\nA saudade demonstration.\n\nBuilt on saudade — a minimal Win 3.1-styled GUI toolkit in Rust.",
+                    );
+                    cx.request_paint();
+                }))
                 .with_role(MenuRole::About),
             ],
         ))
@@ -269,7 +220,7 @@ fn title_for(path: &Path) -> String {
 /// Point the file dialog at the directory holding the current document, so it
 /// reopens where the user last was rather than at the process's working
 /// directory. A no-op for a bare relative filename with no parent.
-fn open_dialog_at(file_dialog: &Rc<RefCell<FileDialog>>, path: &Rc<RefCell<PathBuf>>) {
+fn open_dialog_at(file_dialog: &Shared<FileDialog>, path: &Shared<PathBuf>) {
     if let Some(parent) = path.borrow().parent() {
         // Treat an empty parent (a bare filename) as "current directory".
         if !parent.as_os_str().is_empty() {
@@ -281,7 +232,7 @@ fn open_dialog_at(file_dialog: &Rc<RefCell<FileDialog>>, path: &Rc<RefCell<PathB
 /// Shorthand: turn `(dialog, title, body)` into a menu callback that pops
 /// the warning dialog with that title and body.
 fn warn(
-    dialog: &Rc<RefCell<Dialog>>,
+    dialog: &Shared<Dialog>,
     title: &'static str,
     body: &'static str,
 ) -> impl FnMut(&mut EventCtx) + 'static {

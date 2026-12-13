@@ -278,13 +278,14 @@ pub trait Widget {
 /// of the `Rc`, a callback another, and either can reach the widget.
 ///
 /// ```ignore
-/// let button = Rc::new(RefCell::new(Button::new(rect, "Launch")));
-/// let check = Checkbox::new(rect, "Armed").on_toggle({
-///     let button = button.clone();
-///     move |_, _, on| button.borrow_mut().set_enabled(on)
-/// });
+/// let button = Button::new(rect, "Launch").shared();
+/// let check = Checkbox::new(rect, "Armed")
+///     .on_toggle(clone!(button, move |_, _, on| button.borrow_mut().set_enabled(on)));
 /// let root = Container::new(w, h).add(check).add(button);
 /// ```
+///
+/// [`WidgetExt::shared`](crate::WidgetExt::shared) makes one, and
+/// [`clone!`](crate::clone) hands the clones to the closures.
 ///
 /// Every hook is passed on to the widget inside, which the runtime also finds
 /// through [`for_each_child`](Widget::for_each_child) — so its setters repaint

@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `WidgetExt::shared`, which puts a widget behind a `Shared<W>` — an
+  `Rc<RefCell<W>>`, a widget itself — for the handlers that change it, and
+  `shared(value)`, which does the same for a model. `clone!(a, b, move |…| …)`
+  clones the handles a closure needs under their own names. (#131)
 - Repainting only what changed. `EventCtx::request_paint_rect` tells the
   runtime that a change stays inside a rectangle; the window is then repainted
   only there — the widget tree painted clipped to the damage, the built-in

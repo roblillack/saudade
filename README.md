@@ -786,6 +786,31 @@ field). Custom container widgets outside the crate can reuse Saudade's focus
 protocol via `EventCtx::is_focus_requested` / `is_focus_released` /
 `clear_focus_flags`.
 
+### Widgets the handlers change
+
+The tree owns its widgets, so a widget that another widget's handler changes
+is shared between the two: `.shared()` puts any widget behind a `Shared<W>`
+(an `Rc<RefCell<W>>`, which is a widget itself), one clone of which goes into
+the tree and the others into the handlers. `clone!` clones the handles a
+closure needs under their own names, and `shared(value)` does for a model
+what `.shared()` does for a widget:
+
+```rust
+let total = shared(0);
+let label = Label::new(Rect::new(16, 16, 120, 16), "0").shared();
+let add = Button::new(Rect::new(16, 40, 80, 24), "Add")
+    .on_click(clone!(total, label, move |_, _| {
+        *total.borrow_mut() += 1;
+        label.borrow_mut().set_text(total.borrow().to_string());
+    }));
+let root = Container::new(160, 80).add(label).add(add);
+```
+
+A handler mustn't hold a borrow across a call that reaches the same widget
+while the runtime dispatches to it; `RefCell` panics if it does. The widget a
+handler belongs to is handed to it as its first argument, so it never needs a
+handle on itself.
+
 ### `Container`
 
 A flat collection of widgets at absolute positions. The container handles:
@@ -1347,7 +1372,7 @@ The slider is focusable and draws a dotted focus rectangle inside the thumb
 when focused. `on_change` fires _during_ a drag, not just on release, so a
 gauge or label bound to it updates as the user moves the thumb. Use
 `set_on_change` to install the handler after construction (when the slider is
-held behind an `Rc<RefCell<…>>`).
+held behind a `Shared<…>`).
 
 ### `SpinButton`
 
@@ -1736,7 +1761,7 @@ let label: Option<&str> = flight_type.selected_text();
 `with_items` accepts anything that iterates into strings (`["a", "b"]` or a
 `Vec<String>`); the first item becomes the initial selection. Use
 `set_on_change` to install the handler after construction when the dropdown is
-held behind an `Rc<RefCell<…>>` and needs to talk to widgets built later — the
+held behind a `Shared<…>` and needs to talk to widgets built later — the
 pattern the flight booker uses. `set_selected` updates the value _without_
 firing `on_change`, mirroring the other widgets' setters.
 
@@ -1777,14 +1802,16 @@ the way a native dialog does (see "Backends").
 
 A `Modal` sits in the widget tree as an overlay of the root `Column`,
 painting nothing until it is shown. Whatever opens it — a button, a menu
-item — needs a handle on it too, so hold it in an `Rc<RefCell<Modal>>` and add a
-clone of that to the tree — an `Rc<RefCell<W>>` of any widget is a widget:
+item — needs a handle on it too, so hold it in a `Shared<Modal>` and add a
+clone of that to the tree — a `Shared<W>` of any widget is a widget:
 
 ```rust
-let modal = Rc::new(RefCell::new(Modal::new().on_dismiss(|cx| {
-    // runs however the dialog closes: commit what it edited
-    cx.request_paint();
-})));
+let modal = Modal::new()
+    .on_dismiss(|cx| {
+        // runs however the dialog closes: commit what it edited
+        cx.request_paint();
+    })
+    .shared();
 
 let root = Column::new()
     .add_fill(content)
@@ -1822,12 +1849,12 @@ its diameter slider in a `Modal` too.
 
 The ready-made message box, built on `Modal`: an icon, the message, and an
 OK button, in a window with the title given. It is owned the same way — an
-`Rc<RefCell<Dialog>>`, a clone of which is added with
+`Shared<Dialog>`, a clone of which is added with
 `Column::add_overlay` — and one `Dialog` can show any
 number of messages in turn.
 
 ```rust
-let dialog = Rc::new(RefCell::new(Dialog::new()));
+let dialog = Dialog::new().shared();
 
 dialog.borrow_mut().show_info("Information", "Your changes have been saved.");
 dialog.borrow_mut().show_warning("Warning", "This may overwrite existing data.");
@@ -1875,20 +1902,19 @@ layout modern KDE / Windows pickers use, rather than the Win 3.1 two-column
 focuses its control: **Alt+L** ("Location") the list, **Alt+N** the File name
 field, **Alt+T** the File types filter.
 
-Own it as an overlay (`Rc<RefCell<FileDialog>>` added with
+Own it as an overlay (`Shared<FileDialog>` added with
 `Column::add_overlay`, exactly like `Dialog`) and open it with `show_open` or
 `show_save`, passing a callback that receives the chosen `Path` on confirm.
 Cancel / Escape / the window's close button just close it.
 
 ```rust
-let dialog = Rc::new(RefCell::new(
-    FileDialog::new()
-        .with_directory(std::env::current_dir().unwrap())
-        .with_filters(vec![
-            FileFilter::new("Text Files (*.txt)", ["*.txt"]),
-            FileFilter::all_files(),
-        ]),
-));
+let dialog = FileDialog::new()
+    .with_directory(std::env::current_dir().unwrap())
+    .with_filters(vec![
+        FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+        FileFilter::all_files(),
+    ])
+    .shared();
 
 // From a menu / button handler:
 dialog.borrow_mut().show_open(|cx, path| {
@@ -1978,7 +2004,7 @@ pub trait Widget {
   container implements it. A widget of the app's own that holds others
   needn't: the built-in widgets inside still repaint just where they were
   painted, and only one that moved repaints the whole window.
-- An `Rc<RefCell<W>>` of a widget is a widget too, passing every hook on to
+- An `Shared<W>` of a widget is a widget too, passing every hook on to
   the one inside: add one clone of it to the tree and keep another in the
   handlers that change it, with no wrapper to write.
 - `redraw_handle` returns the widget's `Redraw`, if it has one: what it asks
@@ -2696,28 +2722,27 @@ zoom toggle.
 ## End-to-end example: a Notepad-style editor
 
 ```rust
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use saudade::{App, Column, Menu, MenuBar, MenuItem, MenuRole, Rect, TextEditor, WindowConfig};
+use saudade::{
+    App, Column, Menu, MenuBar, MenuItem, MenuRole, Rect, TextEditor, WidgetExt, WindowConfig,
+    clone,
+};
 
 const W: i32 = 520;
 const H: i32 = 340;
 const BAR_H: i32 = 20;
 
 fn main() {
-    let editor = Rc::new(RefCell::new(
-        TextEditor::new(Rect::new(0, 0, 0, 0)).with_text("Hello, saudade!"),
-    ));
+    let editor = TextEditor::new(Rect::new(0, 0, 0, 0))
+        .with_text("Hello, saudade!")
+        .shared();
 
     let menu_bar = MenuBar::new(Rect::new(0, 0, W, BAR_H))
         .add_menu(Menu::new(
             "&File",
             vec![
-                MenuItem::action("&New", {
-                    let editor = editor.clone();
-                    move |_| editor.borrow_mut().set_text("")
-                }),
+                MenuItem::action("&New", clone!(editor, move |_| {
+                    editor.borrow_mut().set_text("")
+                })),
                 MenuItem::separator(),
                 MenuItem::action("E&xit", |cx| cx.close()).with_role(MenuRole::Quit),
             ],
