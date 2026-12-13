@@ -161,8 +161,8 @@ impl<T: fmt::Debug> fmt::Debug for Shared<T> {
 }
 
 /// Put `value` behind a [`Shared`] handle — a model the handlers share, or a
-/// widget (for which [`WidgetExt::shared`] reads better at the end of a
-/// builder chain).
+/// widget (for which [`WidgetExt::shared`](crate::WidgetExt::shared) reads
+/// better at the end of a builder chain).
 pub fn shared<T: 'static>(value: T) -> Shared<T> {
     Shared::new(value)
 }
@@ -228,17 +228,6 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     }
 }
 
-/// Methods every widget has, on top of [`Widget`]'s hooks.
-pub trait WidgetExt: Widget + Sized + 'static {
-    /// Put the widget behind a [`Shared`] handle, for the handlers that change
-    /// it: add one clone to the tree and move the others into the handlers.
-    fn shared(self) -> Shared<Self> {
-        shared(self)
-    }
-}
-
-impl<W: Widget + 'static> WidgetExt for W {}
-
 /// Clone each of the named handles, then evaluate the last argument — usually a
 /// `move` closure — with the clones in scope under the same names.
 ///
@@ -288,7 +277,7 @@ macro_rules! clone {
 mod tests {
     use super::*;
     use crate::mock::MockBackend;
-    use crate::{Container, Label, Modifiers, MouseButton, Point, TextInput};
+    use crate::{Container, Label, Modifiers, MouseButton, Point, TextInput, WidgetExt};
 
     #[test]
     fn a_shared_widget_is_one_widget_under_every_clone() {

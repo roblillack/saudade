@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `WidgetExt::update_with`, which hands a widget to a closure after every
+  event, wherever in the tree the event went: for a button enabled while a
+  shared model says so, or anything else that shows state it can't hear
+  change. It wraps the widget in an `Updating`. (#133)
 - `decorator::Decorator`, for a widget that wraps another: it names the
   widget it wraps and writes only the hooks it changes, every other one passed
   on, and every `Decorator` is a `Widget`. (#132)

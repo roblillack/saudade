@@ -22,22 +22,19 @@
 //!
 //! The three action buttons enable themselves reactively. Rather than pushing
 //! `set_enabled` into them from every place that could change their state, each
-//! button is wrapped in a small [`ActionButton`] that *pulls* its enabled flag
-//! from a predicate over the shared state, in its
-//! [`on_update`](Widget::on_update) — which the runtime calls after every
-//! event, wherever in the tree the event went, as the wrapper's repaint handle
-//! is a [`Redraw::polling`] one. The button repaints itself when
-//! that flips it, so the buttons always reflect the current selection and
-//! field contents, though the list and the fields repaint only themselves, and
-//! no handler has to reach into a button to enable or disable it. The handlers
-//! ask for no repaint either: the list repaints what refilling it changed.
-//! Delete is enabled exactly when a row is selected, per the spec; Create and
-//! Update additionally require a non-empty name so the database never grows a
-//! blank record. Surname filtering is case-insensitive.
+//! button *pulls* its enabled flag from a predicate over the shared state with
+//! [`update_with`](WidgetExt::update_with), which runs after every event,
+//! wherever in the tree the event went. The button repaints itself when that
+//! flips it, so the buttons always reflect the current selection and field
+//! contents, though the list and the fields repaint only themselves. The
+//! handlers ask for no repaint either: the list repaints what refilling it
+//! changed. Delete is enabled exactly when a row is selected, per the spec;
+//! Create and Update additionally require a non-empty name so the database
+//! never grows a blank record. Surname filtering is case-insensitive.
 
 use saudade::{
-    App, Button, Container, EventCtx, Label, List, ListItem, Rect, Redraw, Shared, TextInput,
-    Widget, WidgetExt, WindowConfig, clone, shared,
+    App, Button, Container, Label, List, ListItem, Rect, Shared, TextInput, Widget, WidgetExt,
+    WindowConfig, clone, shared,
 };
 
 const W: i32 = 420;
@@ -95,55 +92,43 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
-    let create = ActionButton::new(
-        Button::new(CREATE_RECT, "Create").on_click(clone!(
-            model,
-            list,
-            name,
-            surname,
-            move |_, _| {
-                let person = read_person(&name, &surname);
-                model.update(move |m| m.people.push(person));
-                let new_db = model.with(|m| m.people.len() - 1);
-                refill(&model, &list, Some(new_db));
-            }
-        )),
-        clone!(name, surname, move || has_input(&name, &surname)),
-    );
+    let create = Button::new(CREATE_RECT, "Create")
+        .on_click(clone!(model, list, name, surname, move |_, _| {
+            let person = read_person(&name, &surname);
+            model.update(move |m| m.people.push(person));
+            let new_db = model.with(|m| m.people.len() - 1);
+            refill(&model, &list, Some(new_db));
+        }))
+        .update_with(clone!(name, surname, move |b, _| {
+            b.set_enabled(has_input(&name, &surname))
+        }));
 
     // BU — replace the selected person in place, keeping it selected if its new
     // surname still matches the filter.
-    let update = ActionButton::new(
-        Button::new(UPDATE_RECT, "Update").on_click(clone!(
-            model,
-            list,
-            name,
-            surname,
-            move |_, _| {
-                let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
-                if let Some(db) = target {
-                    let person = read_person(&name, &surname);
-                    model.update(move |m| m.people[db] = person);
-                    refill(&model, &list, Some(db));
-                }
+    let update = Button::new(UPDATE_RECT, "Update")
+        .on_click(clone!(model, list, name, surname, move |_, _| {
+            let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
+            if let Some(db) = target {
+                let person = read_person(&name, &surname);
+                model.update(move |m| m.people[db] = person);
+                refill(&model, &list, Some(db));
             }
-        )),
-        clone!(list, name, surname, move || has_selection(&list)
-            && has_input(&name, &surname)),
-    );
+        }))
+        .update_with(clone!(list, name, surname, move |b, _| {
+            b.set_enabled(has_selection(&list) && has_input(&name, &surname))
+        }));
 
     // BD — remove the selected person and clear the selection (which disables
     // Update / Delete again until the user picks another row).
-    let delete = ActionButton::new(
-        Button::new(DELETE_RECT, "Delete").on_click(clone!(model, list, move |_, _| {
+    let delete = Button::new(DELETE_RECT, "Delete")
+        .on_click(clone!(model, list, move |_, _| {
             let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
             if let Some(db) = target {
                 model.update(move |m| m.people.remove(db));
                 refill(&model, &list, None);
             }
-        })),
-        clone!(list, move || has_selection(&list)),
-    );
+        }))
+        .update_with(clone!(list, move |b, _| b.set_enabled(has_selection(&list))));
 
     let root = Container::new(W, H)
         .add(Label::new(Rect::new(12, 18, 90, 16), "Filter prefix:"))
@@ -249,54 +234,6 @@ fn has_input(name: &Shared<TextInput>, surname: &Shared<TextInput>) -> bool {
 /// `true` while a list row is selected.
 fn has_selection(list: &Shared<List>) -> bool {
     list.with(|l| l.selected_index().is_some())
-}
-
-// ============================================================================
-// ActionButton — a Button whose enabled state is *pulled* from a predicate over
-// the shared state, in `on_update`, which the runtime calls after every event.
-// This keeps the reactive enable/disable logic in one place, rather than spread
-// over every handler that could change what it depends on.
-// ============================================================================
-
-struct ActionButton {
-    button: Button,
-    enabled: Box<dyn Fn() -> bool>,
-    /// Polls: `on_update` runs after every event.
-    redraw: Redraw,
-}
-
-impl ActionButton {
-    fn new(button: Button, enabled: impl Fn() -> bool + 'static) -> Self {
-        Self {
-            redraw: Redraw::polling(),
-            button,
-            enabled: Box::new(enabled),
-        }
-    }
-}
-
-impl saudade::decorator::Decorator for ActionButton {
-    type Inner = Button;
-    fn inner(&self) -> &Button {
-        &self.button
-    }
-    fn inner_mut(&mut self) -> &mut Button {
-        &mut self.button
-    }
-
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-    /// Enable or disable the button as the predicate says now. The button
-    /// repaints itself if that changed it.
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
-        self.button.set_enabled((self.enabled)());
-    }
-    fn focusable(&self) -> bool {
-        // Pull the live flag so a disabled button drops out of Tab cycling
-        // immediately, even mid-event, before `on_update` has caught up.
-        (self.enabled)()
-    }
 }
 
 // ============================================================================

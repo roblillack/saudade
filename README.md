@@ -817,6 +817,17 @@ read can still find it busy: a widget read from inside its own event panics,
 and says so. The widget a handler belongs to is handed to it as its first
 argument, so it never needs a handle on itself.
 
+State that changes in many places — a selection, an undo history — is easier
+pulled than pushed. `update_with` runs a closure on the widget after every
+event, wherever in the tree the event went, and the built-in setters repaint
+only what they change:
+
+```rust
+let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")
+    .on_click(clone!(doc, move |_, _| doc.update(Doc::undo)))
+    .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
+```
+
 ### `Container`
 
 A flat collection of widgets at absolute positions. The container handles:
@@ -2112,6 +2123,9 @@ impl saudade::decorator::Decorator for SaveButton {
 
 Implement it by its path, as here, rather than importing it: in scope, its
 hooks make a call like `save.bounds()` ambiguous with `Widget`'s.
+
+(This one only brings the button up to date after every event, which
+`update_with` does in one line; a decorator is for more than that.)
 
 ## Painter API
 
