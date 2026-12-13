@@ -23,8 +23,8 @@
 //! The three action buttons enable themselves reactively. Rather than pushing
 //! `set_enabled` into them from every place that could change their state, each
 //! button *pulls* its enabled flag from a predicate over the shared state with
-//! [`update_with`](WidgetExt::update_with), which runs after every event,
-//! wherever in the tree the event went. The button repaints itself when that
+//! [`update_with`](WidgetExt::update_with), which runs after an event that
+//! changed what it reads, wherever in the tree the event went. The button repaints itself when that
 //! flips it, so the buttons always reflect the current selection and field
 //! contents, though the list and the fields repaint only themselves. The
 //! handlers ask for no repaint either: the list repaints what refilling it

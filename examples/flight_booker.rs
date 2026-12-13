@@ -19,7 +19,7 @@
 //! Nothing pushes the form's state into the widgets. The dropdown and the two
 //! fields are the state; the return field, the two markers and the Book button
 //! each pull what they show from them with
-//! [`update_with`](WidgetExt::update_with), after every event.
+//! [`update_with`](WidgetExt::update_with), whenever they change.
 
 use saudade::{
     App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, Shared, TextInput,

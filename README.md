@@ -818,9 +818,11 @@ and says so. The widget a handler belongs to is handed to it as its first
 argument, so it never needs a handle on itself.
 
 State that changes in many places — a selection, an undo history — is easier
-pulled than pushed. `update_with` runs a closure on the widget after every
-event, wherever in the tree the event went, and the built-in setters repaint
-only what they change:
+pulled than pushed. `update_with` runs a closure on the widget after an event,
+wherever in the tree the event went, and the built-in setters repaint only
+what they change. The closure runs again only once a `Shared` value it read
+has changed, or the widget itself got an event; a closure that reads no
+`Shared` value runs after every event:
 
 ```rust
 let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")

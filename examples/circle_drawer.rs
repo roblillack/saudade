@@ -94,7 +94,7 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
         }))
         .shared();
 
-    // The buttons pull their enabled flags from the history after every event.
+    // The buttons pull their enabled flags from the history whenever it changes.
     let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")
         .on_click(clone!(doc, move |_, _| doc.update(Doc::undo)))
         .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
