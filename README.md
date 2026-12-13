@@ -1778,9 +1778,10 @@ let label: Option<&str> = flight_type.selected_text();
 `with_items` accepts anything that iterates into strings (`["a", "b"]` or a
 `Vec<String>`); the first item becomes the initial selection. Use
 `set_on_change` to install the handler after construction when the dropdown is
-held behind a `Shared<…>` and needs to talk to widgets built later — the
-pattern the flight booker uses. `set_selected` updates the value _without_
-firing `on_change`, mirroring the other widgets' setters.
+held behind a `Shared<…>` and needs to talk to widgets built later. A widget
+that only shows what the dropdown says can pull it with `update_with` instead,
+as the flight booker's return field does. `set_selected` updates the value
+_without_ firing `on_change`, mirroring the other widgets' setters.
 
 Interaction:
 
