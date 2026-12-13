@@ -169,7 +169,9 @@ pub(crate) type PhysRect = (i32, i32, i32, i32);
 /// `rects` merged the way a [`Damage`] merges its own: touching ones into one,
 /// and past a handful the two closest. The tree is painted once per rectangle,
 /// so a buffer that fell behind by several frames repaints at most
-/// [`MAX_RECTS`] times rather than once per frame it missed.
+/// [`MAX_RECTS`] times rather than once per frame it missed. Only the Wayland
+/// backend keeps buffers that fall behind.
+#[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) fn merge_phys(rects: &[PhysRect]) -> Vec<PhysRect> {
     let mut damage = Damage::NONE;
     for &(x0, y0, x1, y1) in rects {
@@ -382,6 +384,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn a_backlog_of_physical_rects_merges_to_a_handful() {
         let backlog: Vec<PhysRect> = (0..16).map(|i| (i * 20, 0, i * 20 + 10, 10)).collect();
         let merged = merge_phys(&backlog);
