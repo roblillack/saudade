@@ -142,6 +142,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   widget rather than a `Box`; `show_sized(title, size, content)` gives a
   dialog a size of its own, for content that fills whatever room it gets.
   The circle drawer's dialog is a column instead of placed widgets. (#137)
+- `TextInput::set_text` leaves the field alone — caret, selection and all —
+  when the text is what it shows already, so a field can pull its text from
+  a model with `update_with`. (#139)
 - **Breaking:** `TextInput`, `TextEditor` and `Button` repaint only
   themselves for changes that show nowhere else: typing, the caret blinking,
   moving the caret, selecting, scrolling, a button sinking and rising. A

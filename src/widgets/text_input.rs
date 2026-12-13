@@ -182,12 +182,9 @@ impl TextInput {
         self
     }
 
-    /// Install (or replace) the change handler after construction. Useful when
-    /// two inputs reference each other (e.g. the 7GUIs temperature converter,
-    /// where editing Celsius updates Fahrenheit and vice versa): build both
-    /// behind an `Rc<RefCell<…>>` first, then wire the handlers once both
-    /// exist. `set_text` never fires the handler, so the two fields can update
-    /// each other without looping.
+    /// Install (or replace) the change handler after construction. `set_text`
+    /// never fires the handler, so two fields can update each other without
+    /// looping.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
         F: FnMut(&mut TextInput, &mut EventCtx, &str) + 'static,
@@ -211,11 +208,19 @@ impl TextInput {
         }
     }
 
+    /// Show `text` instead, the caret at its end, and repaint the field — if
+    /// it differs from what the field shows: the same text leaves the caret
+    /// and the selection where they are, so
+    /// [`update_with`](crate::WidgetExt::update_with) can set it each time.
     pub fn set_text(&mut self, text: &str) {
         // Strip newlines: this is a single-line widget. Tabs are kept — the
         // proportional font will render them as a wider glyph (or whatever
         // the font defines), and Tab as a focus-cycle key never reaches us.
-        self.chars = text.chars().filter(|&c| c != '\n' && c != '\r').collect();
+        let chars: Vec<char> = text.chars().filter(|&c| c != '\n' && c != '\r').collect();
+        if chars == self.chars {
+            return;
+        }
+        self.chars = chars;
         self.cursor = self.chars.len();
         self.selection_anchor = None;
         self.scroll_x = 0;
