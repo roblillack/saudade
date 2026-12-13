@@ -31,8 +31,8 @@
 
 use saudade::{
     Align, App, Button, Color, Column, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
-    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Row, Shared, Slider, Theme, Widget,
-    WidgetExt, WindowConfig, clone, shared,
+    MouseButton, Painter, Point, PopupRequest, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt,
+    WindowConfig, clone, shared,
 };
 
 const W: i32 = 480;
@@ -97,7 +97,10 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
         .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_redo))));
 
     let toolbar = Row::new().with_spacing(8).add(undo).add(redo);
-    let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone());
+    // The undo and redo buttons and the dialog change the circles the canvas
+    // shows, so it is repainted once they do; what it changes itself, it
+    // repaints in `event`.
+    let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone()).repaint_on_change();
 
     // The canvas sits in the root column itself, not in a container beside the
     // buttons: its context menu reads the keyboard as an accelerator, and a
@@ -263,25 +266,18 @@ struct Canvas {
     menu: ContextMenu,
     /// Circle the open menu acts on — the one drawn gray while it is up.
     menu_target: Option<usize>,
-    /// The circles and the working diameter as `on_update` last saw them:
-    /// the undo and redo buttons and the dialog change them, not the canvas.
-    shown: (Vec<Circle>, Option<(usize, i32)>),
-    /// Polls: `on_update` runs after every event.
-    redraw: Redraw,
 }
 
 impl Canvas {
     fn new(doc: SharedDoc, adjust: SharedAdjust, modal: SharedModalHandle) -> Self {
         Self {
             rect: Rect::sized(0, 0),
-            redraw: Redraw::polling(),
             doc,
             adjust,
             modal,
             pointer: None,
             menu: ContextMenu::new(),
             menu_target: None,
-            shown: (Vec::new(), None),
         }
     }
 
@@ -382,10 +378,6 @@ impl Canvas {
 }
 
 impl Widget for Canvas {
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         f(&mut self.menu);
     }
@@ -442,18 +434,6 @@ impl Widget for Canvas {
             }
         }
         self.event_canvas(event, ctx);
-    }
-
-    /// Repaint the canvas when the history or the dialog changed what it
-    /// shows; what the canvas changes itself, it repaints in `event`.
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        let adjust = self.adjust.get().map(|a| (a.target, a.diameter));
-        self.doc.with(|doc| {
-            if doc.circles() != self.shown.0.as_slice() || adjust != self.shown.1 {
-                self.shown = (doc.circles().to_vec(), adjust);
-                ctx.request_paint_rect(self.rect);
-            }
-        });
     }
 
     fn captures_pointer(&self) -> bool {
@@ -595,6 +575,38 @@ mod tests {
             modal.with(Modal::is_open),
             "Enter fires 'Adjust diameter..'"
         );
+    }
+
+    /// Undo changes the circles from a button: the canvas is repainted for
+    /// it, though only the button got the click.
+    #[test]
+    fn undo_repaints_the_canvas() {
+        use saudade::mock::MockBackend;
+
+        let click = |root: &mut Column, backend: &MockBackend, pos: Point| {
+            for event in [
+                Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                },
+                Event::PointerUp {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                },
+            ] {
+                backend.dispatch(root, &event);
+            }
+        };
+        let (doc, _adjust, _modal, mut root) = build_app();
+        // Panics on any pixel a dispatch changed but didn't repaint.
+        let backend = MockBackend::new(W, H).with_damage_check(true);
+        backend.render(&mut root);
+        click(&mut root, &backend, Point::new(200, 200));
+        assert_eq!(doc.with(|d| d.circles().len()), 1);
+        click(&mut root, &backend, Point::new(30, 25)); // Undo
+        assert_eq!(doc.with(|d| d.circles().len()), 0);
     }
 
     // Drive the whole create → hover → right-click menu → modal dialog →

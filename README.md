@@ -874,6 +874,16 @@ let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")
     .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
 ```
 
+A widget of the app's own that paints such a model — a canvas showing the
+document the undo button changes — needs no setter at all:
+`repaint_on_change()` notes the `Shared` values the widget reads while it
+paints, and repaints it once one of them has changed. What it changes itself
+in its own `event` it still asks to repaint there:
+
+```rust
+let canvas = Canvas::new(doc.clone()).repaint_on_change();
+```
+
 ### `Container`
 
 A flat collection of widgets at absolute positions. The container handles:
