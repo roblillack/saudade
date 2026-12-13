@@ -12,6 +12,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `WidgetExt::with_context_menu`, which gives any widget a right-click
+  menu: on a right-press inside it, a closure says what the menu holds there,
+  and the menu takes the pointer and the keyboard until it closes, without
+  the widget forwarding its hooks. `on_close` hears it close. It wraps the
+  widget in a `WithContextMenu`. (#141)
 - `WidgetExt::repaint_on_change`, which repaints a widget once a `Shared`
   value it read while it painted has changed — for a widget of the app's own
   that paints a model other widgets change. It wraps the widget in a

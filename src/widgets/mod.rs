@@ -70,7 +70,7 @@ pub use button_group::{ButtonGroup, GroupButton};
 pub use checkbox::Checkbox;
 pub use column::Column;
 pub use container::Container;
-pub use context_menu::ContextMenu;
+pub use context_menu::{ContextMenu, WithContextMenu};
 pub use dialog::{Dialog, DialogIcon};
 pub use dropdown::Dropdown;
 pub use file_dialog::{FileDialog, FileFilter};

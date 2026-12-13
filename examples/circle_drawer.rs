@@ -26,13 +26,15 @@
 //! diameter that the canvas reads live (so the circle resizes immediately in
 //! the main window); closing the dialog commits that diameter as a single
 //! undo/redo step — so every drag made while it was open collapses into one
-//! step, as required. The right-click menu is a [`ContextMenu`], so the canvas
-//! draws no menu chrome of its own.
+//! step, as required. The right-click menu comes from
+//! [`with_context_menu`](WidgetExt::with_context_menu): the canvas only says
+//! what it holds where the user right-clicked, and draws no menu chrome of its
+//! own.
 
 use saudade::{
-    Align, App, Button, Color, Column, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
-    MouseButton, Painter, Point, PopupRequest, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt,
-    WindowConfig, clone, shared,
+    Align, App, Button, Color, Column, Event, EventCtx, Label, MenuItem, Modal, MouseButton,
+    Painter, Point, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig, clone,
+    shared,
 };
 
 const W: i32 = 480;
@@ -100,7 +102,10 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     // The undo and redo buttons and the dialog change the circles the canvas
     // shows, so it is repainted once they do; what it changes itself, it
     // repaints in `event`.
-    let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone()).repaint_on_change();
+    let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone())
+        .with_context_menu(Canvas::menu_at)
+        .on_close(Canvas::menu_closed)
+        .repaint_on_change();
 
     // The canvas sits in the root column itself, not in a container beside the
     // buttons: its context menu reads the keyboard as an accelerator, and a
@@ -250,8 +255,8 @@ fn highlighted(
 }
 
 // ============================================================================
-// Canvas — the interactive drawing surface plus its right-click menu, which is
-// a `ContextMenu`. The diameter editor lives in a separate `Modal`, not here.
+// Canvas — the interactive drawing surface. Its right-click menu comes from
+// `with_context_menu`, the diameter editor from a separate `Modal`.
 // ============================================================================
 
 struct Canvas {
@@ -263,7 +268,6 @@ struct Canvas {
     modal: SharedModalHandle,
     /// Last pointer position inside the canvas, for hover selection.
     pointer: Option<Point>,
-    menu: ContextMenu,
     /// Circle the open menu acts on — the one drawn gray while it is up.
     menu_target: Option<usize>,
 }
@@ -276,22 +280,28 @@ impl Canvas {
             adjust,
             modal,
             pointer: None,
-            menu: ContextMenu::new(),
             menu_target: None,
         }
     }
 
-    /// Open the menu on the circle at `target`. The single item captures clones
-    /// of the shared state, so picking it needs nothing from the canvas — which
-    /// is all a menu callback could reach anyway.
-    fn open_menu(&mut self, pos: Point, target: usize) {
-        let (doc, adjust, modal) = (self.doc.clone(), self.adjust.clone(), self.modal.clone());
-        self.menu
-            .set_items(vec![MenuItem::action("&Adjust diameter..", move |_| {
-                open_dialog(&doc, &adjust, &modal, target)
-            })]);
+    /// The right-click menu for a press at `pos`: one on the circle there, if
+    /// there is one. The single item captures clones of the shared state, so
+    /// picking it needs nothing from the canvas — which is all a menu callback
+    /// could reach anyway.
+    fn menu_at(&mut self, ctx: &mut EventCtx, pos: Point) -> Option<Vec<MenuItem>> {
+        let target = self.doc.with(|d| pick(d.circles(), Some(pos)))?;
         self.menu_target = Some(target);
-        self.menu.open_at(pos);
+        ctx.request_paint_rect(self.rect);
+        let (doc, adjust, modal) = (self.doc.clone(), self.adjust.clone(), self.modal.clone());
+        Some(vec![MenuItem::action("&Adjust diameter..", move |_| {
+            open_dialog(&doc, &adjust, &modal, target)
+        })])
+    }
+
+    /// The menu closed: stop drawing its circle gray.
+    fn menu_closed(&mut self, ctx: &mut EventCtx) {
+        self.menu_target = None;
+        ctx.request_paint_rect(self.rect);
     }
 }
 
@@ -333,55 +343,7 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
     modal.update(move |m| m.show("Adjust diameter", body));
 }
 
-impl Canvas {
-    fn event_canvas(&mut self, event: &Event, ctx: &mut EventCtx) {
-        match *event {
-            Event::PointerMove { pos } => {
-                // Only repaint when the hovered circle actually changes.
-                let before = self.doc.with(|d| pick(d.circles(), self.pointer));
-                self.pointer = Some(pos);
-                let after = self.doc.with(|d| pick(d.circles(), self.pointer));
-                if before != after {
-                    ctx.request_paint();
-                }
-            }
-            Event::PointerLeave => {
-                if self.pointer.is_some() {
-                    self.pointer = None;
-                    ctx.request_paint();
-                }
-            }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                ..
-            } => {
-                self.pointer = Some(pos);
-                self.doc.update(move |d| d.add_circle(pos.x, pos.y));
-                ctx.request_paint();
-            }
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Right,
-                ..
-            } => {
-                self.pointer = Some(pos);
-                let target = self.doc.with(|d| pick(d.circles(), Some(pos)));
-                if let Some(target) = target {
-                    self.open_menu(pos, target);
-                    ctx.request_paint();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 impl Widget for Canvas {
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.menu);
-    }
-
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -411,45 +373,36 @@ impl Widget for Canvas {
             }
         });
         painter.restore_clip(saved);
-        // Nothing lands on the canvas here — this is where the open menu
-        // measures itself for the popup window it draws into.
-        self.menu.paint(painter, theme);
-    }
-
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.menu.paint_overlay(painter, theme);
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        if self.menu.is_open() {
-            self.menu.event(event, ctx);
-            if !self.menu.is_open() {
-                self.menu_target = None;
+        match *event {
+            Event::PointerMove { pos } => {
+                // Only repaint when the hovered circle actually changes.
+                let before = self.doc.with(|d| pick(d.circles(), self.pointer));
+                self.pointer = Some(pos);
+                let after = self.doc.with(|d| pick(d.circles(), self.pointer));
+                if before != after {
+                    ctx.request_paint();
+                }
+            }
+            Event::PointerLeave => {
+                if self.pointer.is_some() {
+                    self.pointer = None;
+                    ctx.request_paint();
+                }
+            }
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.pointer = Some(pos);
+                self.doc.update(move |d| d.add_circle(pos.x, pos.y));
                 ctx.request_paint();
             }
-            // Only a right-press outside gets past the open menu, and it is
-            // meant to: it opens a fresh menu on whatever it landed on.
-            if ctx.is_consumed() {
-                return;
-            }
+            _ => {}
         }
-        self.event_canvas(event, ctx);
-    }
-
-    fn captures_pointer(&self) -> bool {
-        // Keep events flowing here while the menu is up so it behaves modally.
-        // (The diameter dialog is a real modal window handled by the runtime.)
-        self.menu.is_open()
-    }
-
-    // The canvas never holds the focus, so this is how the open menu gets the
-    // keyboard: Escape, the arrows, Enter and its mnemonics.
-    fn accepts_accelerators(&self) -> bool {
-        self.menu.accepts_accelerators()
-    }
-
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.menu.collect_popups(out);
     }
 }
 
