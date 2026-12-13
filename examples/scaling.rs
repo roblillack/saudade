@@ -368,9 +368,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
     body.push(StatusBar { win: win.clone() });
 
     (
-        WindowConfig::new("Scale Factor", init_w, init_h)
-            .resizable(true)
-            .min_size(MIN_W, MIN_H),
+        WindowConfig::new("Scale Factor")
+            .with_size(init_w, init_h)
+            .with_resizable(true)
+            .with_min_size(MIN_W, MIN_H),
         Root::new(
             body,
             factor.clone(),

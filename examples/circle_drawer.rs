@@ -30,8 +30,8 @@
 //! draws no menu chrome of its own.
 
 use saudade::{
-    App, Button, Color, Column, Container, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
-    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Shared, Size, Slider, Theme, Widget,
+    Align, App, Button, Color, Column, Container, ContextMenu, Event, EventCtx, Label, MenuItem,
+    Modal, MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Shared, Slider, Theme, Widget,
     WidgetExt, WindowConfig, clone, shared,
 };
 
@@ -51,9 +51,8 @@ fn selected_fill(theme: &Theme) -> Color {
     theme.background.mix(theme.text, 0.216)
 }
 
-/// Logical size of the diameter-adjustment dialog.
-const DIALOG_W: i32 = 300;
-const DIALOG_H: i32 = 120;
+/// Width of the diameter dialog's slider and label.
+const DIALOG_W: i32 = 268;
 
 // Shared-handle aliases for the state the widgets pass around.
 type SharedDoc = Shared<Doc>;
@@ -69,7 +68,7 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     let (_doc, _adjust, _modal, root) = build_app();
-    (WindowConfig::new("Circle Drawer", W, H), root)
+    (WindowConfig::new("Circle Drawer").with_size(W, H), root)
 }
 
 /// Build the whole widget tree plus the shared state behind it. Returns the
@@ -301,12 +300,10 @@ impl Canvas {
 }
 
 /// Open the diameter dialog for `target`, seeding the working diameter from
-/// the circle's current size. The dialog body is just a `Container` of
-/// standard widgets — a label, the diameter slider (which writes the working
-/// diameter live), and a default OK button that dismisses (closing commits
-/// the edit). The Container drives focus / Tab / press routing and is valid
-/// modal content because its `layout` shifts the widgets to the centered
-/// dialog origin; no bespoke dialog-body widget is needed.
+/// the circle's current size. The dialog body is a column of standard widgets
+/// — a label, the diameter slider (which writes the working diameter live),
+/// and a default OK button that dismisses (closing commits the edit) — and the
+/// dialog is as big as the column.
 fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle, target: usize) {
     let current = doc
         .with(|d| d.circles().get(target).map(|c| c.d))
@@ -316,44 +313,28 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
         diameter: current,
     }));
 
-    {
-        // Controls are authored relative to the dialog's own top-left.
-        let adjust = adjust.clone();
-        let slider = Slider::new(
-            Rect::new(16, 44, DIALOG_W - 32, 20),
-            MIN_DIAMETER,
-            MAX_DIAMETER,
-        )
+    let slider = Slider::new(Rect::sized(DIALOG_W, 20), MIN_DIAMETER, MAX_DIAMETER)
         .with_value(current)
-        .on_change(move |_, _, value| {
+        .on_change(clone!(adjust, move |_, _, value| {
             adjust.update(move |a| {
                 if let Some(a) = a {
                     a.diameter = value;
                 }
             });
-        });
-        let ok = Button::new(
-            Rect::new((DIALOG_W - 64) / 2, DIALOG_H - 12 - 26, 64, 26),
-            "OK",
-        )
+        }));
+    let ok = Button::new(Rect::sized(64, 26), "OK")
         .default(true)
         .on_click(|_, cx| cx.request_dismiss());
-        let body = Container::new(DIALOG_W, DIALOG_H)
-            .add(Label::new(
-                Rect::new(16, 14, DIALOG_W - 32, 20),
-                "Adjust diameter:",
-            ))
-            .add(slider)
-            .add(ok);
+    // The label and slider are as wide as the column; OK sits in its middle.
+    let body = Column::new()
+        .with_padding(16)
+        .with_spacing(12)
+        .with_align(Align::Center)
+        .add(Label::new(Rect::sized(DIALOG_W, 16), "Adjust diameter:"))
+        .add(slider)
+        .add(ok);
 
-        modal.update(move |m| {
-            m.show(
-                "Adjust diameter",
-                Size::new(DIALOG_W, DIALOG_H),
-                Box::new(body),
-            )
-        });
-    }
+    modal.update(move |m| m.show("Adjust diameter", body));
 }
 
 impl Canvas {

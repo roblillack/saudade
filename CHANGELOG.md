@@ -12,6 +12,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `WindowConfig::with_size(w, h)`, and `MockBackend::sized_for`, which sizes
+  an offscreen window the way the runtime sizes a window. (#137)
 - `Row` and `Column` take `with_spacing`, `with_padding` and `with_align`
   (`Align::Stretch`, `Start`, `Center`, `End`), and `add`, which gives a child
   the size it was built with — `Rect::sized(w, h)` says just that. Until it is
@@ -117,6 +119,16 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- **Breaking:** `WindowConfig::new` takes only the title and opens the
+  window as big as its root widget; `with_size(w, h)` gives it a size of its
+  own, and `WindowConfig::size` is an `Option`. The other settings are named
+  like it: `with_resizable`, `with_min_size`, `with_icon`, `with_fullscreen`,
+  `with_app_id` and `with_position`. (#137)
+- **Breaking:** `Modal::show(title, content)` opens the dialog as big as its
+  content, the way a window fits its root, and takes the content as any
+  widget rather than a `Box`; `show_sized(title, size, content)` gives a
+  dialog a size of its own, for content that fills whatever room it gets.
+  The circle drawer's dialog is a column instead of placed widgets. (#137)
 - **Breaking:** `TextInput`, `TextEditor` and `Button` repaint only
   themselves for changes that show nowhere else: typing, the caret blinking,
   moving the caret, selecting, scrolling, a button sinking and rising. A

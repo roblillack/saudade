@@ -241,8 +241,8 @@ pub(crate) fn run(app: App) {
     let reference_dpi = crate::ui_scale::reference_dpi();
     let ui = ui_for(1.0, scale_pin, reference_dpi);
 
-    let initial_w = surface_units(window_cfg.size.w, ui);
-    let initial_h = surface_units(window_cfg.size.h, ui);
+    let initial_w = surface_units(window_cfg.inner_size().w, ui);
+    let initial_h = surface_units(window_cfg.inner_size().h, ui);
 
     if window_cfg.fullscreen {
         // Asked before the first commit, so the first configure already comes

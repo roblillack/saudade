@@ -116,7 +116,7 @@ impl SvgImage {
     /// This is the fill [`draw`](Self::draw) performs, only onto nothing rather
     /// than onto a window: the image is aspect-fit and centered, and a
     /// non-square one leaves its margins transparent. It is what window icons
-    /// are built from — see [`WindowConfig::icon`](crate::WindowConfig::icon) —
+    /// are built from — see [`WindowConfig::with_icon`](crate::WindowConfig::with_icon) —
     /// since every platform that takes an icon takes it as loose RGBA pixels,
     /// and each wants its own sizes. The geometry is resolution-independent, so
     /// asking for another size re-rasterizes rather than resamples.

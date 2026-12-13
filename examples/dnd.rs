@@ -38,7 +38,12 @@ fn main() {
 pub fn window() -> (WindowConfig, impl Widget) {
     let root = Column::new().add_fill(DropZone::new());
 
-    (WindowConfig::new("Drag & Drop", W, H).resizable(true), root)
+    (
+        WindowConfig::new("Drag & Drop")
+            .with_size(W, H)
+            .with_resizable(true),
+        root,
+    )
 }
 
 /// Fills its slot with a sunken panel that floods navy (the Win 3.1 "selected"

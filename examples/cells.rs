@@ -61,7 +61,7 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     let root = Container::new(W, H).add(Grid::new(seed_sheet()));
-    (WindowConfig::new("Cells", W, H), root)
+    (WindowConfig::new("Cells"), root)
 }
 
 /// A small starter sheet: a two-row "invoice" with a couple of formulas, so the

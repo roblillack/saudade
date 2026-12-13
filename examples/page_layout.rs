@@ -186,7 +186,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(ok)
         .add(cancel);
 
-    (WindowConfig::new("Page Layout", W, H), root)
+    (WindowConfig::new("Page Layout"), root)
 }
 
 fn print_settings(setup: &PageSetup) {

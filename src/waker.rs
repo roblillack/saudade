@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 /// # use std::sync::mpsc;
 /// # fn root(rx: mpsc::Receiver<String>) -> Label { Label::new(Rect::new(0, 0, 10, 10), "") }
 /// let (tx, rx) = mpsc::channel::<String>();
-/// let app = App::new(WindowConfig::new("Fetch", 320, 200), root(rx));
+/// let app = App::new(WindowConfig::new("Fetch").with_size(320, 200), root(rx));
 /// let waker = app.waker();
 /// std::thread::spawn(move || {
 ///     tx.send("done".into()).unwrap();

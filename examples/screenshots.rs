@@ -190,7 +190,7 @@ fn main() {
     // of its own; picture it the way it pictures itself.
     let about = chrome::about_box();
     let size = about.bounds();
-    let config = WindowConfig::new("About Saudade", size.w, size.h);
+    let config = WindowConfig::new("About Saudade").with_size(size.w, size.h);
     shoot(&out, "chrome", (config, about), |_| {});
 }
 
@@ -321,7 +321,7 @@ impl<W: Widget> Shot<W> {
     /// Start `window` up the way the live runtime does: lay it out, then focus
     /// its first focusable widget.
     fn open((config, mut root): (WindowConfig, W)) -> Self {
-        let mut backend = MockBackend::new(config.size.w, config.size.h)
+        let mut backend = MockBackend::new(0, 0)
             .with_scale(SCALE)
             // A display exactly as dense as a logical pixel aims for (1/72 in),
             // so the credit card example can draw its card true to size.
@@ -335,6 +335,7 @@ impl<W: Widget> Shot<W> {
         if let Some(font) = Font::load_monospace() {
             backend = backend.with_mono_font(font);
         }
+        let backend = backend.sized_for(&config, &mut root);
         // A first render lays the tree out and lets widgets that cache
         // geometry while painting (menu-bar titles, list rows) get ready for
         // hit-testing.
@@ -367,7 +368,10 @@ impl<W: Widget> Shot<W> {
 
     /// Logical size of the window in its frame.
     fn frame(&self) -> Size {
-        framed(self.config.size, if self.config.resizable { 4 } else { 1 })
+        framed(
+            self.backend.logical_size(),
+            if self.config.resizable { 4 } else { 1 },
+        )
     }
 
     /// Logical size of the dialog the window has open, in its frame.

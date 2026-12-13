@@ -109,8 +109,14 @@ fn a_fullscreen_window_is_rendered_without_chrome() {
 
 #[test]
 fn window_config_can_start_fullscreen() {
-    let cfg = WindowConfig::new("Kiosk", 320, 200).fullscreen(true);
+    let cfg = WindowConfig::new("Kiosk")
+        .with_size(320, 200)
+        .with_fullscreen(true);
     assert!(cfg.fullscreen);
-    assert_eq!(cfg.size, Size::new(320, 200), "the windowed size is kept");
-    assert!(!WindowConfig::new("Plain", 1, 1).fullscreen);
+    assert_eq!(
+        cfg.size,
+        Some(Size::new(320, 200)),
+        "the windowed size is kept"
+    );
+    assert!(!WindowConfig::new("Plain").fullscreen);
 }

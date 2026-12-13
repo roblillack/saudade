@@ -206,9 +206,10 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         .add_overlay(file_dialog.clone());
 
     (
-        WindowConfig::new("Notepad", WINDOW_W, WINDOW_H)
-            .resizable(true)
-            .icon(ICON),
+        WindowConfig::new("Notepad")
+            .with_size(WINDOW_W, WINDOW_H)
+            .with_resizable(true)
+            .with_icon(ICON),
         menu_bar,
         root,
     )

@@ -232,7 +232,7 @@ impl FileDialog {
             on_accept,
         );
         self.modal
-            .show(title, Size::new(DIALOG_W, DIALOG_H), Box::new(body));
+            .show_sized(title, Size::new(DIALOG_W, DIALOG_H), body);
     }
 
     /// Close the dialog programmatically (no callback runs).

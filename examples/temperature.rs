@@ -51,9 +51,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(Label::new(Rect::sized(72, 16), "Celsius ="))
         .add(fahrenheit.clone())
         .add(Label::new(Rect::sized(64, 16), "Fahrenheit"));
-    let size = root.bounds();
-
-    (WindowConfig::new("TempConv", size.w, size.h), root)
+    (WindowConfig::new("TempConv"), root)
 }
 
 /// Format a converted temperature: round to one decimal, then drop a trailing

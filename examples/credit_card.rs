@@ -123,9 +123,7 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let sheet = Sheet::new();
-    let size = sheet.size;
-    (WindowConfig::new("Credit Card", size.w, size.h), sheet)
+    (WindowConfig::new("Credit Card"), Sheet::new())
 }
 
 /// Everything in the window — the instruction, the card, the readout — laid

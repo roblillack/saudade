@@ -783,7 +783,7 @@ impl EventCtx {
     /// Where the main window's top-left corner sits on the desktop, in the
     /// platform's own logical coordinates — points on macOS, and pixels at the
     /// window's scale factor elsewhere. That is the unit
-    /// [`WindowConfig::position`](crate::WindowConfig::position) takes, so an
+    /// [`WindowConfig::with_position`](crate::WindowConfig::with_position) takes, so an
     /// app can remember where its window was and open it there next time.
     ///
     /// `None` on Wayland, where a window never learns where it is, and in

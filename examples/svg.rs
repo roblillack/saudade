@@ -90,7 +90,7 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     (
-        WindowConfig::new("include_svg! vs include_str!", W, H),
+        WindowConfig::new("include_svg! vs include_str!").with_size(W, H),
         Demo,
     )
 }

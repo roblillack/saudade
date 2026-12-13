@@ -22,7 +22,7 @@ fn nested_dialogs() -> (Column, Rc<RefCell<Modal>>, Rc<RefCell<Dialog>>) {
     root.layout(PARENT); // establish parent bounds
     outer
         .borrow_mut()
-        .show("Outer", Size::new(240, 160), Box::new(body));
+        .show_sized("Outer", Size::new(240, 160), body);
     root.layout(PARENT); // lay the content out
     inner
         .borrow_mut()

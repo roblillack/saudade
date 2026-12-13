@@ -104,9 +104,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(date_row(back, back_err))
         .add(book)
         .add_overlay(dialog);
-    let size = root.bounds();
-
-    (WindowConfig::new("Flight Booker", size.w, size.h), root)
+    (WindowConfig::new("Flight Booker"), root)
 }
 
 /// A date field with the marker that says it's invalid beside it.

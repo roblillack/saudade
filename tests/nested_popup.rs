@@ -75,7 +75,7 @@ impl Widget for Body {
 fn open_modal() -> Modal {
     let mut modal = Modal::new();
     modal.layout(Rect::new(0, 0, 400, 320)); // establish parent bounds
-    modal.show("Display", Size::new(240, 160), Box::new(Body::new()));
+    modal.show_sized("Display", Size::new(240, 160), Body::new());
     modal.layout(Rect::new(0, 0, 400, 320)); // lay the content out
     modal
 }
@@ -105,13 +105,13 @@ fn closed_dropdown_surfaces_only_the_dialog() {
     // coords). Simpler: rebuild with a closed dropdown.
     modal.dismiss();
     modal.layout(Rect::new(0, 0, 400, 320));
-    modal.show("Display", Size::new(240, 160), {
+    modal.show_sized("Display", Size::new(240, 160), {
         let mut dd = Dropdown::new(Rect::new(0, 0, 10, 10)).with_items(["a", "b"]);
         dd.set_selected(Some(0));
-        Box::new(ClosedBody {
+        ClosedBody {
             dd,
             rect: Rect::new(0, 0, 0, 0),
-        })
+        }
     });
     modal.layout(Rect::new(0, 0, 400, 320));
 

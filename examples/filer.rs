@@ -41,7 +41,9 @@ fn main() {
 /// `main` so `examples/screenshots.rs` can render the same window offscreen.
 pub fn window(start: PathBuf) -> (WindowConfig, impl Widget) {
     (
-        WindowConfig::new("File Manager", WINDOW_W, WINDOW_H).resizable(true),
+        WindowConfig::new("File Manager")
+            .with_size(WINDOW_W, WINDOW_H)
+            .with_resizable(true),
         FileBrowser::new(start),
     )
 }

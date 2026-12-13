@@ -311,9 +311,7 @@ fn a_field_in_a_dialog_asks_for_the_input_method_there() {
     let backend = MockBackend::new(WINDOW.w, WINDOW.h);
     root.layout(Rect::new(0, 0, WINDOW.w, WINDOW.h));
     let content = Container::new(160, 80).add(TextInput::new(Rect::new(10, 10, 140, 22)));
-    modal
-        .borrow_mut()
-        .show("Name", Size::new(160, 80), Box::new(content));
+    modal.borrow_mut().show("Name", content);
     root.layout(Rect::new(0, 0, WINDOW.w, WINDOW.h));
 
     let area = backend
