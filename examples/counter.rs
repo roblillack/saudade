@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use saudade::{App, Bevel, Button, Container, Label, Painter, Rect, Theme, Widget, WindowConfig};
+use saudade::{App, Bevel, Button, Container, Label, Rect, Theme, Widget, WindowConfig};
 
 const W: i32 = 220;
 const H: i32 = 64;
@@ -41,24 +41,8 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let root = Container::new(W, H)
         .add(Bevel::sunken(Rect::new(16, 18, 88, 28)))
-        .add(SharedLabel(display.clone()))
+        .add(display.clone())
         .add(button);
 
     (WindowConfig::new("Counter", W, H), root)
-}
-
-/// Adapter so the button callback and the widget tree can share one `Label`.
-/// A `Label` has no events or focus, so only the visual hooks need forwarding.
-struct SharedLabel(Rc<RefCell<Label>>);
-
-impl Widget for SharedLabel {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
 }

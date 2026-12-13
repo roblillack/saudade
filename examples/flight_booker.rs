@@ -20,8 +20,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Button, Color, Column, Container, Dialog, Dropdown, Event, EventCtx, Label, Painter,
-    PopupRequest, Rect, TextInput, Theme, Widget, WindowConfig,
+    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, TextInput, Theme, Widget,
+    WindowConfig,
 };
 
 const W: i32 = 300;
@@ -145,21 +145,19 @@ pub fn window() -> (WindowConfig, impl Widget) {
     });
 
     let content = Container::new(W, H)
-        .add(SharedTextInput(start.clone()))
-        .add(SharedTextInput(back.clone()))
-        .add(SharedLabel(start_err.clone()))
-        .add(SharedLabel(back_err.clone()))
-        .add(SharedButton(book.clone()))
+        .add(start.clone())
+        .add(back.clone())
+        .add(start_err.clone())
+        .add(back_err.clone())
+        .add(book.clone())
         // The dropdown is added last so its popup paints above its siblings in
         // the overlay pass.
-        .add(SharedDropdown(flight_type.clone()));
+        .add(flight_type.clone());
 
     // Like the picker example: wrap the fixed-size form as the fill child and
     // float the dialog as an overlay so the runtime can host it in its own
     // top-level window.
-    let root = Column::new()
-        .add_fill(content)
-        .add_overlay(SharedDialog(dialog.clone()));
+    let root = Column::new().add_fill(content).add_overlay(dialog.clone());
 
     (WindowConfig::new("Flight Booker", W, H), root)
 }
@@ -212,143 +210,5 @@ fn invalid_text(bad: bool) -> String {
         "invalid date".to_string()
     } else {
         String::new()
-    }
-}
-
-// ============================================================================
-// Shared adapters — the same pattern as the picker / timer examples, letting
-// the callbacks and the widget tree both hold the live widget. See the README.
-// ============================================================================
-
-struct SharedDropdown(Rc<RefCell<Dropdown>>);
-
-impl Widget for SharedDropdown {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-}
-
-struct SharedTextInput(Rc<RefCell<TextInput>>);
-
-impl Widget for SharedTextInput {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-}
-
-struct SharedButton(Rc<RefCell<Button>>);
-
-impl Widget for SharedButton {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedLabel(Rc<RefCell<Label>>);
-
-impl Widget for SharedLabel {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedDialog(Rc<RefCell<Dialog>>);
-
-impl Widget for SharedDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
     }
 }

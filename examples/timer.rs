@@ -92,11 +92,11 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let root = Container::new(W, H)
         .add(Label::new(Rect::new(16, 16, 76, 16), "Elapsed:"))
-        .add(SharedProgressBar(gauge.clone()))
-        .add(SharedLabel(elapsed_label.clone()))
+        .add(gauge.clone())
+        .add(elapsed_label.clone())
         .add(Label::new(Rect::new(16, 68, 76, 16), "Duration:"))
-        .add(SharedSlider(slider.clone()))
-        .add(SharedLabel(duration_label.clone()))
+        .add(slider.clone())
+        .add(duration_label.clone())
         .add(reset)
         .add(engine);
 
@@ -154,64 +154,5 @@ impl Widget for TimerEngine {
 
     fn wants_ticks(&self) -> bool {
         *self.elapsed.borrow() < self.slider.borrow().value() as f64
-    }
-}
-
-// ============================================================================
-// Shared adapters — the same pattern as the picker/notepad examples, letting
-// callbacks and the widget tree both hold the live widget.
-// ============================================================================
-
-struct SharedProgressBar(Rc<RefCell<ProgressBar>>);
-
-impl Widget for SharedProgressBar {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedLabel(Rc<RefCell<Label>>);
-
-impl Widget for SharedLabel {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedSlider(Rc<RefCell<Slider>>);
-
-impl Widget for SharedSlider {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
     }
 }

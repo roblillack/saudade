@@ -13,9 +13,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use saudade::{
-    App, Container, Event, EventCtx, Label, Painter, Rect, TextInput, Theme, Widget, WindowConfig,
-};
+use saudade::{App, Container, Label, Rect, TextInput, Theme, Widget, WindowConfig};
 
 const W: i32 = 320;
 const H: i32 = 72;
@@ -52,9 +50,9 @@ pub fn window() -> (WindowConfig, impl Widget) {
     });
 
     let root = Container::new(W, H)
-        .add(SharedTextInput(celsius.clone()))
+        .add(celsius.clone())
         .add(Label::new(Rect::new(94, 29, 72, 16), "Celsius ="))
-        .add(SharedTextInput(fahrenheit.clone()))
+        .add(fahrenheit.clone())
         .add(Label::new(Rect::new(248, 29, 64, 16), "Fahrenheit"));
 
     (WindowConfig::new("TempConv", W, H), root)
@@ -68,37 +66,5 @@ fn fmt_temp(v: f64) -> String {
         format!("{}", rounded as i64)
     } else {
         format!("{rounded}")
-    }
-}
-
-/// Adapter so a `TextInput` can be shared between the widget tree and the
-/// sibling field's `on_change` closure. Mirrors the one in the `picker`
-/// example; `wants_ticks` is forwarded so the caret keeps blinking.
-struct SharedTextInput(Rc<RefCell<TextInput>>);
-
-impl Widget for SharedTextInput {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }

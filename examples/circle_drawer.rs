@@ -138,7 +138,7 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let root = Column::new()
         .add_fixed(toolbar, CANVAS_RECT.y)
         .add_fill(canvas)
-        .add_overlay(SharedModal(modal.clone()));
+        .add_overlay(modal.clone());
 
     (doc, adjust, modal, root)
 }
@@ -584,43 +584,6 @@ impl Widget for ToolButton {
     }
     fn layout(&mut self, bounds: Rect) {
         self.button.layout(bounds);
-    }
-}
-
-// ============================================================================
-// SharedModal — lets the canvas's callbacks and the widget tree hold the same
-// live `Modal`. Mirrors the SharedDialog adapter in the picker example.
-// ============================================================================
-
-struct SharedModal(SharedModalHandle);
-
-impl Widget for SharedModal {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }
 

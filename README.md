@@ -1775,9 +1775,8 @@ the way a native dialog does (see "Backends").
 
 A `Modal` sits in the widget tree as an overlay of the root `Column`,
 painting nothing until it is shown. Whatever opens it — a button, a menu
-item — needs a handle on it too, so hold it in an `Rc<RefCell<Modal>>` and
-put a small adapter in the tree that forwards every `Widget` method to it
-(`SharedModal` in `examples/dialogs.rs` is one to copy):
+item — needs a handle on it too, so hold it in an `Rc<RefCell<Modal>>` and add a
+clone of that to the tree — an `Rc<RefCell<W>>` of any widget is a widget:
 
 ```rust
 let modal = Rc::new(RefCell::new(Modal::new().on_dismiss(|cx| {
@@ -1787,7 +1786,7 @@ let modal = Rc::new(RefCell::new(Modal::new().on_dismiss(|cx| {
 
 let root = Column::new()
     .add_fill(content)
-    .add_overlay(SharedModal(modal.clone()));
+    .add_overlay(modal.clone());
 
 // From a button or menu item:
 modal.borrow_mut().show("Set value", Size::new(280, 160), Box::new(body));
@@ -1821,8 +1820,8 @@ its diameter slider in a `Modal` too.
 
 The ready-made message box, built on `Modal`: an icon, the message, and an
 OK button, in a window with the title given. It is owned the same way — an
-`Rc<RefCell<Dialog>>` behind an adapter added with `Column::add_overlay`
-(`SharedDialog` in `examples/dialogs.rs`) — and one `Dialog` can show any
+`Rc<RefCell<Dialog>>`, a clone of which is added with
+`Column::add_overlay` — and one `Dialog` can show any
 number of messages in turn.
 
 ```rust
@@ -1969,6 +1968,9 @@ pub trait Widget {
 - `paint_overlay` runs after every sibling's `paint` — for popups,
   tooltips, drag previews. Default: no-op.
 - `event` reacts to typed input; default is no-op.
+- An `Rc<RefCell<W>>` of a widget is a widget too, passing every hook on to
+  the one inside: add one clone of it to the tree and keep another in the
+  handlers that change it, with no wrapper to write.
 - `paint_bounds` is everything the widget paints — its bounds unless it
   paints a focus ring or shadow outside them. Containers skip a child whose
   paint bounds lie outside the part of the window being repainted
@@ -2675,10 +2677,7 @@ zoom toggle.
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use saudade::{
-    App, Column, Event, EventCtx, Menu, MenuBar, MenuItem, MenuRole, Painter,
-    Rect, TextEditor, Theme, Widget, WindowConfig,
-};
+use saudade::{App, Column, Menu, MenuBar, MenuItem, MenuRole, Rect, TextEditor, WindowConfig};
 
 const W: i32 = 520;
 const H: i32 = 340;
@@ -2706,24 +2705,13 @@ fn main() {
         ));
 
     // The editor fills the window; the bar goes to the `App`, which puts it
-    // above the editor — or, on a Mac, into the system menu bar.
-    let root = Column::new().add_fill(SharedEditor(editor.clone()));
+    // above the editor — or, on a Mac, into the system menu bar. The tree
+    // holds one clone of the editor, the menu's handler another.
+    let root = Column::new().add_fill(editor.clone());
 
     App::new(WindowConfig::new("Notepad", W, H).resizable(true), root)
         .with_menu_bar(menu_bar)
         .run();
-}
-
-// Tiny adapter so the menu callbacks can mutate the shared editor.
-struct SharedEditor(Rc<RefCell<TextEditor>>);
-
-impl Widget for SharedEditor {
-    fn bounds(&self) -> Rect { self.0.borrow().bounds() }
-    fn layout(&mut self, r: Rect) { self.0.borrow_mut().layout(r) }
-    fn paint(&mut self, p: &mut Painter, t: &Theme) { self.0.borrow_mut().paint(p, t) }
-    fn event(&mut self, e: &Event, c: &mut EventCtx) { self.0.borrow_mut().event(e, c) }
-    fn focusable(&self) -> bool { self.0.borrow().focusable() }
-    fn set_focused(&mut self, f: bool) { self.0.borrow_mut().set_focused(f) }
 }
 ```
 

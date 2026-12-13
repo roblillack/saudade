@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::event::{Event, EventCtx};
 use crate::geometry::Rect;
 use crate::painter::Painter;
@@ -213,5 +216,71 @@ pub trait Widget {
     /// children. Default: no animation.
     fn wants_ticks(&self) -> bool {
         false
+    }
+}
+
+/// A widget shared with the handlers that change it: the tree holds one clone
+/// of the `Rc`, a callback another, and either can reach the widget.
+///
+/// ```ignore
+/// let button = Rc::new(RefCell::new(Button::new(rect, "Launch")));
+/// let check = Checkbox::new(rect, "Armed").on_toggle({
+///     let button = button.clone();
+///     move |_, on| button.borrow_mut().set_enabled(on)
+/// });
+/// let root = Container::new(w, h).add(check).add(button);
+/// ```
+///
+/// Every hook is passed on to the widget inside. A callback mustn't hold a
+/// borrow of it while the runtime dispatches, paints or lays out; `RefCell`
+/// panics if one does.
+impl<W: Widget> Widget for Rc<RefCell<W>> {
+    fn bounds(&self) -> Rect {
+        self.borrow().bounds()
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.borrow_mut().paint(painter, theme);
+    }
+    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.borrow_mut().paint_overlay(painter, theme);
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        self.borrow_mut().event(event, ctx);
+    }
+    fn paint_bounds(&self) -> Rect {
+        self.borrow().paint_bounds()
+    }
+    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        self.borrow_mut().on_cancel(ctx);
+    }
+    fn captures_pointer(&self) -> bool {
+        self.borrow().captures_pointer()
+    }
+    fn focusable(&self) -> bool {
+        self.borrow().focusable()
+    }
+    fn set_focused(&mut self, focused: bool) {
+        self.borrow_mut().set_focused(focused);
+    }
+    fn accepts_accelerators(&self) -> bool {
+        self.borrow().accepts_accelerators()
+    }
+    fn layout(&mut self, bounds: Rect) {
+        self.borrow_mut().layout(bounds);
+    }
+    fn popup_request(&self) -> Option<PopupRequest> {
+        self.borrow().popup_request()
+    }
+    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
+        self.borrow().collect_popups(out);
+    }
+    fn focus_first(&mut self) -> bool {
+        self.borrow_mut().focus_first()
+    }
+    fn paints_own_background(&self) -> bool {
+        self.borrow().paints_own_background()
+    }
+    fn wants_ticks(&self) -> bool {
+        self.borrow().wants_ticks()
     }
 }

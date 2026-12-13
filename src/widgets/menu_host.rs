@@ -372,34 +372,11 @@ mod tests {
         dialog: Rc<RefCell<Dialog>>,
     }
 
-    struct SharedDialog(Rc<RefCell<Dialog>>);
-
-    impl Widget for SharedDialog {
-        fn bounds(&self) -> Rect {
-            self.0.borrow().bounds()
-        }
-        fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-            self.0.borrow_mut().paint(painter, theme);
-        }
-        fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-            self.0.borrow_mut().event(event, ctx);
-        }
-        fn captures_pointer(&self) -> bool {
-            self.0.borrow().captures_pointer()
-        }
-        fn layout(&mut self, bounds: Rect) {
-            self.0.borrow_mut().layout(bounds);
-        }
-        fn popup_request(&self) -> Option<PopupRequest> {
-            self.0.borrow().popup_request()
-        }
-    }
-
     fn with_dialog(seen: Rc<Seen>) -> WithDialog {
         let dialog = Rc::new(RefCell::new(Dialog::new()));
         let column = Column::new()
             .add_fill(Sensor(seen))
-            .add_overlay(SharedDialog(dialog.clone()));
+            .add_overlay(dialog.clone());
         WithDialog { column, dialog }
     }
 

@@ -7,9 +7,8 @@ use std::rc::Rc;
 
 use saudade::mock::MockBackend;
 use saudade::{
-    Button, Column, Container, Event, EventCtx, Font, Ime, Key, Label, Modal, Modifiers,
-    MouseButton, NamedKey, NumberInput, Painter, Point, PopupRequest, Rect, Size, TextEditor,
-    TextInput, Theme, Widget,
+    Button, Column, Container, Event, Font, Ime, Key, Label, Modal, Modifiers, MouseButton,
+    NamedKey, NumberInput, Point, Rect, Size, TextEditor, TextInput, Widget,
 };
 
 const WINDOW: Size = Size::new(240, 200);
@@ -21,7 +20,7 @@ const BUTTON: Rect = Rect::new(10, 70, 80, 24);
 fn form() -> (Container, Rc<RefCell<TextInput>>) {
     let field = Rc::new(RefCell::new(TextInput::new(FIELD)));
     let root = Container::new(WINDOW.w, WINDOW.h)
-        .add(Shared(field.clone()))
+        .add(field.clone())
         .add(Label::new(LABEL, "Just a label"))
         .add(Button::new(BUTTON, "OK"));
     (root, field)
@@ -218,7 +217,7 @@ fn field_pixels(backend: &MockBackend, root: &mut dyn Widget) -> Vec<u32> {
 /// An editor filling the window, with a handle on it.
 fn editor() -> (Column, Rc<RefCell<TextEditor>>) {
     let editor = Rc::new(RefCell::new(TextEditor::new(Rect::new(0, 0, 200, 120))));
-    let root = Column::new().add_fill(Shared(editor.clone()));
+    let root = Column::new().add_fill(editor.clone());
     (root, editor)
 }
 
@@ -294,7 +293,7 @@ fn a_number_field_takes_full_width_digits_and_nothing_else() {
     let number = Rc::new(RefCell::new(
         NumberInput::new(FIELD).with_range(0.0, 1000.0),
     ));
-    let mut root = Container::new(WINDOW.w, WINDOW.h).add(Shared(number.clone()));
+    let mut root = Container::new(WINDOW.w, WINDOW.h).add(number.clone());
     let backend = MockBackend::new(WINDOW.w, WINDOW.h);
     assert!(click(&backend, &mut root, center(FIELD)).is_some());
 
@@ -308,7 +307,7 @@ fn a_number_field_takes_full_width_digits_and_nothing_else() {
 #[test]
 fn a_field_in_a_dialog_asks_for_the_input_method_there() {
     let modal = Rc::new(RefCell::new(Modal::new()));
-    let mut root = Column::new().add_overlay(Shared(modal.clone()));
+    let mut root = Column::new().add_overlay(modal.clone());
     let backend = MockBackend::new(WINDOW.w, WINDOW.h);
     root.layout(Rect::new(0, 0, WINDOW.w, WINDOW.h));
     let content = Container::new(160, 80).add(TextInput::new(Rect::new(10, 10, 140, 22)));
@@ -329,49 +328,4 @@ fn a_field_in_a_dialog_asks_for_the_input_method_there() {
 
     // Escape closes the dialog, and with it the field that took the text.
     assert_eq!(key(&backend, &mut root, NamedKey::Escape, false), None);
-}
-
-/// Lets a test keep a handle on a widget the tree owns.
-struct Shared<W>(Rc<RefCell<W>>);
-
-impl<W: Widget> Widget for Shared<W> {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn focus_first(&mut self) -> bool {
-        self.0.borrow_mut().focus_first()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
 }

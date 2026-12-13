@@ -46,6 +46,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
   they no longer get. (#128)
 - `Rect::intersects`, `Rect::intersection`, `Rect::union` and
   `Damage::intersects`. (#128)
+- `Widget` for `Rc<RefCell<W>>`: a widget shared with the handlers that
+  change it goes into the tree as a clone of its `Rc`, every hook passed on
+  to the widget inside. The `Shared…` wrappers the examples spelled out for
+  each widget type are gone. (#126)
 
 ### Changed
 

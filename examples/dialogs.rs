@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use saudade::{
     App, Button, Column, Container, Dialog, DialogIcon, Event, EventCtx, Label, Modal, Painter,
-    PopupRequest, Rect, Size, Slider, Theme, Widget, WindowConfig,
+    Rect, Size, Slider, Theme, Widget, WindowConfig,
 };
 
 const W: i32 = 320;
@@ -190,9 +190,9 @@ fn build_app() -> (
     // top-level window; only one is ever open at a time.
     let root = Column::new()
         .add_fill(launcher)
-        .add_overlay(SharedDialog(msg.clone()))
-        .add_overlay(SharedDialog(confirm.clone()))
-        .add_overlay(SharedModal(custom.clone()));
+        .add_overlay(msg.clone())
+        .add_overlay(confirm.clone())
+        .add_overlay(custom.clone());
 
     (msg, confirm, custom, value, status, root)
 }
@@ -397,81 +397,6 @@ impl Widget for NumberDialog {
 
     fn captures_pointer(&self) -> bool {
         self.body.captures_pointer()
-    }
-}
-
-// ============================================================================
-// Adapters that let the button callbacks and the widget tree share one Dialog /
-// Modal — the same Rc<RefCell<…>> trick the other examples use.
-// ============================================================================
-
-struct SharedDialog(Rc<RefCell<Dialog>>);
-
-impl Widget for SharedDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-}
-
-struct SharedModal(Rc<RefCell<Modal>>);
-
-impl Widget for SharedModal {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }
 

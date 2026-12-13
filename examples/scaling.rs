@@ -355,7 +355,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let mut body = Container::new(init_w, init_h);
     for (label, _) in &labels {
-        body.push(Shared(label.clone()));
+        body.push(label.clone());
     }
     body.push(FactorReadout::new(
         Rect::new(24, 88, 110, 34),
@@ -364,9 +364,9 @@ pub fn window() -> (WindowConfig, impl Widget) {
         fit.clone(),
     ));
     body.push(Label::new(Rect::new(140, 118, 40, 14), "1.0x").with_size(9.0));
-    body.push(Shared(slider.clone()));
+    body.push(slider.clone());
     for preset in &presets {
-        body.push(Shared(preset.clone()));
+        body.push(preset.clone());
     }
     body.push(ScalePreview::new(
         factor.clone(),
@@ -374,8 +374,8 @@ pub fn window() -> (WindowConfig, impl Widget) {
         fit.clone(),
         win.clone(),
     ));
-    body.push(Shared(zoom_box.clone()));
-    body.push(Shared(fit_box.clone()));
+    body.push(zoom_box.clone());
+    body.push(fit_box.clone());
     body.push(StatusBar { win: win.clone() });
 
     (
@@ -760,53 +760,5 @@ impl Widget for StatusBar {
             line.push_str(&format!("    ·    Rendering at {win_scale:.2}x"));
         }
         painter.text(CANVAS_X, top + 7, &line, 10.0, theme.disabled_text);
-    }
-}
-
-/// Shares a widget between the tree and the code that mutates it (the presets,
-/// the OS-scale bootstrap, the layout reflow). Same adapter idea as the `timer`
-/// example, generalized so one wrapper serves the slider, the buttons, the
-/// labels and the checkboxes.
-struct Shared<T>(Rc<RefCell<T>>);
-
-impl<T: Widget> Widget for Shared<T> {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn focus_first(&mut self) -> bool {
-        self.0.borrow_mut().focus_first()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }
