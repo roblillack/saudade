@@ -30,16 +30,13 @@
 //! draws no menu chrome of its own.
 
 use saudade::{
-    Align, App, Button, Color, Column, Container, ContextMenu, Event, EventCtx, Label, MenuItem,
-    Modal, MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Shared, Slider, Theme, Widget,
+    Align, App, Button, Color, Column, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
+    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Row, Shared, Slider, Theme, Widget,
     WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 480;
 const H: i32 = 400;
-/// The drawing surface, in window coordinates. Circle centers are stored in the
-/// same space and clipped to this rectangle when painted.
-const CANVAS_RECT: Rect = Rect::new(12, 48, 456, 340);
 
 const DEFAULT_DIAMETER: i32 = 30;
 const MIN_DIAMETER: i32 = 4;
@@ -50,9 +47,6 @@ const MAX_DIAMETER: i32 = 160;
 fn selected_fill(theme: &Theme) -> Color {
     theme.background.mix(theme.text, 0.216)
 }
-
-/// Width of the diameter dialog's slider and label.
-const DIALOG_W: i32 = 268;
 
 // Shared-handle aliases for the state the widgets pass around.
 type SharedDoc = Shared<Doc>;
@@ -94,15 +88,15 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
         .shared();
 
     // The buttons pull their enabled flags from the history whenever it changes.
-    let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")
+    let undo = Button::fit("Undo")
         .on_click(clone!(doc, move |_, _| doc.update(Doc::undo)))
         .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
 
-    let redo = Button::new(Rect::new(104, 12, 84, 26), "Redo")
+    let redo = Button::fit("Redo")
         .on_click(clone!(doc, move |_, _| doc.update(Doc::redo)))
         .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_redo))));
 
-    let toolbar = Container::new(W, CANVAS_RECT.y).add(undo).add(redo);
+    let toolbar = Row::new().with_spacing(8).add(undo).add(redo);
     let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone());
 
     // The canvas sits in the root column itself, not in a container beside the
@@ -112,7 +106,9 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     // nothing here does. The modal floats as an overlay so the runtime can host
     // it in its own top-level window via PopupRequest.
     let root = Column::new()
-        .add_fixed(toolbar, CANVAS_RECT.y)
+        .with_padding(12)
+        .with_spacing(10)
+        .add(toolbar)
         .add_fill(canvas)
         .add_overlay(modal.clone());
 
@@ -256,6 +252,9 @@ fn highlighted(
 // ============================================================================
 
 struct Canvas {
+    /// Where the column put the drawing surface, in window coordinates. Circle
+    /// centers are stored in the same space and clipped to it when painted.
+    rect: Rect,
     doc: SharedDoc,
     adjust: SharedAdjust,
     modal: SharedModalHandle,
@@ -274,6 +273,7 @@ struct Canvas {
 impl Canvas {
     fn new(doc: SharedDoc, adjust: SharedAdjust, modal: SharedModalHandle) -> Self {
         Self {
+            rect: Rect::sized(0, 0),
             redraw: Redraw::polling(),
             doc,
             adjust,
@@ -313,7 +313,7 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
         diameter: current,
     }));
 
-    let slider = Slider::new(Rect::sized(DIALOG_W, 20), MIN_DIAMETER, MAX_DIAMETER)
+    let slider = Slider::fit(MIN_DIAMETER, MAX_DIAMETER)
         .with_value(current)
         .on_change(clone!(adjust, move |_, _, value| {
             adjust.update(move |a| {
@@ -322,15 +322,15 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
                 }
             });
         }));
-    let ok = Button::new(Rect::sized(64, 26), "OK")
+    let ok = Button::fit("OK")
         .default(true)
         .on_click(|_, cx| cx.request_dismiss());
-    // The label and slider are as wide as the column; OK sits in its middle.
+    // Each as big as it fits, in the middle of the column.
     let body = Column::new()
         .with_padding(16)
         .with_spacing(12)
         .with_align(Align::Center)
-        .add(Label::new(Rect::sized(DIALOG_W, 16), "Adjust diameter:"))
+        .add(Label::fit("Adjust diameter:"))
         .add(slider)
         .add(ok);
 
@@ -391,11 +391,15 @@ impl Widget for Canvas {
     }
 
     fn bounds(&self) -> Rect {
-        CANVAS_RECT
+        self.rect
+    }
+
+    fn layout(&mut self, bounds: Rect) {
+        self.rect = bounds;
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        let c = CANVAS_RECT;
+        let c = self.rect;
         painter.fill_rect(c, theme.background);
         painter.sunken_bevel(c, theme.highlight, theme.shadow);
         painter.stroke_rect(c, theme.border);
@@ -447,7 +451,7 @@ impl Widget for Canvas {
         self.doc.with(|doc| {
             if doc.circles() != self.shown.0.as_slice() || adjust != self.shown.1 {
                 self.shown = (doc.circles().to_vec(), adjust);
-                ctx.request_paint_rect(CANVAS_RECT);
+                ctx.request_paint_rect(self.rect);
             }
         });
     }

@@ -19,12 +19,10 @@
 use std::time::Duration;
 
 use saudade::{
-    App, Button, Container, Label, ProgressBar, Rect, Slider, Timer, Widget, WidgetExt,
+    App, Button, Column, Label, ProgressBar, Rect, Row, Slider, Timer, Widget, WidgetExt,
     WindowConfig, clone, shared,
 };
 
-const W: i32 = 300;
-const H: i32 = 176;
 /// Longest duration the slider can dial in, in seconds.
 const MAX_SECONDS: i32 = 30;
 const DEFAULT_SECONDS: i32 = 15;
@@ -40,10 +38,11 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // Elapsed time and duration, in seconds.
     let elapsed = shared(0.0f64);
     let duration = shared(DEFAULT_SECONDS as f64);
-    let gauge = ProgressBar::new(Rect::new(96, 16, 188, 16)).shared();
-    let elapsed_label = Label::new(Rect::new(96, 40, 188, 16), "0.0 s").shared();
-    let duration_label =
-        Label::new(Rect::new(96, 96, 188, 16), format!("{DEFAULT_SECONDS} s")).shared();
+    // The gauge sets how wide the window is; everything else is stretched
+    // across it.
+    let gauge = ProgressBar::new(Rect::sized(268, 16)).shared();
+    let elapsed_label = Label::fit("0.0 s").shared();
+    let duration_label = Label::fit(format!("{DEFAULT_SECONDS} s")).shared();
 
     // Show `e` against `d`: fill the gauge, write the label.
     let show = clone!(elapsed, duration, gauge, elapsed_label, move || {
@@ -67,7 +66,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     // The gauge follows the duration immediately, even while the timer is
     // stopped; a duration past `e` starts it again.
-    let slider = Slider::new(Rect::new(96, 64, 188, 24), 0, MAX_SECONDS)
+    let slider = Slider::fit(0, MAX_SECONDS)
         .with_value(DEFAULT_SECONDS)
         .on_change(clone!(
             elapsed,
@@ -85,26 +84,30 @@ pub fn window() -> (WindowConfig, impl Widget) {
             }
         ));
 
-    let reset = Button::new(Rect::new(110, 128, 80, 24), "Reset").on_click(clone!(
-        elapsed,
-        timer,
-        show,
-        move |_, _| {
-            elapsed.set(0.0);
-            timer.update(Timer::start);
-            show();
-        }
-    ));
+    let reset = Button::fit("Reset").on_click(clone!(elapsed, timer, show, move |_, _| {
+        elapsed.set(0.0);
+        timer.update(Timer::start);
+        show();
+    }));
 
-    let root = Container::new(W, H)
-        .add(Label::new(Rect::new(16, 16, 76, 16), "Elapsed:"))
+    // Each value beside what it is, over the gauge or slider showing it; the
+    // timer takes no room beside the button that starts it again.
+    let root = Column::new()
+        .with_padding(16)
+        .with_spacing(8)
+        .add(caption("Elapsed time:", elapsed_label.clone()))
         .add(gauge.clone())
-        .add(elapsed_label.clone())
-        .add(Label::new(Rect::new(16, 68, 76, 16), "Duration:"))
+        .add(caption("Duration:", duration_label.clone()))
         .add(slider)
-        .add(duration_label.clone())
-        .add(reset)
-        .add(timer);
+        .add(Row::new().add_fill(reset).add(timer));
 
-    (WindowConfig::new("Timer").with_size(W, H), root)
+    (WindowConfig::new("Timer"), root)
+}
+
+/// `text` with the `value` it captions beside it.
+fn caption(text: &str, value: impl Widget + 'static) -> Row {
+    Row::new()
+        .with_spacing(4)
+        .add(Label::fit(text))
+        .add_fill(value)
 }

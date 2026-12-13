@@ -38,7 +38,9 @@ type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
 /// [`Column`](crate::Column) or [`Row`](crate::Row) as big as its children
 /// need, a [`Container`](crate::Container) as big as it was built. Content
 /// with no size of its own — a custom widget that fills whatever room it gets
-/// — is shown with [`show_sized`](Modal::show_sized) instead.
+/// — is shown with [`show_sized`](Modal::show_sized) instead. Widgets in it
+/// that [fit](Widget::fit) what they show, such as a
+/// [`Label::fit`](crate::Label::fit), are fit as it is shown.
 ///
 /// ```
 /// # use saudade::*;
@@ -48,9 +50,9 @@ type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
 ///     Column::new()
 ///         .with_padding(16)
 ///         .with_spacing(8)
-///         .add(Label::new(Rect::sized(200, 16), "Diameter:"))
-///         .add(Slider::new(Rect::sized(200, 20), 4, 160))
-///         .add(Button::new(Rect::sized(64, 26), "OK")),
+///         .add(Label::fit("Diameter:"))
+///         .add(Slider::fit(4, 160))
+///         .add(Button::fit("OK")),
 /// );
 /// ```
 ///
@@ -131,6 +133,9 @@ impl Modal {
         size: Option<Size>,
         mut content: Box<dyn Widget>,
     ) {
+        // Shown after the window opened, the content wasn't fit with the rest
+        // of the tree: a `Label::fit` in it is fit here.
+        crate::widget::fit_with_system_fonts(content.as_mut());
         let size = size.unwrap_or_else(|| {
             let b = content.bounds();
             Size::new(b.w, b.h)

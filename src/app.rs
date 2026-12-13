@@ -385,6 +385,7 @@ impl App {
 
     pub fn run(self) {
         let mut app = self.bar_in_window();
+        app.fit_root();
         app.window.size = Some(app.window.size_for(app.root.as_ref()));
         #[cfg(all(unix, not(target_os = "macos")))]
         {
@@ -409,6 +410,14 @@ impl App {
             };
         }
         self
+    }
+
+    /// Fit the widget tree to what it shows — see [`Widget::fit`] — with the
+    /// fonts every window of the app paints with, and the light theme, which
+    /// a [`Modal`](crate::Modal) fits its content with later, too.
+    fn fit_root(&mut self) {
+        crate::widget::set_fit_theme(self.theme.clone());
+        crate::widget::fit_with_system_fonts(self.root.as_mut());
     }
 
     fn run_winit(self) {

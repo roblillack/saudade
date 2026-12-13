@@ -9,6 +9,8 @@ use crate::theme::Theme;
 use crate::widget::Widget;
 
 const PADDING_X: i32 = 4;
+/// Room a [fit](TextInput::fit) field leaves above and below its line of text.
+const FIT_PAD_Y: i32 = 5;
 const MULTI_CLICK_MS: u64 = 400;
 const MULTI_CLICK_SLOP: i32 = 3;
 /// How long each half of the caret blink lasts while the widget is focused.
@@ -72,6 +74,9 @@ pub struct TextInput {
     /// How wide `preedit` was drawn, in logical pixels, at the last paint:
     /// the input method's area spans it.
     preedit_w: i32,
+    /// The characters wide a [fit](Widget::fit) field is sized to, until it is
+    /// first laid out.
+    fit_chars: Option<usize>,
     redraw: Redraw,
 }
 
@@ -79,6 +84,7 @@ impl TextInput {
     pub fn new(rect: Rect) -> Self {
         Self {
             rect,
+            fit_chars: None,
             font_size: None,
             chars: Vec::new(),
             cursor: 0,
@@ -101,6 +107,26 @@ impl TextInput {
             preedit_cursor: None,
             preedit_w: 0,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// A field as tall as a line of text needs and wide enough for `chars`
+    /// digits, measured with the fonts and the theme it is painted with as the
+    /// window opens (see [`Widget::fit`]). A row or column places it; a
+    /// column stretches it across, unless aligned otherwise.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let date = Row::new()
+    ///     .with_spacing(4)
+    ///     .with_align(Align::Center)
+    ///     .add(Label::fit("Date:"))
+    ///     .add(TextInput::fit(10).with_text("27.03.2014"));
+    /// ```
+    pub fn fit(chars: usize) -> Self {
+        Self {
+            fit_chars: Some(chars),
+            ..Self::new(Rect::sized(0, 0))
         }
     }
 
@@ -789,7 +815,19 @@ impl Widget for TextInput {
         self.focused && self.enabled
     }
 
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        let Some(chars) = self.fit_chars else {
+            return;
+        };
+        let size = self.font_size_for(theme);
+        let digit = painter.measure_text("0", size).w;
+        let line = painter.measure_text("", size).h;
+        let w = digit * chars as i32 + 2 * PADDING_X + self.reserved_right;
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, line + 2 * FIT_PAD_Y);
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        self.fit_chars = None;
         self.set_rect(bounds);
     }
 }

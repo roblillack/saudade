@@ -38,14 +38,12 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let flight_type = Dropdown::new(Rect::sized(268, 24))
+    let flight_type = Dropdown::fit()
         .with_items(["one-way flight", "return flight"])
         .shared();
-    let start = TextInput::new(Rect::sized(170, 24))
-        .with_text(INITIAL_DATE)
-        .shared();
+    let start = TextInput::fit(10).with_text(INITIAL_DATE).shared();
     // The return field starts disabled — the dropdown defaults to one-way.
-    let back = TextInput::new(Rect::sized(170, 24))
+    let back = TextInput::fit(10)
         .with_text(INITIAL_DATE)
         .with_enabled(false)
         .shared();
@@ -71,7 +69,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // highlighted row instead; once the list closes Enter books again. A
     // disabled Book button also gives up the accelerator, so Enter does
     // nothing while the dates are invalid.
-    let book = Button::new(Rect::sized(268, 26), "Book")
+    let book = Button::fit("Book")
         .default(true)
         .on_click(clone!(flight_type, start, back, dialog, move |_, _| {
             let start_date = start.with(TextInput::text);

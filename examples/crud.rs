@@ -62,24 +62,23 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // selected initially, so Update / Delete start disabled.
     refill(&model, &list, None);
 
-    let name = TextInput::new(Rect::sized(90, 22)).shared();
-    let surname = TextInput::new(Rect::sized(90, 22)).shared();
+    let name = TextInput::fit(12).shared();
+    let surname = TextInput::fit(12).shared();
 
     // Tprefix filters the list live: each keystroke updates the stored prefix
     // and refills, keeping the selected person selected when it still matches.
-    let filter =
-        TextInput::new(Rect::sized(150, 22)).on_change(clone!(model, list, move |_, _, text| {
-            // Note which database row is selected under the *old* filter before
-            // we change it, so it survives the rebuild if it still matches.
-            let keep = model.with(|m| m.selected_db(list.with(List::selected_index)));
-            let text = text.to_string();
-            model.update(move |m| m.filter = text);
-            refill(&model, &list, keep);
-        }));
+    let filter = TextInput::fit(20).on_change(clone!(model, list, move |_, _, text| {
+        // Note which database row is selected under the *old* filter before
+        // we change it, so it survives the rebuild if it still matches.
+        let keep = model.with(|m| m.selected_db(list.with(List::selected_index)));
+        let text = text.to_string();
+        model.update(move |m| m.filter = text);
+        refill(&model, &list, keep);
+    }));
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
-    let create = Button::new(Rect::sized(80, 26), "Create")
+    let create = Button::fit("Create")
         .on_click(clone!(model, list, name, surname, move |_, _| {
             let person = read_person(&name, &surname);
             model.update(move |m| m.people.push(person));
@@ -92,7 +91,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     // BU — replace the selected person in place, keeping it selected if its new
     // surname still matches the filter.
-    let update = Button::new(Rect::sized(80, 26), "Update")
+    let update = Button::fit("Update")
         .on_click(clone!(model, list, name, surname, move |_, _| {
             let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
             if let Some(db) = target {
@@ -107,7 +106,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     // BD — remove the selected person and clear the selection (which disables
     // Update / Delete again until the user picks another row).
-    let delete = Button::new(Rect::sized(80, 26), "Delete")
+    let delete = Button::fit("Delete")
         .on_click(clone!(model, list, move |_, _| {
             let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
             if let Some(db) = target {
@@ -118,7 +117,8 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .update_with(clone!(list, move |b, _| b.set_enabled(has_selection(&list))));
 
     // The filter on top; the list with the name fields beside it; the buttons
-    // underneath. The window is as big as that.
+    // underneath. The window is as big as that. The names' labels are as wide
+    // as each other, so the fields line up.
     let field = |text, input| {
         Row::new()
             .with_spacing(4)
@@ -133,7 +133,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             Row::new()
                 .with_spacing(2)
                 .with_align(Align::Center)
-                .add(Label::new(Rect::sized(90, 16), "Filter prefix:"))
+                .add(Label::fit("Filter prefix:"))
                 .add(filter),
         )
         .add(
@@ -381,10 +381,10 @@ mod tests {
     use saudade::{Damage, Font, Key, Modifiers, MouseButton, NamedKey, Point};
 
     // Where the layout puts the widgets the tests click and expect repainted.
-    const LIST_RECT: Rect = Rect::new(12, 46, 230, 174);
-    const NAME_RECT: Rect = Rect::new(318, 46, 90, 22);
-    const CREATE_RECT: Rect = Rect::new(12, 232, 80, 26);
-    const DELETE_RECT: Rect = Rect::new(188, 232, 80, 26);
+    const LIST_RECT: Rect = Rect::new(12, 48, 230, 174);
+    const NAME_RECT: Rect = Rect::new(318, 48, 92, 24);
+    const CREATE_RECT: Rect = Rect::new(12, 234, 72, 26);
+    const DELETE_RECT: Rect = Rect::new(172, 234, 72, 26);
 
     /// The window, and a backend as big as it.
     fn open() -> (MockBackend, impl Widget) {

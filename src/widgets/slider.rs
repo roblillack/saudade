@@ -12,6 +12,11 @@ type ChangeHandler = Box<dyn FnMut(&mut Slider, &mut EventCtx, i32)>;
 /// which keeps the whole thumb inside the widget's bounds at both ends.
 const THUMB_W: i32 = 10;
 const GROOVE_H: i32 = 4;
+/// How wide a [fit](Slider::fit) slider is, until a row or column gives it
+/// another width.
+const FIT_W: i32 = 150;
+/// How tall a fit slider is: its thumb's height.
+const FIT_H: i32 = 20;
 
 /// A classic Win 3.1 trackbar: a thin sunken groove with a raised, draggable
 /// thumb that selects an integer value in an inclusive `[min, max]` range.
@@ -37,6 +42,21 @@ pub struct Slider {
 }
 
 impl Slider {
+    /// A slider over `min..=max` as tall as its thumb and as wide as a
+    /// standard one, for a row or column to place: a column stretches it
+    /// across, unless aligned otherwise.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let volume = Column::new()
+    ///     .with_spacing(4)
+    ///     .add(Label::fit("Volume:"))
+    ///     .add(Slider::fit(0, 100).with_value(50));
+    /// ```
+    pub fn fit(min: i32, max: i32) -> Self {
+        Self::new(Rect::sized(FIT_W, FIT_H), min, max)
+    }
+
     pub fn new(rect: Rect, min: i32, max: i32) -> Self {
         let (min, max) = if min <= max { (min, max) } else { (max, min) };
         Self {

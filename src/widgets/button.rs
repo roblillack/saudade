@@ -13,6 +13,13 @@ type ClickHandler = Box<dyn FnMut(&mut Button, &mut EventCtx)>;
 const ICON_SIZE: i32 = 12;
 /// Horizontal gap between the icon and the label text.
 const ICON_GAP: i32 = 4;
+/// Room a [fit](Button::fit) button leaves either side of its face.
+const FIT_PAD_X: i32 = 12;
+/// Room a fit button leaves above and below its label's line.
+const FIT_PAD_Y: i32 = 6;
+/// Narrowest a fit button gets, so a row of short labels — OK, Cancel, Help —
+/// comes out as a row of buttons the same width.
+const FIT_MIN_W: i32 = 72;
 
 /// Source of an in-progress press. We track it explicitly so a pointer press
 /// and a keyboard press don't accidentally fire each other's release.
@@ -52,6 +59,8 @@ pub struct Button {
     focused: bool,
     enabled: bool,
     on_click: Option<ClickHandler>,
+    /// Sized to its face when [fit](Widget::fit), until it is first laid out.
+    fit: bool,
     redraw: Redraw,
 }
 
@@ -67,7 +76,28 @@ impl Button {
             focused: false,
             enabled: true,
             on_click: None,
+            fit: false,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// A button as big as its label — and its [icon](Self::with_icon) —
+    /// needs, measured with the fonts and the theme it is painted with as the
+    /// window opens (see [`Widget::fit`]), and no narrower than a standard
+    /// button. A row or column places it; put in a
+    /// [`Container`](crate::Container) it sits at the top left.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let buttons = Row::new()
+    ///     .with_spacing(8)
+    ///     .add(Button::fit("OK").default(true))
+    ///     .add(Button::fit("Cancel"));
+    /// ```
+    pub fn fit(label: impl Into<String>) -> Self {
+        Self {
+            fit: true,
+            ..Self::new(Rect::sized(0, 0), label)
         }
     }
 
@@ -408,7 +438,29 @@ impl Widget for Button {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        self.fit = false;
         self.set_rect(bounds);
+    }
+
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if !self.fit {
+            return;
+        }
+        let text = painter.measure_text_styled(
+            &self.label,
+            theme.font_size,
+            FontFamily::Sans,
+            theme.button_style,
+        );
+        let line = painter.measure_text("", theme.font_size).h;
+        let face = match (&self.icon, self.label.is_empty()) {
+            (None, _) => text.w,
+            (Some(_), true) => ICON_SIZE,
+            (Some(_), false) => ICON_SIZE + ICON_GAP + text.w,
+        };
+        let w = (face + 2 * FIT_PAD_X).max(FIT_MIN_W);
+        let h = line.max(ICON_SIZE) + 2 * FIT_PAD_Y;
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
     }
 
     /// A default button doubles as an Enter accelerator for the entire

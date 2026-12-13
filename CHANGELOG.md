@@ -12,6 +12,19 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Label::fit(text)` and `Button::fit(label)`, as big as what they show,
+  measured with the fonts and the theme the window paints with as it opens;
+  `Label::with_sunken_frame`, a label in a sunken frame, the way a read-only
+  field shows a value. They size themselves in `Widget::fit`, which the runtime calls on
+  every widget before the window opens, children first, so rows and columns
+  — whose `add` now gives a child the size it fits to — and a window that
+  fits its root take the sizes too. `MockBackend` fits a tree before it lays
+  it out. (#138)
+- `TextInput::fit(chars)` and `Dropdown::fit()`, as tall as a line of text
+  and as wide as `chars` digits or the widest item, and `Slider::fit(min,
+  max)`, a standard slider, for rows and columns to place. A `Modal` fits
+  its content as it is shown, so these and `Label::fit` work in a dialog
+  too. (#138)
 - `WindowConfig::with_size(w, h)`, and `MockBackend::sized_for`, which sizes
   an offscreen window the way the runtime sizes a window. (#137)
 - `Row` and `Column` take `with_spacing`, `with_padding` and `with_align`

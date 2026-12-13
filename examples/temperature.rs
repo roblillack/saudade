@@ -10,7 +10,7 @@
 //! deliberately does *not* fire `on_change`, so updating one field from the
 //! other can't trigger an infinite ping-pong.
 
-use saudade::{Align, App, Label, Rect, Row, TextInput, Widget, WidgetExt, WindowConfig, clone};
+use saudade::{Align, App, Label, Row, TextInput, Widget, WidgetExt, WindowConfig, clone};
 
 fn main() {
     let (config, root) = window();
@@ -20,8 +20,8 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let celsius = TextInput::new(Rect::sized(70, 24)).shared();
-    let fahrenheit = TextInput::new(Rect::sized(70, 24)).shared();
+    let celsius = TextInput::fit(9).shared();
+    let fahrenheit = TextInput::fit(9).shared();
 
     celsius.update(clone!(fahrenheit, move |field| {
         field.set_on_change(move |_, _cx, text| {
@@ -48,9 +48,9 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_spacing(8)
         .with_align(Align::Center)
         .add(celsius.clone())
-        .add(Label::new(Rect::sized(72, 16), "Celsius ="))
+        .add(Label::fit("Celsius ="))
         .add(fahrenheit.clone())
-        .add(Label::new(Rect::sized(64, 16), "Fahrenheit"));
+        .add(Label::fit("Fahrenheit"));
     (WindowConfig::new("TempConv"), root)
 }
 

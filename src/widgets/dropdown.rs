@@ -16,6 +16,8 @@ const ITEM_HEIGHT: i32 = 18;
 const POPUP_PAD_Y: i32 = 2;
 /// Left inset for text in both the closed field and the popup rows.
 const TEXT_PAD_X: i32 = 5;
+/// Room a [fit](Dropdown::fit) field leaves above and below its line of text.
+const FIT_PAD_Y: i32 = 5;
 /// L-shape drop-shadow size, mirroring [`MenuBar`](crate::widgets::MenuBar).
 const SHADOW_SIZE: i32 = 2;
 /// Most rows the open popup shows before it scrolls. Beyond this the list caps
@@ -58,6 +60,8 @@ pub struct Dropdown {
     /// once the list is longer than [`MAX_POPUP_ITEMS`]; its `value` is the
     /// index of the first visible row.
     scrollbar: ScrollBar,
+    /// Sized to its items when [fit](Widget::fit), until it is first laid out.
+    fit: bool,
     redraw: Redraw,
 }
 
@@ -83,7 +87,24 @@ impl Dropdown {
             enabled: true,
             on_change: None,
             scrollbar: ScrollBar::vertical(Rect::new(0, 0, 0, 0)),
+            fit: false,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// A dropdown as tall as a line of text needs and wide enough for its
+    /// widest item beside the arrow button, measured with the fonts and the
+    /// theme it is painted with as the window opens (see [`Widget::fit`]). A
+    /// row or column places it.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let flight = Dropdown::fit().with_items(["one-way flight", "return flight"]);
+    /// ```
+    pub fn fit() -> Self {
+        Self {
+            fit: true,
+            ..Self::new(Rect::sized(0, 0))
         }
     }
 
@@ -708,7 +729,24 @@ impl Widget for Dropdown {
         }
     }
 
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if !self.fit {
+            return;
+        }
+        let widest = self
+            .items
+            .iter()
+            .map(|item| painter.measure_text(item, theme.font_size).w)
+            .max()
+            .unwrap_or(0);
+        let h = painter.measure_text("", theme.font_size).h + 2 * FIT_PAD_Y;
+        // The text area's border and padding, and the square arrow button.
+        let w = 2 + TEXT_PAD_X + widest + TEXT_PAD_X + h;
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        self.fit = false;
         if self.rect != bounds {
             self.redraw.request_moved();
         }

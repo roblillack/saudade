@@ -15,6 +15,11 @@ use crate::widget::Widget;
 /// label never paints outside the rectangle it was given. Color and size are
 /// inherited from the active [`Theme`] unless overridden.
 ///
+/// [`Label::fit`] makes a label as big as its text, for a
+/// [`Row`](crate::Row) or [`Column`](crate::Column) to place, and
+/// [`with_sunken_frame`](Label::with_sunken_frame) sets it in a sunken frame, the way a read-only
+/// field shows a value.
+///
 /// A label is transparent by default — handy now that windows can carry a
 /// background pattern — but [`with_background`](Label::with_background) fills
 /// its rectangle first, giving the text a clean opaque slab to sit on.
@@ -30,8 +35,18 @@ pub struct Label {
     /// label transparent, so whatever is behind it (a sibling, the window
     /// background pattern) shows through.
     background: Option<Color>,
+    /// Set in a sunken frame — see [`with_sunken_frame`](Label::with_sunken_frame).
+    sunken: bool,
+    /// Sized to its text when [fit](Widget::fit), until it is first laid out.
+    fit: bool,
     redraw: Redraw,
 }
+
+/// Room between a [sunken](Label::with_sunken_frame) label's frame and its text, left
+/// and right.
+const SUNKEN_PAD_X: i32 = 6;
+/// Room between a sunken label's frame and its text, above and below.
+const SUNKEN_PAD_Y: i32 = 5;
 
 impl Label {
     pub fn new(rect: Rect, text: impl Into<String>) -> Self {
@@ -41,8 +56,42 @@ impl Label {
             size: None,
             color: None,
             background: None,
+            sunken: false,
+            fit: false,
             redraw: Redraw::new(),
         }
+    }
+
+    /// A label as big as its text, measured with the fonts and the theme it
+    /// is painted with as the window opens (see [`Widget::fit`]): the widest
+    /// of its lines across, and as many lines down. A row or column places it;
+    /// put in a [`Container`](crate::Container) it sits at the top left.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let row = Row::new()
+    ///     .with_spacing(4)
+    ///     .with_align(Align::Center)
+    ///     .add(Label::fit("Name:"))
+    ///     .add(TextInput::new(Rect::sized(120, 22)));
+    /// ```
+    ///
+    /// The size is measured once. Text set later is wrapped and clipped to it
+    /// as in any other label, so a label whose text changes is better built
+    /// as big as its longest text with [`new`](Self::new).
+    pub fn fit(text: impl Into<String>) -> Self {
+        Self {
+            fit: true,
+            ..Self::new(Rect::sized(0, 0), text)
+        }
+    }
+
+    /// Set the label in a sunken frame, inside its rectangle, the way a
+    /// read-only field shows a value: the text a little in from the frame,
+    /// and centered up and down.
+    pub fn with_sunken_frame(mut self, sunken: bool) -> Self {
+        self.sunken = sunken;
+        self
     }
 
     pub fn with_color(mut self, color: Color) -> Self {
@@ -150,7 +199,27 @@ impl Widget for Label {
     /// absolute positions in a `Container` are never laid out and keep the
     /// rectangle they were constructed with.
     fn layout(&mut self, bounds: Rect) {
+        self.fit = false;
         self.set_rect(bounds);
+    }
+
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if !self.fit {
+            return;
+        }
+        let size = self.size.unwrap_or(theme.font_size);
+        let lines = self.text.split('\n');
+        let w = lines
+            .map(|l| painter.measure_text(l, size).w)
+            .max()
+            .unwrap_or(0);
+        let h = self.text.split('\n').count() as i32 * line_height(painter, size);
+        let (w, h) = if self.sunken {
+            (w + 2 * SUNKEN_PAD_X, h + 2 * SUNKEN_PAD_Y)
+        } else {
+            (w, h)
+        };
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -162,10 +231,24 @@ impl Widget for Label {
         let color = self.color.unwrap_or(theme.text);
         let line_height = line_height(painter, size);
 
-        let saved = painter.push_clip(self.rect);
-        let mut y = self.rect.y;
-        for line in painter.wrap_text(&self.text, size, self.rect.w) {
-            painter.text(self.rect.x, y, line, size, color);
+        let mut area = self.rect;
+        if self.sunken {
+            painter.sunken_bevel(self.rect, theme.highlight, theme.shadow);
+            area = Rect::new(
+                area.x + SUNKEN_PAD_X,
+                area.y + 1,
+                area.w - 2 * SUNKEN_PAD_X,
+                area.h - 2,
+            );
+        }
+        let lines = painter.wrap_text(&self.text, size, area.w);
+        let saved = painter.push_clip(area);
+        let mut y = area.y;
+        if self.sunken {
+            y += (area.h - lines.len() as i32 * line_height) / 2;
+        }
+        for line in lines {
+            painter.text(area.x, y, line, size, color);
             y += line_height;
         }
         painter.restore_clip(saved);
