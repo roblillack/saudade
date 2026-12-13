@@ -13,14 +13,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use saudade::{App, Container, Label, Rect, TextInput, Theme, Widget, WindowConfig};
+use saudade::{App, Container, Label, Rect, TextInput, Widget, WindowConfig};
 
 const W: i32 = 320;
 const H: i32 = 72;
 
 fn main() {
     let (config, root) = window();
-    App::new(config, root).with_theme(Theme::windows_31()).run();
+    App::new(config, root).run();
 }
 
 /// The window and the widget tree inside it, kept apart from `main` so

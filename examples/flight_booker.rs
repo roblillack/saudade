@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, TextInput, Theme, Widget,
+    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, TextInput, Widget,
     WindowConfig,
 };
 
@@ -32,7 +32,7 @@ const INITIAL_DATE: &str = "27.03.2014";
 
 fn main() {
     let (config, root) = window();
-    App::new(config, root).with_theme(Theme::windows_31()).run();
+    App::new(config, root).run();
 }
 
 /// The window and the widget tree inside it, kept apart from `main` so

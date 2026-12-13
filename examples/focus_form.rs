@@ -7,14 +7,14 @@
 //! the mouse or tabbing through the form. A label hands focus to the *next
 //! focusable widget* added after it, so each caption simply precedes its field.
 
-use saudade::{App, Container, FocusLabel, Rect, TextInput, Theme, Widget, WindowConfig};
+use saudade::{App, Container, FocusLabel, Rect, TextInput, Widget, WindowConfig};
 
 const W: i32 = 300;
 const H: i32 = 148;
 
 fn main() {
     let (config, root) = window();
-    App::new(config, root).with_theme(Theme::windows_31()).run();
+    App::new(config, root).run();
 }
 
 /// The window and the widget tree inside it, kept apart from `main` so

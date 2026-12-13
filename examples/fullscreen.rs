@@ -129,7 +129,7 @@ fn button_label(fullscreen: bool) -> &'static str {
 fn main() {
     let start_fullscreen = std::env::args().any(|a| a == "--fullscreen");
     let (config, root) = window(start_fullscreen);
-    App::new(config, root).with_theme(Theme::windows_31()).run();
+    App::new(config, root).run();
 }
 
 /// The window and the widget tree inside it, opening fullscreen if
