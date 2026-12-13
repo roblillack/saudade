@@ -1983,14 +1983,13 @@ pub trait Widget {
   handlers that change it, with no wrapper to write.
 - `redraw_handle` returns the widget's `Redraw`, if it has one: what it asks
   for its own repaint with from a setter, or from anywhere else outside its
-  own `event` — the way FLTK's `redraw()` works. The built-in widgets'
-  setters do, so a handler can call `button.set_enabled(false)` or
-  `list.set_items(…)` and ask for no repaint. A request repaints the
-  widget's `paint_bounds`, where it is and where it last was. A widget of
-  the app's own that asks with `request_rect(self.bounds())` needn't hand
-  out its handle at all: keeping one is all the wiring it needs. Clones
-  share the handle, so a handler can hold the handle of a widget it changes
-  and ask for its repaint.
+  own `event`. The built-in widgets' setters do, so a handler can call
+  `button.set_enabled(false)` or `list.set_items(…)` and ask for no repaint.
+  A request repaints the widget's `paint_bounds`, where it is and where it
+  last was. A widget of the app's own that asks with
+  `request_rect(self.bounds())` needn't hand out its handle at all: keeping
+  one is all the wiring it needs. Clones share the handle, so a handler can
+  hold the handle of a widget it changes and ask for its repaint.
 - `paint_bounds` is everything the widget paints — its bounds unless it
   paints a focus ring or shadow outside them. Containers skip a child whose
   paint bounds lie outside the part of the window being repainted

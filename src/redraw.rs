@@ -1,7 +1,7 @@
 //! Repaint requests that don't wait for an event: a widget's [`Redraw`]
 //! handle.
 //!
-//! The model is FLTK's. A widget whose look can change outside its own
+//! A widget whose look can change outside its own
 //! [`event`](crate::Widget::event) — a setter called from another widget's
 //! handler, a menu item, a timer — owns a [`Redraw`] and calls
 //! [`Redraw::request`] when it changes. The request marks the widget and, on
@@ -193,8 +193,7 @@ impl Node {
 /// ```
 ///
 /// Clones share the one handle, so a handler can hold on to the handle of the
-/// widget it changes and ask for its repaint: what FLTK does with
-/// `widget->redraw()`.
+/// widget it changes and ask for its repaint.
 #[derive(Clone)]
 pub struct Redraw(Rc<Node>);
 

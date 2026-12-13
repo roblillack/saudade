@@ -47,16 +47,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `Rect::intersects`, `Rect::intersection`, `Rect::union` and
   `Damage::intersects`. (#128)
 - `Redraw`, a widget's handle to ask for its own repaint from anywhere — a
-  setter, another widget's handler, a menu item, a timer — the way FLTK's
-  `redraw()` works: `request` repaints the widget where it is and where it
-  last was, `request_rect` part of it, `request_full` the whole window. A
-  request marks the widget and its ancestors; after the event the runtime
-  walks down only the marked branches and repaints what they asked for. Every
-  built-in widget has one and its setters use it — `set_enabled`,
-  `set_items`, `set_text`, `set_selected` — so a handler that changes other
-  widgets needn't ask for a repaint. Clones share the handle: a handler can
-  hold the handle of a widget of the app's own and ask for its repaint.
-  (#126)
+  setter, another widget's handler, a menu item, a timer: `request` repaints
+  the widget where it is and where it last was, `request_rect` part of it,
+  `request_full` the whole window. A request marks the widget and its
+  ancestors; after the event the runtime walks down only the marked branches
+  and repaints what they asked for. Every built-in widget has one and its
+  setters use it — `set_enabled`, `set_items`, `set_text`, `set_selected` —
+  so a handler that changes other widgets needn't ask for a repaint. Clones
+  share the handle: a handler can hold the handle of a widget of the app's
+  own and ask for its repaint. (#126)
 - `Widget::for_each_child` and `Widget::redraw_handle`. The runtime finds
   the widgets' `Redraw` handles through `redraw_handle`, walking the tree
   with `for_each_child`, which every container implements. A widget the
