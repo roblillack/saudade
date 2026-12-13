@@ -25,6 +25,7 @@ mod slider;
 mod spin_button;
 mod text_editor;
 mod text_input;
+mod timer;
 
 use crate::event::{Event, Key, NamedKey};
 
@@ -86,3 +87,4 @@ pub use slider::Slider;
 pub use spin_button::SpinButton;
 pub use text_editor::TextEditor;
 pub use text_input::TextInput;
+pub use timer::Timer;

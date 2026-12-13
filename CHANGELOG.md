@@ -12,6 +12,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Timer`, which calls a handler every interval while it runs — with the
+  time that really passed since it last fired — and sleeps in between. The
+  handler can `stop` it, and a shared handle `start` it again. (#134)
 - `WidgetExt::update_with`, which hands a widget to a closure after an
   event, wherever in the tree the event went: for a button enabled while a
   shared model says so, or anything else that shows state it can't hear

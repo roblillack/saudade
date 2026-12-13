@@ -1441,6 +1441,29 @@ With `with_percentage(true)` the bar draws the rounded percentage centered over
 the field in the normal text color, which stays legible over both the empty and
 filled halves.
 
+### `Timer`
+
+Calls a handler every `interval` while it runs — a clock, an autosave, a
+countdown. It shows nothing and takes no input; add it to the tree anywhere.
+The handler gets the timer, the `EventCtx` and the time that really passed
+since it last fired: count that rather than the ticks, which can come late.
+In between, the process sleeps.
+
+```rust
+let clock = Label::new(Rect::new(8, 8, 120, 16), "0 s").shared();
+let mut seconds = 0;
+let timer = Timer::new(Duration::from_secs(1)).on_tick(clone!(clock, move |_, _, _| {
+    seconds += 1;
+    let text = format!("{seconds} s");
+    clock.update(move |c| c.set_text(text));
+}));
+let root = Container::new(136, 32).add(clock).add(timer);
+```
+
+The handler can `stop` its timer; anything holding a shared handle on it can
+`start` it again, which counts from then. `with_running(false)` builds one
+stopped.
+
 ### `TextInput`
 
 A single-line text field: the same sunken white field as `TextEditor`,
