@@ -2050,7 +2050,10 @@ impl State {
             }
         };
         // What this buffer needs repainting: `None` for all of it.
-        let clips = self.frames[idx].stale.replace(Vec::new());
+        let clips = self.frames[idx]
+            .stale
+            .replace(Vec::new())
+            .map(|stale| crate::damage::merge_phys(&stale));
         let canvas = match self.frames[idx].buffer.canvas(&mut self.pool) {
             Some(c) => c,
             None => return,

@@ -660,6 +660,15 @@ impl<'a> Painter<'a> {
         (x0 - self.origin_x, x1 - self.origin_x)
     }
 
+    /// [`Self::glyph_clip_x`] for rows: the clip's top and bottom (exclusive)
+    /// in the same coordinates, so a line of text above or below it — as most
+    /// of a window's text is, when only part of the window is repainted —
+    /// skips its glyphs instead of testing every pixel of them.
+    pub(crate) fn glyph_clip_y(&self) -> (i32, i32) {
+        let (_, y0, _, y1) = self.clip_bounds();
+        (y0 - self.origin_y, y1 - self.origin_y)
+    }
+
     /// Whether any of the logical rectangle `rect` lies inside the clip, so
     /// that drawing there would change a pixel. Drawing outside is clipped
     /// anyway; this is for a widget whose own preparation is the expensive
@@ -672,6 +681,20 @@ impl<'a> Painter<'a> {
         }
         let (x0, y0, x1, y1) = crate::damage::device_reach(rect, self.scale);
         Rect::new(x0, y0, x1 - x0, y1 - y0).intersects(self.clip_rel())
+    }
+
+    /// Whether painting `child` could change a pixel inside the clip: whether
+    /// its [`paint_bounds`](crate::Widget::paint_bounds) are
+    /// [`visible`](Self::visible). Empty paint bounds say nothing — a widget
+    /// that works out where it goes as it paints, like a menu opened before
+    /// it was ever painted — so such a widget is painted anyway.
+    ///
+    /// A widget that holds children paints only those this says yes to, as
+    /// the built-in containers do: when only part of the window is repainted,
+    /// the rest would be clipped away whole.
+    pub fn should_paint(&self, child: &dyn crate::Widget) -> bool {
+        let bounds = child.paint_bounds();
+        bounds.w <= 0 || bounds.h <= 0 || self.visible(bounds)
     }
 
     /// The active clip in the device pixels the rasterizer works in — physical,

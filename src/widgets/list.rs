@@ -353,6 +353,14 @@ impl List {
         )
     }
 
+    /// Where the row `row_offset` rows below the top of the view is painted,
+    /// its selection band included.
+    fn row_rect(&self, row_offset: usize) -> Rect {
+        let text = self.text_area();
+        let y = text.y + TEXT_PAD_Y + row_offset as i32 * ROW_HEIGHT;
+        Rect::new(text.x, y - TEXT_PAD_Y, text.w, ROW_HEIGHT + 2 * TEXT_PAD_Y)
+    }
+
     fn visible_rows(&self) -> i32 {
         ((self.text_area().h - TEXT_PAD_Y * 2) / ROW_HEIGHT).max(1)
     }
@@ -579,6 +587,11 @@ impl Widget for List {
             let row = scroll_top + row_offset;
             if row >= self.items.len() {
                 break;
+            }
+            // A row outside the part of the window being repainted would be
+            // clipped away whole.
+            if !painter.visible(self.row_rect(row_offset)) {
+                continue;
             }
             let y = text_y0 + row_offset as i32 * ROW_HEIGHT;
             let selected = self.is_selected(row);

@@ -55,12 +55,16 @@ pub trait Widget {
     /// Paint what the widget's state is, and leave the state alone: a window
     /// repainted in part (see
     /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect))
-    /// still paints the whole tree, clipped to the damage, up to a few times
-    /// a frame. A model brought up to date here, or anything else changed,
-    /// shows only inside the damage; the rest of the window keeps showing
-    /// what was there. Bring state up to date in `event` (an
-    /// [`Event::Tick`](crate::Event::Tick) for polling) and ask for the
-    /// repaint it needs.
+    /// is painted clipped to the damage, up to a few times a frame, and
+    /// containers skip the children that lie outside it. A model brought up
+    /// to date here, or anything else changed, shows only inside the damage;
+    /// the rest of the window keeps showing what was there. Bring state up to
+    /// date in `event` (an [`Event::Tick`](crate::Event::Tick) for polling)
+    /// and ask for the repaint it needs.
+    ///
+    /// A widget that holds children should paint only those
+    /// [`Painter::should_paint`] says yes to, as the built-in containers do:
+    /// the rest are clipped away anyway.
     fn paint(&mut self, painter: &mut Painter, theme: &Theme);
 
     /// Render anything that needs to float on top of *every* sibling — open
@@ -70,6 +74,19 @@ pub trait Widget {
 
     /// Handle a typed input event. Default: ignore.
     fn event(&mut self, _event: &Event, _ctx: &mut EventCtx) {}
+
+    /// Everything the widget paints, in the same coordinates as
+    /// [`bounds`](Self::bounds): what a container checks against the part of
+    /// the window being repainted before painting the widget at all.
+    ///
+    /// Widgets paint inside their bounds, as the default says; one that paints
+    /// a little outside them — a focus ring, a shadow — says how far here, or
+    /// it is cut off where a repaint of part of the window stops at its
+    /// bounds. Popups and menus painted in
+    /// [`paint_overlay`](Self::paint_overlay) needn't count.
+    fn paint_bounds(&self) -> Rect {
+        self.bounds()
+    }
 
     /// Called when the widget is *cancelled* — closed by Escape or a window's
     /// close button (which the runtime maps to Escape), with no child consuming

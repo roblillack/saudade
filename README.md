@@ -1949,6 +1949,7 @@ pub trait Widget {
     fn paint(&mut self, painter: &mut Painter, theme: &Theme);
     fn paint_overlay(&mut self, _painter: &mut Painter, _theme: &Theme) {}
     fn event(&mut self, _event: &Event, _ctx: &mut EventCtx) {}
+    fn paint_bounds(&self) -> Rect { self.bounds() }
     fn on_cancel(&mut self, _ctx: &mut EventCtx) {}
     fn captures_pointer(&self) -> bool { false }
     fn focusable(&self) -> bool { false }
@@ -1968,6 +1969,10 @@ pub trait Widget {
 - `paint_overlay` runs after every sibling's `paint` — for popups,
   tooltips, drag previews. Default: no-op.
 - `event` reacts to typed input; default is no-op.
+- `paint_bounds` is everything the widget paints — its bounds unless it
+  paints a focus ring or shadow outside them. Containers skip a child whose
+  paint bounds lie outside the part of the window being repainted
+  (`Painter::should_paint`).
 - `on_cancel` is called when the widget is closed by Escape or a
   window's close button rather than by its own request — a `Modal`
   calls it on its content, the runtime on the root widget. A dialog

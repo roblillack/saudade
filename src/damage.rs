@@ -166,6 +166,22 @@ fn touches(a: Rect, b: Rect) -> bool {
 /// A physical-pixel rectangle `(x0, y0, x1, y1)`, end exclusive.
 pub(crate) type PhysRect = (i32, i32, i32, i32);
 
+/// `rects` merged the way a [`Damage`] merges its own: touching ones into one,
+/// and past a handful the two closest. The tree is painted once per rectangle,
+/// so a buffer that fell behind by several frames repaints at most
+/// [`MAX_RECTS`] times rather than once per frame it missed.
+pub(crate) fn merge_phys(rects: &[PhysRect]) -> Vec<PhysRect> {
+    let mut damage = Damage::NONE;
+    for &(x0, y0, x1, y1) in rects {
+        damage.add(Rect::new(x0, y0, x1 - x0, y1 - y0));
+    }
+    damage
+        .rects()
+        .iter()
+        .map(|r| (r.x, r.y, r.right(), r.bottom()))
+        .collect()
+}
+
 /// The part `a` and `b` share, or `None` if they share no pixel.
 pub(crate) fn intersect_phys(a: PhysRect, b: PhysRect) -> Option<PhysRect> {
     let r = (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3));
@@ -363,6 +379,25 @@ mod tests {
         assert_eq!(d.rects().len(), 4);
         assert!(d.rects().contains(&Rect::new(300, 0, 22, 10)));
         assert_eq!(d.bounds(), Some(Rect::new(0, 0, 322, 10)));
+    }
+
+    #[test]
+    fn a_backlog_of_physical_rects_merges_to_a_handful() {
+        let backlog: Vec<PhysRect> = (0..16).map(|i| (i * 20, 0, i * 20 + 10, 10)).collect();
+        let merged = merge_phys(&backlog);
+        assert!(merged.len() <= MAX_RECTS, "{merged:?}");
+        for &(x0, y0, x1, y1) in &backlog {
+            assert!(
+                merged
+                    .iter()
+                    .any(|&(a, b, c, d)| a <= x0 && b <= y0 && c >= x1 && d >= y1),
+                "({x0}, {y0}, {x1}, {y1}) is covered"
+            );
+        }
+        assert_eq!(
+            merge_phys(&[(0, 0, 5, 5), (5, 0, 9, 5)]),
+            vec![(0, 0, 9, 5)]
+        );
     }
 
     #[test]

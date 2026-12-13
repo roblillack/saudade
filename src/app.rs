@@ -482,6 +482,11 @@ struct AppHandler {
     /// The main surface has handed back a buffer still holding the last
     /// frame, so it needs no [`Self::retained`] copy.
     surface_keeps_frames: bool,
+    /// How many more frames painted whole are copied into
+    /// [`Self::retained`]: reset by every frame asked for in part, so the copy
+    /// — a whole frame's worth of memory traffic — is only made while there
+    /// are frames to paint in part over it.
+    retain_for: u8,
     /// The main window's last frame, for `SAUDADE_CHECK_DAMAGE` (see
     /// [`DamageCheck`]).
     damage_check: DamageCheck,
@@ -707,6 +712,11 @@ impl PointerButtons {
     }
 }
 
+/// How many frames painted whole in a row keep the last frame copied for a
+/// surface that doesn't keep it, once no frame is asked for in part — see
+/// `AppHandler::retain_for`.
+const RETAIN_FRAMES: u8 = 8;
+
 /// Target interval between [`Event::Tick`](crate::event::Event::Tick)
 /// dispatches when a widget is animating — roughly 60 Hz.
 const TICK_INTERVAL: Duration = Duration::from_millis(16);
@@ -742,6 +752,7 @@ impl AppHandler {
             damage: Damage::NONE,
             retained: None,
             surface_keeps_frames: false,
+            retain_for: 0,
             damage_check: DamageCheck::default(),
             bg: BackgroundState::from_env(),
             screen: None,
@@ -2218,6 +2229,9 @@ impl AppHandler {
             return;
         };
         let len = (width * height) as usize;
+        if !damage.is_full() {
+            self.retain_for = RETAIN_FRAMES;
+        }
         let direct = surface_buf.age() == 1 && surface_buf.pixels().len() == len;
         if direct {
             // A buffer that comes back holding the last frame doesn't need
@@ -2293,11 +2307,19 @@ impl AppHandler {
                 surface_buf.pixels().copy_from_slice(kept);
             }
         } else if clips.is_none() && !self.surface_keeps_frames {
-            // Painted whole into a surface that won't keep it: keep it here
-            // for the next frame to paint over in part.
-            let kept = self.retained.get_or_insert_with(Vec::new);
-            kept.clear();
-            kept.extend_from_slice(surface_buf.pixels());
+            if self.retain_for > 0 {
+                // Painted whole into a surface that won't keep it, while
+                // frames are being asked for in part: keep it here for the
+                // next one to paint over.
+                if damage.is_full() {
+                    self.retain_for -= 1;
+                }
+                let kept = self.retained.get_or_insert_with(Vec::new);
+                kept.clear();
+                kept.extend_from_slice(surface_buf.pixels());
+            } else {
+                self.retained = None;
+            }
         }
         match &clips {
             Some(clips) => surface_buf.present_damaged(clips),
