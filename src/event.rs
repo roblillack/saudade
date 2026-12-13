@@ -508,6 +508,10 @@ pub struct EventCtx {
     pub(crate) close_requested: bool,
     pub(crate) focus_requested: bool,
     pub(crate) focus_released: bool,
+    /// A widget took the focus in this dispatch, by asking or being handed it
+    /// by its container: every container on the way back up makes the branch
+    /// it is in its focused one.
+    pub(crate) focus_entered: bool,
     /// Set by a widget that has fully handled an event and wants to stop
     /// further routing. Parent containers check it after each dispatch
     /// step (accelerator pass, focused dispatch, …) and bail out so the
@@ -592,6 +596,7 @@ impl EventCtx {
             close_requested: false,
             focus_requested: false,
             focus_released: false,
+            focus_entered: false,
             consumed: false,
             dismiss_requested: false,
             resize_request: None,
@@ -808,7 +813,8 @@ impl EventCtx {
     }
 
     /// Reset both focus-change flags after a custom container has acted on
-    /// them.
+    /// them. The containers around it still learn that the focus moved into
+    /// it, and route the keyboard its way.
     pub fn clear_focus_flags(&mut self) {
         self.focus_requested = false;
         self.focus_released = false;
@@ -820,6 +826,7 @@ impl EventCtx {
     pub fn request_focus(&mut self) {
         self.focus_requested = true;
         self.focus_released = false;
+        self.focus_entered = true;
     }
 
     /// The widget asks to drop keyboard focus. Useful when an editor wants
@@ -827,6 +834,7 @@ impl EventCtx {
     pub fn release_focus(&mut self) {
         self.focus_released = true;
         self.focus_requested = false;
+        self.focus_entered = false;
     }
 
     /// A mnemonic-bearing widget (typically a

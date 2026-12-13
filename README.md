@@ -2038,6 +2038,9 @@ pub trait Widget {
     fn popup_request(&self) -> Option<PopupRequest> { None }
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) { /* push popup_request() */ }
     fn focus_first(&mut self) -> bool { /* focus self if focusable */ }
+    fn focus_last(&mut self) -> bool { /* as focus_first */ }
+    fn focus_next(&mut self, _dir: i32, _ctx: &mut EventCtx) -> bool { false }
+    fn focus_count(&self) -> usize { /* 1 if focusable */ }
     fn paints_own_background(&self) -> bool { false }
     fn wants_ticks(&self) -> bool { false }
 }
@@ -2102,6 +2105,12 @@ pub trait Widget {
   outermost first — a dialog, then a dropdown opened inside it.
   Containers walk their children, and `Modal` descends into its
   content, so a dropdown in a dialog gets a window of its own.
+- `focus_last`, `focus_next` and `focus_count` are how Tab gets through
+  containers nested in containers: the outermost one sees the key first and
+  asks its focused child to step on (`focus_next`), down to the innermost,
+  moving into the next child at its first focusable widget — or, going back,
+  its last (`focus_last`). The built-in containers implement them; a widget
+  that holds no others needn't.
 - `paints_own_background` says the widget covers every pixel of its
   bounds opaquely. Asked of the root widget, it lets the runtime skip
   the window's background pattern under it — on a HiDPI window the

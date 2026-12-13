@@ -137,6 +137,18 @@ pub trait Decorator {
     fn focus_first(&mut self) -> bool {
         self.inner_mut().focus_first()
     }
+    /// See [`Widget::focus_last`].
+    fn focus_last(&mut self) -> bool {
+        self.inner_mut().focus_last()
+    }
+    /// See [`Widget::focus_next`].
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.inner_mut().focus_next(dir, ctx)
+    }
+    /// See [`Widget::focus_count`].
+    fn focus_count(&self) -> usize {
+        self.inner().focus_count()
+    }
     /// See [`Widget::paints_own_background`].
     fn paints_own_background(&self) -> bool {
         self.inner().paints_own_background()
@@ -198,6 +210,15 @@ impl<D: Decorator> Widget for D {
     }
     fn focus_first(&mut self) -> bool {
         Decorator::focus_first(self)
+    }
+    fn focus_last(&mut self) -> bool {
+        Decorator::focus_last(self)
+    }
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        Decorator::focus_next(self, dir, ctx)
+    }
+    fn focus_count(&self) -> usize {
+        Decorator::focus_count(self)
     }
     fn paints_own_background(&self) -> bool {
         Decorator::paints_own_background(self)

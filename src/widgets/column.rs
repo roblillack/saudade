@@ -5,7 +5,7 @@ use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
 use crate::widgets::flex::{self, Align, Child, SizeMode};
-use crate::widgets::{TabAction, tab_action};
+use crate::widgets::{TabAction, focus, tab_action};
 
 /// Vertical layout container. Each child is given a horizontal slice of the
 /// column's bounds: either a *fixed* height it asked for, or it shares the
@@ -317,54 +317,10 @@ impl Column {
         self.focused = new_focus;
     }
 
-    fn focusable_count(&self) -> usize {
-        self.children
-            .iter()
-            .filter(|c| c.widget.focusable())
-            .count()
-    }
-
-    fn cycle_focus(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
-        let n = self.children.len();
-        if n == 0 {
-            return false;
-        }
-        let candidates: Vec<usize> = (0..n)
-            .filter(|&i| self.children[i].widget.focusable())
-            .collect();
-        if candidates.is_empty() {
-            return false;
-        }
-        let next = next_in_cycle(&candidates, self.focused, dir);
-        if Some(next) == self.focused {
-            return false;
-        }
-        self.change_focus(Some(next), ctx);
-        true
-    }
-
     /// Index of the first focusable child after `from`, or `None` if there is
     /// none. Used to resolve a [`FocusLabel`]'s focus-next request.
     fn next_focusable_after(&self, from: usize) -> Option<usize> {
         (from + 1..self.children.len()).find(|&i| self.children[i].widget.focusable())
-    }
-}
-
-fn next_in_cycle(candidates: &[usize], current: Option<usize>, dir: i32) -> usize {
-    let n = candidates.len() as i32;
-    let cur_pos = current.and_then(|c| candidates.iter().position(|&i| i == c));
-    match cur_pos {
-        None => {
-            if dir > 0 {
-                candidates[0]
-            } else {
-                candidates[(n - 1) as usize]
-            }
-        }
-        Some(p) => {
-            let np = ((p as i32) + dir).rem_euclid(n) as usize;
-            candidates[np]
-        }
     }
 }
 
@@ -506,6 +462,7 @@ impl Widget for Column {
             if let Some(from) = focus_next_from {
                 if let Some(target) = self.next_focusable_after(from) {
                     self.change_focus(Some(target), ctx);
+                    ctx.focus_entered = true;
                 }
                 return;
             }
@@ -520,10 +477,12 @@ impl Widget for Column {
             // two focusable children we let both events fall through so
             // a sole `TextEditor` can still receive `'\t'`.
             match tab_action(event) {
-                Some(TabAction::Cycle(dir)) if self.cycle_focus(dir, ctx) => {
+                Some(TabAction::Cycle(dir))
+                    if focus::tab(&mut self.children, &mut self.focused, dir, ctx) =>
+                {
                     return;
                 }
-                Some(TabAction::Swallow) if self.focusable_count() >= 2 => return,
+                Some(TabAction::Swallow) if focus::count(&self.children) >= 2 => return,
                 _ => {}
             }
         }
@@ -558,6 +517,8 @@ impl Widget for Column {
             ctx.focus_requested = false;
             self.change_focus(Some(idx), ctx);
         }
+        // A widget further down took the focus: this child is the way to it.
+        focus::follow(&mut self.children, &mut self.focused, idx, ctx);
         if ctx.focus_released {
             ctx.focus_released = false;
             if self.focused == Some(idx) {
@@ -591,13 +552,19 @@ impl Widget for Column {
     }
 
     fn focus_first(&mut self) -> bool {
-        for (idx, child) in self.children.iter_mut().enumerate() {
-            if child.widget.focus_first() {
-                self.focused = Some(idx);
-                return true;
-            }
-        }
-        false
+        focus::enter(&mut self.children, &mut self.focused, 1)
+    }
+
+    fn focus_last(&mut self) -> bool {
+        focus::enter(&mut self.children, &mut self.focused, -1)
+    }
+
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        focus::step(&mut self.children, &mut self.focused, dir, ctx)
+    }
+
+    fn focus_count(&self) -> usize {
+        focus::count(&self.children)
     }
 
     fn popup_request(&self) -> Option<PopupRequest> {

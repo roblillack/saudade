@@ -37,6 +37,15 @@ pub(crate) struct Child {
     pub(crate) natural: Size,
 }
 
+impl super::focus::Slot for Child {
+    fn widget(&self) -> &dyn Widget {
+        self.widget.as_ref()
+    }
+    fn widget_mut(&mut self) -> &mut dyn Widget {
+        self.widget.as_mut()
+    }
+}
+
 impl Child {
     pub(crate) fn new(widget: Box<dyn Widget>, mode: SizeMode) -> Self {
         let b = widget.bounds();

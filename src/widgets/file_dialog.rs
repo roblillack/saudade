@@ -692,6 +692,18 @@ impl Widget for FileDialogBody {
         self.container.focus_first()
     }
 
+    fn focus_last(&mut self) -> bool {
+        self.container.focus_last()
+    }
+
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.container.focus_next(dir, ctx)
+    }
+
+    fn focus_count(&self) -> usize {
+        self.container.focus_count()
+    }
+
     fn captures_pointer(&self) -> bool {
         self.container.captures_pointer()
     }
