@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
 use crate::widgets::{TabAction, tab_action};
@@ -19,8 +20,9 @@ use crate::widgets::{TabAction, tab_action};
 /// inside a `Column` keeps a single overlay owner.
 pub struct Row {
     bounds: Rect,
-    pub background: Option<Color>,
+    background: Option<Color>,
     children: Vec<Child>,
+    redraw: Redraw,
     captured: Option<usize>,
     focused: Option<usize>,
 }
@@ -42,6 +44,7 @@ impl Row {
             bounds: Rect::new(0, 0, 0, 0),
             background: None,
             children: Vec::new(),
+            redraw: Redraw::new(),
             captured: None,
             focused: None,
         }
@@ -52,6 +55,19 @@ impl Row {
         self
     }
 
+    pub fn background(&self) -> Option<Color> {
+        self.background
+    }
+
+    /// Fill the row with `background` behind its children, or with nothing,
+    /// repainting it.
+    pub fn set_background(&mut self, background: Option<Color>) {
+        if background != self.background {
+            self.background = background;
+            self.redraw.request();
+        }
+    }
+
     /// Add a child with a *fixed* logical-pixel width. Height is always the
     /// full row height.
     pub fn add_fixed(mut self, widget: impl Widget + 'static, width: i32) -> Self {
@@ -60,6 +76,8 @@ impl Row {
     }
 
     pub fn push_fixed(&mut self, widget: impl Widget + 'static, width: i32) {
+        // Laid out again, every child may move.
+        self.redraw.request();
         self.children.push(Child {
             widget: Box::new(widget),
             mode: SizeMode::Fixed(width),
@@ -74,6 +92,8 @@ impl Row {
     }
 
     pub fn push_fill(&mut self, widget: impl Widget + 'static) {
+        // Laid out again, every child may move.
+        self.redraw.request();
         self.children.push(Child {
             widget: Box::new(widget),
             mode: SizeMode::Fill,
@@ -91,10 +111,13 @@ impl Row {
             && let Some(c) = self.children.get_mut(old)
         {
             c.widget.set_focused(false);
+            self.redraw.request_rect(c.widget.paint_bounds());
         }
         let focused = self.children[index].widget.focus_first();
         if focused {
             self.focused = Some(index);
+            self.redraw
+                .request_rect(self.children[index].widget.paint_bounds());
         }
         focused
     }
@@ -125,18 +148,22 @@ impl Row {
         if new_focus == self.focused {
             return;
         }
+        // Only the widget losing the focus and the one taking it change, so
+        // only they are repainted — however they show it, whether or not they
+        // can ask for a repaint of their own.
         if let Some(old) = self.focused
             && let Some(c) = self.children.get_mut(old)
         {
             c.widget.set_focused(false);
+            ctx.request_paint_rect(c.widget.paint_bounds());
         }
         if let Some(new) = new_focus
             && let Some(c) = self.children.get_mut(new)
         {
             c.widget.focus_first();
+            ctx.request_paint_rect(c.widget.paint_bounds());
         }
         self.focused = new_focus;
-        ctx.request_paint();
     }
 
     fn focusable_count(&self) -> usize {
@@ -201,7 +228,20 @@ impl Widget for Row {
         self.bounds
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in &mut self.children {
+            f(child.widget.as_mut());
+        }
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        if bounds != self.bounds {
+            self.redraw.request();
+        }
         self.bounds = bounds;
 
         let total_fixed: i32 = self

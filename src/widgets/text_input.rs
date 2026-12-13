@@ -4,6 +4,7 @@ use crate::accel::ModifierScheme;
 use crate::event::{Cursor, Event, EventCtx, Ime, Key, MouseButton, NamedKey};
 use crate::geometry::{Color, Point, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
@@ -32,7 +33,7 @@ pub(crate) struct EditState {
 /// to [`TextEditor`](crate::widgets::TextEditor) for the common case where a
 /// single line is enough.
 pub struct TextInput {
-    pub rect: Rect,
+    rect: Rect,
     font_size: Option<f32>,
     chars: Vec<char>,
     cursor: usize,
@@ -71,6 +72,7 @@ pub struct TextInput {
     /// How wide `preedit` was drawn, in logical pixels, at the last paint:
     /// the input method's area spans it.
     preedit_w: i32,
+    redraw: Redraw,
 }
 
 impl TextInput {
@@ -98,6 +100,7 @@ impl TextInput {
             preedit: String::new(),
             preedit_cursor: None,
             preedit_w: 0,
+            redraw: Redraw::new(),
         }
     }
 
@@ -164,6 +167,18 @@ impl TextInput {
         self.chars.iter().collect()
     }
 
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// Move the field to `rect`, repainting where it was and where it is.
+    pub fn set_rect(&mut self, rect: Rect) {
+        if rect != self.rect {
+            self.rect = rect;
+            self.redraw.request();
+        }
+    }
+
     pub fn set_text(&mut self, text: &str) {
         // Strip newlines: this is a single-line widget. Tabs are kept — the
         // proportional font will render them as a wider glyph (or whatever
@@ -172,6 +187,7 @@ impl TextInput {
         self.cursor = self.chars.len();
         self.selection_anchor = None;
         self.scroll_x = 0;
+        self.redraw.request();
     }
 
     pub fn is_focused(&self) -> bool {
@@ -192,6 +208,9 @@ impl TextInput {
     /// all input. Used by the 7GUIs flight booker to grey out the return-date
     /// field for one-way flights.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.drag_active = false;
@@ -215,6 +234,7 @@ impl TextInput {
         self.cursor = state.cursor;
         self.selection_anchor = state.selection_anchor;
         self.scroll_x = state.scroll_x;
+        self.redraw.request();
     }
 
     fn font_size_for(&self, theme: &Theme) -> f32 {
@@ -226,6 +246,7 @@ impl TextInput {
     pub fn select_all(&mut self) {
         self.selection_anchor = Some(0);
         self.cursor = self.chars.len();
+        self.redraw.request();
     }
 
     fn selection_range(&self) -> Option<(usize, usize)> {
@@ -278,6 +299,7 @@ impl TextInput {
         if let Some(text) = self.selected_text() {
             self.clipboard_set(&text);
             self.delete_selection();
+            self.redraw.request();
             true
         } else {
             false
@@ -294,6 +316,7 @@ impl TextInput {
             return false;
         }
         self.insert_text(&cleaned);
+        self.redraw.request();
         true
     }
 
@@ -568,17 +591,19 @@ impl TextInput {
         let text: String = self.chars.iter().collect();
         if let Some(handler) = self.on_change.as_mut() {
             handler(ctx, &text);
+            ctx.note_handler_ran();
         }
-        // The field itself repaints only its own rect, but the handler may
-        // have changed anything — and apps have always relied on the field's
-        // repaint to show it.
-        ctx.request_paint();
+        ctx.request_paint_rect(self.rect);
     }
 }
 
 impl Widget for TextInput {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -730,6 +755,9 @@ impl Widget for TextInput {
 
     fn set_focused(&mut self, focused: bool) {
         let was_focused = self.focused;
+        if was_focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
         if focused {
             if !was_focused {
@@ -753,7 +781,7 @@ impl Widget for TextInput {
     }
 
     fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
+        self.set_rect(bounds);
     }
 }
 
@@ -807,10 +835,9 @@ impl TextInput {
     }
 
     fn handle(&mut self, event: &Event, ctx: &mut EventCtx) {
-        // A click repaints the whole window: it takes the focus from whatever
-        // had it. Everything after only changes the field itself and repaints
-        // just that — except an edit that reaches an `on_change` handler (see
-        // `fire_change`).
+        // Everything only changes the field itself and repaints just that.
+        // Where a click takes the focus, the container repaints whatever had
+        // it.
         match event {
             Event::PointerDown {
                 pos,
@@ -840,7 +867,7 @@ impl TextInput {
                     }
                 }
                 self.reset_blink();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::PointerMove { pos } => {
                 if self.drag_active {

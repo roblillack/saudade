@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx, Key, NamedKey};
 use crate::geometry::{Point, Rect, Size};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 
@@ -52,6 +53,10 @@ pub struct Modal {
     frozen_origin: Option<Point>,
     content: Option<Box<dyn Widget>>,
     on_dismiss: Option<DismissHandler>,
+    /// `show` and `dismiss` open or close the dialog outside an event of its
+    /// own, and repaint the whole window through it: the dialog comes and goes
+    /// over everything, and with the window it may be hosted in.
+    redraw: Redraw,
 }
 
 impl Modal {
@@ -64,6 +69,7 @@ impl Modal {
             frozen_origin: None,
             content: None,
             on_dismiss: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -93,12 +99,16 @@ impl Modal {
         }
         content.focus_first();
         self.content = Some(content);
+        self.redraw.request_full();
     }
 
     /// Close the dialog without running `on_dismiss`. Use this for a
     /// programmatic close; the usual route is content calling
     /// [`EventCtx::request_dismiss`] (which *does* fire `on_dismiss`).
     pub fn dismiss(&mut self) {
+        if self.open {
+            self.redraw.request_full();
+        }
         self.open = false;
         self.frozen_origin = None;
         self.content = None;
@@ -156,6 +166,16 @@ impl Widget for Modal {
             self.rect()
         } else {
             Rect::new(0, 0, 0, 0)
+        }
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(content) = self.content.as_mut() {
+            f(content.as_mut());
         }
     }
 

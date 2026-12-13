@@ -13,7 +13,8 @@
 //!   and advances `e` by real wall-clock time while `e < d`.
 //!
 //! Everything that more than one of those needs to touch (`e`, the gauge, the
-//! elapsed label) lives behind a shared cell.
+//! elapsed label) lives behind a shared cell. Nobody asks for a repaint: the
+//! gauge's and the labels' setters repaint them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,15 +58,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let elapsed = elapsed.clone();
             let gauge = gauge.clone();
             let duration_label = duration_label.clone();
-            move |cx, d| {
+            move |_, d| {
                 // The gauge must follow the duration *immediately*, even while
                 // the timer is stopped — so recompute the fill right here
                 // instead of waiting for the next tick.
                 let e = *elapsed.borrow();
                 let frac = if d > 0 { (e / d as f64).min(1.0) } else { 1.0 };
                 gauge.borrow_mut().set_fraction(frac as f32);
-                duration_label.borrow_mut().text = format!("{d} s");
-                cx.request_paint();
+                duration_label.borrow_mut().set_text(format!("{d} s"));
             }
         });
     let slider = Rc::new(RefCell::new(slider));
@@ -74,11 +74,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let elapsed = elapsed.clone();
         let gauge = gauge.clone();
         let elapsed_label = elapsed_label.clone();
-        move |cx| {
+        move |_| {
             *elapsed.borrow_mut() = 0.0;
             gauge.borrow_mut().set_fraction(0.0);
-            elapsed_label.borrow_mut().text = "0.0 s".to_string();
-            cx.request_paint();
+            elapsed_label.borrow_mut().set_text("0.0 s".to_string());
         }
     });
 
@@ -125,7 +124,7 @@ impl Widget for TimerEngine {
 
     fn paint(&mut self, _painter: &mut Painter, _theme: &Theme) {}
 
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+    fn event(&mut self, event: &Event, _ctx: &mut EventCtx) {
         if !matches!(event, Event::Tick) {
             return;
         }
@@ -148,8 +147,9 @@ impl Widget for TimerEngine {
 
         let frac = if d > 0.0 { (elapsed / d).min(1.0) } else { 1.0 };
         self.gauge.borrow_mut().set_fraction(frac as f32);
-        self.elapsed_label.borrow_mut().text = format!("{elapsed:.1} s");
-        ctx.request_paint();
+        self.elapsed_label
+            .borrow_mut()
+            .set_text(format!("{elapsed:.1} s"));
     }
 
     fn wants_ticks(&self) -> bool {

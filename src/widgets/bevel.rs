@@ -1,9 +1,10 @@
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BevelStyle {
     /// Two-line etched horizontal divider — shadow over highlight.
     EtchedLine,
@@ -15,8 +16,9 @@ pub enum BevelStyle {
 
 /// Decorative chrome: a thin etched line or a 3D frame.
 pub struct Bevel {
-    pub rect: Rect,
-    pub style: BevelStyle,
+    rect: Rect,
+    style: BevelStyle,
+    redraw: Redraw,
 }
 
 impl Bevel {
@@ -24,6 +26,7 @@ impl Bevel {
         Self {
             rect: Rect::new(x, y, w, 2),
             style: BevelStyle::EtchedLine,
+            redraw: Redraw::new(),
         }
     }
 
@@ -31,6 +34,7 @@ impl Bevel {
         Self {
             rect,
             style: BevelStyle::Raised,
+            redraw: Redraw::new(),
         }
     }
 
@@ -38,6 +42,26 @@ impl Bevel {
         Self {
             rect,
             style: BevelStyle::Sunken,
+            redraw: Redraw::new(),
+        }
+    }
+
+    pub fn style(&self) -> BevelStyle {
+        self.style
+    }
+
+    pub fn set_style(&mut self, style: BevelStyle) {
+        if style != self.style {
+            self.style = style;
+            self.redraw.request();
+        }
+    }
+
+    /// Move the bevel to `rect`, repainting where it was and where it is.
+    pub fn set_rect(&mut self, rect: Rect) {
+        if rect != self.rect {
+            self.rect = rect;
+            self.redraw.request();
         }
     }
 }
@@ -45,6 +69,10 @@ impl Bevel {
 impl Widget for Bevel {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {

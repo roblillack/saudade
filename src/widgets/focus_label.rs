@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widgets::mnemonic::{ParsedLabel, draw_label_with_mnemonic, parse_label};
@@ -34,6 +35,7 @@ pub struct FocusLabel {
     size: Option<f32>,
     color: Option<Color>,
     background: Option<Color>,
+    redraw: Redraw,
 }
 
 impl FocusLabel {
@@ -47,6 +49,7 @@ impl FocusLabel {
             size: None,
             color: None,
             background: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -91,7 +94,6 @@ impl FocusLabel {
         // item fired by mnemonic swallows its keystroke.
         ctx.swallow_key_until_release();
         ctx.consume_event();
-        ctx.request_paint();
     }
 }
 
@@ -100,7 +102,14 @@ impl Widget for FocusLabel {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request();
+        }
         self.rect = bounds;
     }
 

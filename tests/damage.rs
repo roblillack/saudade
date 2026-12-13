@@ -6,10 +6,14 @@
 #[allow(dead_code)] // Only the fonts are wanted here.
 mod common;
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use saudade::mock::{MockBackend, Snapshot};
 use saudade::{
-    Button, Color, Container, Damage, Event, EventCtx, Key, Label, Modifiers, MouseButton,
-    NamedKey, Painter, Point, Rect, TextEditor, TextInput, Theme, Widget,
+    Button, Checkbox, Color, Container, Damage, Dropdown, Event, EventCtx, Key, Label, List,
+    ListItem, Modifiers, MouseButton, NamedKey, Painter, Point, Rect, Redraw, ScrollBar,
+    TextEditor, TextInput, Theme, Widget,
 };
 
 const W: i32 = 320;
@@ -115,10 +119,10 @@ fn script() -> Vec<Event> {
     events
 }
 
-/// Play `events` into a window at `scale`, repainting in part whenever the
-/// widgets allow it, and compare each frame with a fresh render. Returns how
-/// many frames were partial.
-fn replay(scale: f32, events: &[Event]) -> usize {
+/// Play `events` into the window `window` builds, at `scale`, repainting in
+/// part whenever the widgets allow it, and compare each frame with a fresh
+/// render. Returns how many frames were partial.
+fn replay(scale: f32, window: fn() -> Container, events: &[Event]) -> usize {
     let backend = backend(scale);
     let mut root = window();
     let mut frame: Snapshot = backend.render(&mut root);
@@ -130,6 +134,11 @@ fn replay(scale: f32, events: &[Event]) -> usize {
         // well.
         if matches!(event, Event::Char { ch: 'a' | 'x', .. }) {
             std::thread::sleep(std::time::Duration::from_millis(560));
+            damage.merge(&backend.dispatch(&mut root, &Event::Tick).damage);
+        }
+        // A held scrollbar arrow repeats on a clock, too: let it.
+        if matches!(event, Event::Tick) {
+            std::thread::sleep(std::time::Duration::from_millis(400));
             damage.merge(&backend.dispatch(&mut root, &Event::Tick).damage);
         }
         if damage.is_empty() {
@@ -164,7 +173,7 @@ fn first_difference(a: &Snapshot, b: &Snapshot) -> Option<(i32, i32)> {
 fn partial_repaints_match_full_ones() {
     let events = script();
     for scale in [1.0, 1.5, 2.0] {
-        let partial = replay(scale, &events);
+        let partial = replay(scale, window, &events);
         assert!(
             partial > events.len() / 2,
             "most of these events only change one widget ({partial} of {} were partial)",
@@ -252,6 +261,9 @@ impl Widget for Typist {
             painter.fill_rect(MARKER, Color::BLACK);
         }
     }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.input);
+    }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         self.input.event(event, ctx);
         if matches!(event, Event::Char { .. }) && !self.typed {
@@ -293,4 +305,581 @@ fn the_mock_damage_check_passes_a_change_inside_the_damage() {
         2,
         "the field and the marker: {damage:?}"
     );
+}
+
+// Lists, scrollbars, checkboxes and dropdowns.
+
+const CHECK: Rect = Rect::new(10, 10, 120, 16);
+const LIST: Rect = Rect::new(10, 34, 180, 100);
+const COMBO: Rect = Rect::new(200, 34, 100, 20);
+/// The list's scrollbar, pinned to its right edge.
+const LIST_BAR_X: i32 = LIST.x + LIST.w - 8;
+/// A row of the list's view, counted from the top.
+fn list_row(n: i32) -> Point {
+    Point::new(LIST.x + 40, LIST.y + 2 + n * 16 + 8)
+}
+/// A row of the open dropdown's popup, counted from the top.
+fn combo_row(n: i32) -> Point {
+    Point::new(COMBO.x + 30, COMBO.bottom() + 2 + n * 18 + 9)
+}
+
+fn rows(n: usize) -> Vec<ListItem> {
+    (0..n).map(|i| ListItem::new(format!("row {i}"))).collect()
+}
+
+fn controls() -> Container {
+    let mut list = List::new(LIST).with_items(rows(40)).with_multi_select(true);
+    list.layout(LIST);
+    Container::new(W, 300)
+        .add(Checkbox::new(CHECK, "Check me"))
+        .add(list)
+        .add(Dropdown::new(COMBO).with_items((0..30).map(|i| format!("item {i}"))))
+        .add(Label::new(Rect::new(200, 10, 100, 16), "A label"))
+}
+
+fn shift() -> Modifiers {
+    Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    }
+}
+
+fn ctrl() -> Modifiers {
+    Modifiers {
+        control: true,
+        ..Modifiers::default()
+    }
+}
+
+fn click(pos: Point) -> [Event; 2] {
+    [down(pos), up(pos)]
+}
+
+/// What a user does to the controls: check the box by mouse and keyboard,
+/// pick and range-select rows, scroll the list every way there is, and pick
+/// from the dropdown by mouse, keyboard and wheel.
+fn controls_script() -> Vec<Event> {
+    let mut events = Vec::new();
+    // The checkbox: a click that takes the focus, another one, a press
+    // dragged off and back, Space.
+    events.extend(click(at(CHECK)));
+    events.extend(click(at(CHECK)));
+    events.extend([
+        down(at(CHECK)),
+        Event::PointerMove {
+            pos: Point::new(W - 5, 290),
+        },
+        Event::PointerMove { pos: at(CHECK) },
+        up(at(CHECK)),
+        key(NamedKey::Space),
+    ]);
+
+    // The list, at the top: its scrollbar's thumb dragged down and back up,
+    // a page down by the track, an arrow held until it repeats, slid off and
+    // back, the wheel.
+    let thumb = Point::new(LIST_BAR_X, LIST.y + 16 + 8);
+    events.extend([
+        down(thumb),
+        Event::PointerMove {
+            pos: Point::new(LIST_BAR_X, LIST.y + 50),
+        },
+        Event::PointerMove { pos: thumb },
+        up(thumb),
+    ]);
+    events.extend(click(Point::new(LIST_BAR_X, LIST.bottom() - 24)));
+    let down_arrow = Point::new(LIST_BAR_X, LIST.bottom() - 8);
+    events.extend([
+        down(down_arrow),
+        Event::Tick,
+        Event::PointerMove {
+            pos: Point::new(LIST_BAR_X, LIST.y + 40),
+        },
+        Event::PointerMove { pos: down_arrow },
+        up(down_arrow),
+    ]);
+    events.push(Event::Scroll {
+        pos: list_row(2),
+        delta_x: 0.0,
+        delta_y: -3.0,
+    });
+    // Rows: one picked (taking the focus), another, then the keyboard,
+    // ranges by Shift, a row toggled by Ctrl, and a press on a member of
+    // the selection that collapses it on release.
+    events.extend(click(list_row(1)));
+    events.extend(click(list_row(3)));
+    events.extend([key(NamedKey::Down), key(NamedKey::Up)]);
+    events.push(Event::KeyDown {
+        key: Key::Named(NamedKey::Down),
+        modifiers: shift(),
+    });
+    events.push(Event::PointerDown {
+        pos: list_row(0),
+        button: MouseButton::Left,
+        modifiers: ctrl(),
+    });
+    events.push(up(list_row(0)));
+    events.extend(click(list_row(4)));
+    events.extend([key(NamedKey::PageDown), key(NamedKey::End)]);
+    events.extend([key(NamedKey::Home), key(NamedKey::Down)]);
+
+    // The dropdown: opened by a click that takes the focus, the pointer over
+    // its rows, the keyboard down past the end of the view, the wheel over
+    // the popup, its scrollbar's arrow, Escape.
+    events.extend(click(at(COMBO)));
+    events.extend([
+        Event::PointerMove { pos: combo_row(2) },
+        Event::PointerMove { pos: combo_row(5) },
+    ]);
+    events.extend(std::iter::repeat_n(key(NamedKey::Down), 12));
+    events.push(Event::Scroll {
+        pos: combo_row(4),
+        delta_x: 0.0,
+        delta_y: -3.0,
+    });
+    let popup_arrow = Point::new(COMBO.right() - 9, COMBO.bottom() + 4 + 12 * 18 - 9);
+    events.extend(click(popup_arrow));
+    events.push(key(NamedKey::Escape));
+    // Closed, the arrows pick in place; Space opens, Enter picks, a click
+    // opens and another picks a row.
+    events.extend([key(NamedKey::Down), key(NamedKey::Down), key(NamedKey::Up)]);
+    events.extend([
+        key(NamedKey::Space),
+        key(NamedKey::Down),
+        key(NamedKey::Enter),
+    ]);
+    events.extend(click(at(COMBO)));
+    events.extend(click(combo_row(3)));
+    events
+}
+
+#[test]
+fn partial_repaints_of_the_controls_match_full_ones() {
+    let events = controls_script();
+    for scale in [1.0, 1.5, 2.0] {
+        let partial = replay(scale, controls, &events);
+        assert!(
+            partial > events.len() / 2,
+            "most of these events only change one widget ({partial} of {} were partial)",
+            events.len()
+        );
+    }
+}
+
+/// Every rectangle of `damage`, which mustn't be the whole window, lies
+/// inside `within`.
+fn assert_inside(damage: &Damage, within: Rect) {
+    assert!(!damage.is_full() && !damage.is_empty(), "{damage:?}");
+    for r in damage.rects() {
+        assert_eq!(r.intersection(within), Some(*r), "{r:?} outside {within:?}");
+    }
+}
+
+#[test]
+fn a_focused_checkbox_damages_only_its_box() {
+    let backend = backend(1.0);
+    let mut root = controls();
+    backend.render(&mut root);
+    // Taking the focus repaints the checkbox, focus rectangle and all, and
+    // whatever had the focus before — nothing else.
+    let take_focus = backend.dispatch(&mut root, &down(at(CHECK))).damage;
+    assert_inside(&take_focus, CHECK.inset(-2));
+    backend.dispatch(&mut root, &up(at(CHECK)));
+    let toggle = backend.dispatch(&mut root, &key(NamedKey::Space)).damage;
+    assert_inside(&toggle, Rect::new(CHECK.x, CHECK.y, 13, CHECK.h));
+}
+
+/// A focusable widget of an app's own, with no repaint handle: it shows the
+/// focus by filling itself.
+struct Swatch {
+    rect: Rect,
+    focused: bool,
+}
+
+impl Widget for Swatch {
+    fn bounds(&self) -> Rect {
+        self.rect
+    }
+    fn paint(&mut self, painter: &mut Painter, _theme: &Theme) {
+        let color = if self.focused {
+            Color::rgb(0, 0, 128)
+        } else {
+            Color::rgb(192, 192, 192)
+        };
+        painter.fill_rect(self.rect, color);
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        if matches!(event, Event::PointerDown { .. }) {
+            ctx.request_focus();
+        }
+    }
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+}
+
+#[test]
+fn moving_the_focus_repaints_the_widgets_it_leaves_and_reaches() {
+    const SWATCH: Rect = Rect::new(200, 40, 40, 40);
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = window().add(Swatch {
+        rect: SWATCH,
+        focused: false,
+    });
+    root.focus_child(0);
+    backend.render(&mut root);
+
+    let tab = backend.dispatch(&mut root, &key(NamedKey::Tab)).damage;
+    assert_inside(&tab, FIELD.union(EDITOR));
+
+    // A widget with no handle of its own is repainted too, gaining the
+    // focus and losing it.
+    let take = backend.dispatch(&mut root, &down(at(SWATCH))).damage;
+    assert_inside(&take, EDITOR.union(SWATCH));
+    backend.dispatch(&mut root, &up(at(SWATCH)));
+    let give = backend.dispatch(&mut root, &down(at(BUTTON))).damage;
+    assert_inside(&give, SWATCH.union(BUTTON));
+}
+
+#[test]
+fn moving_through_a_list_damages_only_the_rows_it_leaves_and_reaches() {
+    let backend = backend(1.0);
+    let mut root = controls();
+    backend.render(&mut root);
+    backend.dispatch(&mut root, &down(list_row(1)));
+    backend.dispatch(&mut root, &up(list_row(1)));
+    let step = backend.dispatch(&mut root, &key(NamedKey::Down)).damage;
+    assert_inside(&step, LIST);
+    let bounds = step.bounds().unwrap();
+    assert!(bounds.h <= 2 * 16 + 4, "two rows: {bounds:?}");
+
+    // Off the bottom of the view the list scrolls: all of it repaints.
+    let end = backend.dispatch(&mut root, &key(NamedKey::End)).damage;
+    assert_eq!(end, Damage::rect(LIST));
+
+    // Enter activates the row. Whatever the app answers with asks for its
+    // own repaint.
+    let enter = backend.dispatch(&mut root, &key(NamedKey::Enter)).damage;
+    assert_eq!(enter, Damage::rect(LIST));
+}
+
+#[test]
+fn a_dropdown_damages_its_field_and_its_popup() {
+    let backend = backend(1.0);
+    let mut root = controls();
+    backend.render(&mut root);
+    backend.dispatch(&mut root, &down(at(COMBO)));
+    backend.dispatch(&mut root, &up(at(COMBO)));
+    let popup = Rect::new(COMBO.x, COMBO.bottom(), COMBO.w + 2, 4 + 12 * 18 + 2);
+
+    let hover = backend.dispatch(&mut root, &Event::PointerMove { pos: combo_row(3) });
+    assert_eq!(hover.damage, Damage::rect(popup));
+
+    // Escape closes it: the field's button rises, the popup goes.
+    let closed = backend.dispatch(&mut root, &key(NamedKey::Escape)).damage;
+    assert_inside(&closed, COMBO.union(popup));
+
+    // Closed, an arrow picks the next item in place.
+    let pick = backend.dispatch(&mut root, &key(NamedKey::Down)).damage;
+    assert_eq!(pick, Damage::rect(COMBO));
+}
+
+// What handlers change: the widgets they change ask for their own repaints.
+
+/// A widget shared with a handler, as an app holds one: a clone for the
+/// handler, and one for the tree.
+fn shared<W>(widget: W) -> (Rc<RefCell<W>>, Rc<RefCell<W>>) {
+    let cell = Rc::new(RefCell::new(widget));
+    (cell.clone(), cell)
+}
+
+#[test]
+fn what_a_handler_sets_on_other_widgets_repaints_just_them() {
+    let backend = backend(1.0).with_damage_check(true);
+    let (label, shared_label) = shared(Label::new(LABEL, "off"));
+    let (button, shared_button) = shared(Button::new(BUTTON, "Go"));
+    let check = Checkbox::new(CHECK, "Check me").on_toggle(move |_, on| {
+        label.borrow_mut().set_text(if on { "on" } else { "off" });
+        button.borrow_mut().set_enabled(!on);
+    });
+    let mut root = Container::new(W, H)
+        .add(check)
+        .add(shared_label)
+        .add(shared_button);
+    root.focus_child(0);
+    backend.render(&mut root);
+
+    let toggle = backend.dispatch(&mut root, &key(NamedKey::Space)).damage;
+    assert!(!toggle.is_full(), "{toggle:?}");
+    assert_inside(&toggle, CHECK.union(LABEL).union(BUTTON));
+}
+
+/// Paints a count it shares with a handler.
+struct Counter {
+    count: Rc<Cell<i32>>,
+    redraw: Option<Redraw>,
+    /// The count last painted, for [`Widget::on_update`] to compare with.
+    shown: i32,
+}
+
+const COUNTER: Rect = Rect::new(200, 150, 60, 20);
+
+impl Counter {
+    fn new(count: Rc<Cell<i32>>, redraw: Option<Redraw>) -> Self {
+        let shown = count.get();
+        Self {
+            count,
+            redraw,
+            shown,
+        }
+    }
+}
+
+impl Widget for Counter {
+    fn bounds(&self) -> Rect {
+        COUNTER
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        self.redraw.as_ref()
+    }
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        if self.count.get() != self.shown {
+            self.shown = self.count.get();
+            if let Some(redraw) = &self.redraw {
+                redraw.request();
+            }
+        }
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        let text = self.count.get().to_string();
+        painter.text(COUNTER.x, COUNTER.y, &text, theme.font_size, theme.text);
+    }
+}
+
+/// A dropdown whose handler bumps a count the [`Counter`] beside it shows.
+fn counted(counter: impl FnOnce(Rc<Cell<i32>>) -> (Counter, Option<Redraw>)) -> Container {
+    let count = Rc::new(Cell::new(0));
+    let (counter, asks) = counter(count.clone());
+    let combo = Dropdown::new(COMBO)
+        .with_items(["one", "two", "three"])
+        .on_change(move |_, _| {
+            count.set(count.get() + 1);
+            if let Some(redraw) = &asks {
+                redraw.request();
+            }
+        });
+    let mut root = Container::new(W, H).add(combo).add(counter);
+    root.focus_child(0);
+    root
+}
+
+fn pick_and_idle(backend: &MockBackend, root: &mut Container) -> (Damage, Damage) {
+    backend.render(root);
+    let pick = backend.dispatch(root, &key(NamedKey::Down)).damage;
+    let idle = backend
+        .dispatch(
+            root,
+            &Event::PointerMove {
+                pos: Point::new(5, 200),
+            },
+        )
+        .damage;
+    (pick, idle)
+}
+
+#[test]
+fn a_handler_repaints_a_widget_through_a_clone_of_its_handle() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = counted(|count| {
+        let redraw = Redraw::new();
+        (Counter::new(count, Some(redraw.clone())), Some(redraw))
+    });
+    let (pick, idle) = pick_and_idle(&backend, &mut root);
+    assert_eq!(pick.rects(), [COMBO, COUNTER]);
+    assert!(idle.is_empty(), "nothing to keep up with: {idle:?}");
+}
+
+#[test]
+fn a_polling_widget_repaints_what_changed_since_it_last_looked() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = counted(|count| (Counter::new(count, Some(Redraw::polling())), None));
+    let (pick, idle) = pick_and_idle(&backend, &mut root);
+    assert_eq!(pick.rects(), [COMBO, COUNTER]);
+    assert!(idle.is_empty(), "nothing changed since: {idle:?}");
+}
+
+#[test]
+fn repainting_after_handlers_keeps_a_widget_without_a_handle_current() {
+    let backend = backend(1.0)
+        .with_damage_check(true)
+        .with_repaint_after_handlers(true);
+    let mut root = counted(|count| (Counter::new(count, None), None));
+    let (pick, idle) = pick_and_idle(&backend, &mut root);
+    assert!(pick.is_full(), "{pick:?}");
+    assert!(idle.is_empty(), "no handler ran: {idle:?}");
+}
+
+#[test]
+#[should_panic(expected = "stale pixels after KeyDown")]
+fn a_widget_nobody_repaints_goes_stale() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = counted(|count| (Counter::new(count, None), None));
+    pick_and_idle(&backend, &mut root);
+}
+
+/// A widget a handler moves.
+struct Marker {
+    rect: Rect,
+    redraw: Redraw,
+}
+
+impl Marker {
+    fn move_to(&mut self, rect: Rect) {
+        self.rect = rect;
+        self.redraw.request();
+    }
+}
+
+impl Widget for Marker {
+    fn bounds(&self) -> Rect {
+        self.rect
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn paint(&mut self, painter: &mut Painter, _theme: &Theme) {
+        painter.fill_rect(self.rect, Color::BLACK);
+    }
+}
+
+#[test]
+fn a_widget_that_moves_repaints_where_it_was_too() {
+    let backend = backend(1.0).with_damage_check(true);
+    let from = Rect::new(200, 20, 20, 20);
+    let to = Rect::new(200, 80, 20, 20);
+    let (marker, shared_marker) = shared(Marker {
+        rect: from,
+        redraw: Redraw::new(),
+    });
+    let button = Button::new(BUTTON, "Move").on_click(move |_| marker.borrow_mut().move_to(to));
+    let mut root = Container::new(W, H).add(button).add(shared_marker);
+    backend.render(&mut root);
+
+    backend.dispatch(&mut root, &down(at(BUTTON)));
+    let click = backend.dispatch(&mut root, &up(at(BUTTON))).damage;
+    assert!(!click.is_full(), "{click:?}");
+    assert_inside(&click, BUTTON.union(from).union(to));
+}
+
+/// Holds a label without handing it to [`Widget::for_each_child`]: the
+/// runtime can't tell where it shows.
+struct Hidden {
+    label: Rc<RefCell<Label>>,
+}
+
+impl Widget for Hidden {
+    fn bounds(&self) -> Rect {
+        self.label.borrow().bounds()
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.label.borrow_mut().paint(painter, theme);
+    }
+}
+
+#[test]
+fn a_widget_the_runtime_cant_reach_repaints_everything() {
+    let backend = backend(1.0).with_damage_check(true);
+    let label = Rc::new(RefCell::new(Label::new(LABEL, "off")));
+    let set = label.clone();
+    let button = Button::new(BUTTON, "Go").on_click(move |_| set.borrow_mut().set_text("on"));
+    let mut root = Container::new(W, H).add(button).add(Hidden { label });
+    backend.render(&mut root);
+
+    backend.dispatch(&mut root, &down(at(BUTTON)));
+    let click = backend.dispatch(&mut root, &up(at(BUTTON))).damage;
+    assert!(click.is_full(), "{click:?}");
+}
+
+#[test]
+fn a_widget_added_later_is_linked_and_repaints_in_part() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = Container::new(W, H).add(Button::new(BUTTON, "Go"));
+    backend.render(&mut root);
+
+    root.push(Label::new(LABEL, "new"));
+    let added = backend.dispatch(&mut root, &Event::PointerLeave).damage;
+    assert_eq!(added.rects(), [LABEL], "where the new label shows");
+
+    // Linked now: its own changes repaint it alone.
+    let mut label = Label::new(Rect::new(10, 10, 60, 16), "later");
+    label.set_text("changed");
+    root.push(label);
+    let later = backend.dispatch(&mut root, &Event::PointerLeave).damage;
+    assert!(
+        !later.is_full(),
+        "asked before it was linked, and linked now: {later:?}"
+    );
+    let idle = backend.dispatch(&mut root, &Event::PointerLeave).damage;
+    assert!(idle.is_empty(), "{idle:?}");
+}
+
+/// A pane that paints a number its scrollbar scrolls, beside the bar.
+struct Pane {
+    bar: ScrollBar,
+}
+
+const PANE: Rect = Rect::new(10, 10, 100, 100);
+const PANE_BAR: Rect = Rect::new(110, 10, 16, 100);
+
+impl Widget for Pane {
+    fn bounds(&self) -> Rect {
+        PANE.union(PANE_BAR)
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        let text = format!("{}", self.bar.value());
+        painter.text(PANE.x + 4, PANE.y + 4, &text, theme.font_size, theme.text);
+        self.bar.paint(painter, theme);
+    }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.bar);
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        self.bar.event(event, ctx);
+    }
+    fn captures_pointer(&self) -> bool {
+        self.bar.captures_pointer()
+    }
+}
+
+fn pane(content: Option<Rect>) -> Pane {
+    let mut bar = ScrollBar::vertical(PANE_BAR);
+    bar.set_range(10, 20);
+    bar.set_content_rect(content);
+    Pane { bar }
+}
+
+#[test]
+fn a_scroll_repaints_everything_unless_the_bar_knows_its_content() {
+    let up_arrow = Point::new(PANE_BAR.x + 8, PANE_BAR.y + 8);
+    let down_arrow = Point::new(PANE_BAR.x + 8, PANE_BAR.bottom() - 8);
+    for content in [None, Some(PANE)] {
+        let backend = backend(1.0).with_damage_check(true);
+        let mut root = pane(content);
+        backend.render(&mut root);
+
+        // Already at the top: the arrow sinks and rises, nothing scrolls.
+        let sink = backend.dispatch(&mut root, &down(up_arrow)).damage;
+        assert_eq!(sink, Damage::rect(PANE_BAR), "{content:?}");
+        let rise = backend.dispatch(&mut root, &up(up_arrow)).damage;
+        assert_eq!(rise, Damage::rect(PANE_BAR), "{content:?}");
+
+        let scroll = backend.dispatch(&mut root, &down(down_arrow)).damage;
+        match content {
+            None => assert!(scroll.is_full()),
+            Some(content) => assert_eq!(scroll, Damage::rect(content.union(PANE_BAR))),
+        }
+        backend.dispatch(&mut root, &up(down_arrow));
+    }
 }

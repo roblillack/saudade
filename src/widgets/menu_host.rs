@@ -96,6 +96,10 @@ impl Widget for MenuBarHost {
         self.content_mut().on_cancel(ctx);
     }
 
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.column);
+    }
+
     /// The column's own answer misses a content that holds the pointer
     /// without a press through the column — a dialog a menu item opened —
     /// which an overlay of the app's own column would have reported.

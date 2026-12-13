@@ -471,6 +471,8 @@ pub struct EventCtx { /* opaque */ }
 
 impl EventCtx {
     pub fn request_paint(&mut self);             // mark window dirty
+    pub fn request_paint_rect(&mut self, rect: Rect); // repaint just this part
+    pub fn note_handler_ran(&mut self);          // see App::repaint_after_handlers
     pub fn close(&mut self);                     // close the window after dispatch
     pub fn request_focus(&mut self);             // become the keyboard target
     pub fn release_focus(&mut self);             // drop keyboard focus
@@ -1948,7 +1950,10 @@ pub trait Widget {
     fn paint(&mut self, painter: &mut Painter, theme: &Theme);
     fn paint_overlay(&mut self, _painter: &mut Painter, _theme: &Theme) {}
     fn event(&mut self, _event: &Event, _ctx: &mut EventCtx) {}
+    fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn Widget)) {}
+    fn redraw_handle(&self) -> Option<&Redraw> { None }
     fn paint_bounds(&self) -> Rect { self.bounds() }
+    fn on_update(&mut self, _ctx: &mut EventCtx) {}
     fn on_cancel(&mut self, _ctx: &mut EventCtx) {}
     fn captures_pointer(&self) -> bool { false }
     fn focusable(&self) -> bool { false }
@@ -1968,13 +1973,28 @@ pub trait Widget {
 - `paint_overlay` runs after every sibling's `paint` — for popups,
   tooltips, drag previews. Default: no-op.
 - `event` reacts to typed input; default is no-op.
+- `for_each_child` hands every widget this one holds to `f`. The runtime
+  walks the tree through it to find the widgets' repaint handles; every
+  container implements it.
 - An `Rc<RefCell<W>>` of a widget is a widget too, passing every hook on to
   the one inside: add one clone of it to the tree and keep another in the
   handlers that change it, with no wrapper to write.
+- `redraw_handle` returns the widget's `Redraw`, if it has one: what it asks
+  for its own repaint with from a setter, or from anywhere else outside its
+  own `event` — the way FLTK's `redraw()` works. The built-in widgets'
+  setters do, so a handler can call `button.set_enabled(false)` or
+  `list.set_items(…)` and ask for no repaint. A request repaints the
+  widget's `paint_bounds`, where it is and where it last was; one from a
+  widget the runtime can't reach through `for_each_child` repaints the whole
+  window. Clones share the handle, so a handler can hold the handle of a
+  widget it changes and ask for its repaint.
 - `paint_bounds` is everything the widget paints — its bounds unless it
   paints a focus ring or shadow outside them. Containers skip a child whose
   paint bounds lie outside the part of the window being repainted
   (`Painter::should_paint`).
+- `on_update` runs after every event, but only for a widget whose handle is
+  `Redraw::polling()`: for one that shows state it can't hear change — a
+  model other widgets share — and compares there.
 - `on_cancel` is called when the widget is closed by Escape or a
   window's close button rather than by its own request — a `Modal`
   calls it on its content, the runtime on the root widget. A dialog
@@ -2694,10 +2714,7 @@ fn main() {
             vec![
                 MenuItem::action("&New", {
                     let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().set_text("");
-                        cx.request_paint();
-                    }
+                    move |_| editor.borrow_mut().set_text("")
                 }),
                 MenuItem::separator(),
                 MenuItem::action("E&xit", |cx| cx.close()).with_role(MenuRole::Quit),

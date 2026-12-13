@@ -23,27 +23,36 @@
 //! The three action buttons enable themselves reactively. Rather than pushing
 //! `set_enabled` into them from every place that could change their state, each
 //! button is wrapped in a small [`ActionButton`] that *pulls* its enabled flag
-//! from a predicate over the shared state every time it paints or handles an
-//! event. Because any state change already triggers a full repaint, the buttons
-//! always reflect the current selection and field contents — and a button never
-//! has to reach in and mutate itself (which the shared-cell tree forbids while
-//! that same button is mid-event). Delete is enabled exactly when a row is
-//! selected, per the spec; Create and Update additionally require a non-empty
-//! name so the database never grows a blank record. Surname filtering is
-//! case-insensitive.
+//! from a predicate over the shared state, in its
+//! [`on_update`](Widget::on_update) — which the runtime calls after every
+//! event, wherever in the tree the event went, as the wrapper's repaint handle
+//! is a [`Redraw::polling`] one. The button repaints itself when
+//! that flips it, so the buttons always reflect the current selection and
+//! field contents, though the list and the fields repaint only themselves, and
+//! a button never has to reach in and mutate itself (which the shared-cell tree
+//! forbids while that same button is mid-event). The handlers ask for no
+//! repaint either: the list repaints what refilling it changed. Delete is
+//! enabled exactly when a row is selected, per the spec; Create and Update
+//! additionally require a non-empty name so the database never grows a blank
+//! record. Surname filtering is case-insensitive.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Button, Container, Event, EventCtx, Label, List, ListItem, Painter, Rect, TextInput,
-    Theme, Widget, WindowConfig,
+    App, Button, Container, Event, EventCtx, Label, List, ListItem, Painter, Rect, Redraw,
+    TextInput, Theme, Widget, WindowConfig,
 };
 
 const W: i32 = 420;
 const H: i32 = 268;
 
 const LIST_RECT: Rect = Rect::new(12, 46, 230, 174);
+const NAME_RECT: Rect = Rect::new(318, 50, 90, 22);
+const SURNAME_RECT: Rect = Rect::new(318, 80, 90, 22);
+const CREATE_RECT: Rect = Rect::new(12, 232, 80, 26);
+const UPDATE_RECT: Rect = Rect::new(100, 232, 80, 26);
+const DELETE_RECT: Rect = Rect::new(188, 232, 80, 26);
 
 fn main() {
     let (config, root) = window();
@@ -70,15 +79,15 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // selected initially, so Update / Delete start disabled.
     refill(&model, &list, None);
 
-    let name = Rc::new(RefCell::new(TextInput::new(Rect::new(318, 50, 90, 22))));
-    let surname = Rc::new(RefCell::new(TextInput::new(Rect::new(318, 80, 90, 22))));
+    let name = Rc::new(RefCell::new(TextInput::new(NAME_RECT)));
+    let surname = Rc::new(RefCell::new(TextInput::new(SURNAME_RECT)));
 
     // Tprefix filters the list live: each keystroke updates the stored prefix
     // and refills, keeping the selected person selected when it still matches.
     let filter = TextInput::new(Rect::new(104, 14, 150, 22)).on_change({
         let model = model.clone();
         let list = list.clone();
-        move |cx, text| {
+        move |_, text| {
             // Note which database row is selected under the *old* filter before
             // we change it, so it survives the rebuild if it still matches.
             let keep = {
@@ -87,19 +96,18 @@ pub fn window() -> (WindowConfig, impl Widget) {
             };
             model.borrow_mut().filter = text.to_string();
             refill(&model, &list, keep);
-            cx.request_paint();
         }
     });
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
     let create = ActionButton::new(
-        Button::new(Rect::new(12, 232, 80, 26), "Create").on_click({
+        Button::new(CREATE_RECT, "Create").on_click({
             let model = model.clone();
             let list = list.clone();
             let name = name.clone();
             let surname = surname.clone();
-            move |cx| {
+            move |_| {
                 let person = read_person(&name, &surname);
                 let new_db = {
                     let mut m = model.borrow_mut();
@@ -107,7 +115,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                     m.people.len() - 1
                 };
                 refill(&model, &list, Some(new_db));
-                cx.request_paint();
             }
         }),
         {
@@ -120,12 +127,12 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // BU — replace the selected person in place, keeping it selected if its new
     // surname still matches the filter.
     let update = ActionButton::new(
-        Button::new(Rect::new(100, 232, 80, 26), "Update").on_click({
+        Button::new(UPDATE_RECT, "Update").on_click({
             let model = model.clone();
             let list = list.clone();
             let name = name.clone();
             let surname = surname.clone();
-            move |cx| {
+            move |_| {
                 let target = {
                     let m = model.borrow();
                     m.selected_db(list.borrow().selected_index())
@@ -134,7 +141,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                     let person = read_person(&name, &surname);
                     model.borrow_mut().people[db] = person;
                     refill(&model, &list, Some(db));
-                    cx.request_paint();
                 }
             }
         }),
@@ -149,10 +155,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // BD — remove the selected person and clear the selection (which disables
     // Update / Delete again until the user picks another row).
     let delete = ActionButton::new(
-        Button::new(Rect::new(188, 232, 80, 26), "Delete").on_click({
+        Button::new(DELETE_RECT, "Delete").on_click({
             let model = model.clone();
             let list = list.clone();
-            move |cx| {
+            move |_| {
                 let target = {
                     let m = model.borrow();
                     m.selected_db(list.borrow().selected_index())
@@ -160,7 +166,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 if let Some(db) = target {
                     model.borrow_mut().people.remove(db);
                     refill(&model, &list, None);
-                    cx.request_paint();
                 }
             }
         }),
@@ -277,49 +282,58 @@ fn has_selection(list: &Rc<RefCell<List>>) -> bool {
 
 // ============================================================================
 // ActionButton — a Button whose enabled state is *pulled* from a predicate over
-// the shared state, re-evaluated on every paint and event. This keeps the
-// reactive enable/disable logic in one place and means a button never has to
-// mutate itself from inside its own click handler (which would re-borrow the
-// shared cell the handler is already running under).
+// the shared state, in `on_update`, which the runtime calls after every event.
+// This keeps the reactive enable/disable logic in one place and means a button
+// never has to mutate itself from inside its own click handler (which would
+// re-borrow the shared cell the handler is already running under).
 // ============================================================================
 
 struct ActionButton {
     button: Button,
     enabled: Box<dyn Fn() -> bool>,
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
 }
 
 impl ActionButton {
     fn new(button: Button, enabled: impl Fn() -> bool + 'static) -> Self {
         Self {
+            redraw: Redraw::polling(),
             button,
             enabled: Box::new(enabled),
         }
     }
-
-    fn sync(&mut self) {
-        let enabled = (self.enabled)();
-        self.button.set_enabled(enabled);
-    }
 }
 
 impl Widget for ActionButton {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.button);
+    }
+
     fn bounds(&self) -> Rect {
         self.button.bounds()
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.sync();
         self.button.paint(painter, theme);
     }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.sync();
         self.button.event(event, ctx);
+    }
+    /// Enable or disable the button as the predicate says now. The button
+    /// repaints itself if that changed it.
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        self.button.set_enabled((self.enabled)());
     }
     fn captures_pointer(&self) -> bool {
         self.button.captures_pointer()
     }
     fn focusable(&self) -> bool {
         // Pull the live flag so a disabled button drops out of Tab cycling
-        // immediately, regardless of when it last painted.
+        // immediately, even mid-event, before `on_update` has caught up.
         (self.enabled)()
     }
     fn set_focused(&mut self, focused: bool) {
@@ -457,5 +471,121 @@ mod tests {
         assert!(has_input(&name, &surname));
         // read_person trims the surrounding whitespace it stored.
         assert_eq!(read_person(&name, &surname).display(), "Tisch, ");
+    }
+
+    // The window itself, driven through the mock backend with its damage
+    // check on: every event's partial repaint must match a full one. A real
+    // font is loaded, as without one no label is drawn, and a disabled button
+    // differs from an enabled one only in its label.
+
+    use saudade::mock::MockBackend;
+    use saudade::{Damage, Font, Key, Modifiers, MouseButton, NamedKey, Point};
+
+    fn backend() -> MockBackend {
+        let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
+        MockBackend::new(W, H)
+            .with_sans_font(Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
+            .with_damage_check(true)
+    }
+
+    fn click(backend: &MockBackend, root: &mut impl Widget, pos: Point) {
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            backend.dispatch(root, &event);
+        }
+    }
+
+    fn inside(rect: Rect) -> Point {
+        Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2)
+    }
+
+    /// Every rectangle of `damage` lies inside one of `areas`, and each of
+    /// `areas` is damaged — and the window isn't repainted whole.
+    fn assert_damages(damage: &Damage, areas: &[Rect]) {
+        assert!(!damage.is_full(), "only what changed, not {damage:?}");
+        for r in damage.rects() {
+            assert!(
+                areas.iter().any(|a| r.intersection(*a) == Some(*r)),
+                "{r:?} outside {areas:?}"
+            );
+        }
+        for a in areas {
+            assert!(damage.intersects(*a), "{a:?} not repainted: {damage:?}");
+        }
+    }
+
+    #[test]
+    fn typing_a_name_repaints_the_button_it_enables() {
+        let (_, mut root) = window();
+        let backend = backend();
+        backend.render(&mut root);
+        click(&backend, &mut root, inside(NAME_RECT));
+        let typed = backend.dispatch(
+            &mut root,
+            &Event::Char {
+                ch: 'a',
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_damages(&typed.damage, &[NAME_RECT, CREATE_RECT]);
+    }
+
+    #[test]
+    fn selecting_by_keyboard_repaints_the_buttons_it_enables() {
+        let (_, mut root) = window();
+        let backend = backend();
+        backend.render(&mut root);
+        // Below the last row: the list takes the focus, nothing is selected.
+        click(
+            &backend,
+            &mut root,
+            Point::new(LIST_RECT.x + 40, LIST_RECT.bottom() - 10),
+        );
+        let selected = backend.dispatch(
+            &mut root,
+            &Event::KeyDown {
+                key: Key::Named(NamedKey::Down),
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_damages(&selected.damage, &[LIST_RECT, DELETE_RECT]);
+    }
+
+    #[test]
+    fn deleting_repaints_the_list_and_the_button_it_disables() {
+        let (_, mut root) = window();
+        let backend = backend();
+        backend.render(&mut root);
+        // The first row.
+        click(
+            &backend,
+            &mut root,
+            Point::new(LIST_RECT.x + 40, LIST_RECT.y + 10),
+        );
+        let press = Event::PointerDown {
+            pos: inside(DELETE_RECT),
+            button: MouseButton::Left,
+            modifiers: Modifiers::default(),
+        };
+        backend.dispatch(&mut root, &press);
+        let release = backend.dispatch(
+            &mut root,
+            &Event::PointerUp {
+                pos: inside(DELETE_RECT),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_damages(&release.damage, &[LIST_RECT, DELETE_RECT]);
     }
 }

@@ -269,6 +269,9 @@ impl Widget for FileDialog {
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         self.modal.event(event, ctx);
     }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.modal);
+    }
     fn captures_pointer(&self) -> bool {
         self.modal.captures_pointer()
     }
@@ -673,6 +676,12 @@ impl Widget for FileDialogBody {
 
     fn on_cancel(&mut self, _ctx: &mut EventCtx) {
         // Nothing to revert — cancelling just closes the dialog.
+    }
+
+    /// The directory shown above the list changes only in the body's own
+    /// events, which repaint it.
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.container);
     }
 
     fn focusable(&self) -> bool {

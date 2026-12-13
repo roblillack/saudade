@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx};
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
 use crate::widgets::{TabAction, tab_action};
@@ -30,9 +31,9 @@ use crate::widgets::{TabAction, tab_action};
 /// Laid out at `(0, 0)` (the common app-root case) the shift is zero, so this
 /// is backward compatible with containers used directly as a window root.
 pub struct Container {
-    pub size: Size,
-    pub background: Option<Color>,
-    pub border: Option<Color>,
+    size: Size,
+    background: Option<Color>,
+    border: Option<Color>,
     children: Vec<Box<dyn Widget>>,
     captured: Option<usize>,
     focused: Option<usize>,
@@ -40,6 +41,7 @@ pub struct Container {
     /// authored relative to `(0, 0)`; each `layout` translates them by the
     /// delta to the new origin and records it here.
     origin: Point,
+    redraw: Redraw,
 }
 
 impl Container {
@@ -57,6 +59,7 @@ impl Container {
             captured: None,
             focused: None,
             origin: Point::new(0, 0),
+            redraw: Redraw::new(),
         }
     }
 
@@ -77,8 +80,49 @@ impl Container {
         self
     }
 
+    /// Add `widget`, repainting where it shows.
     pub fn push(&mut self, widget: impl Widget + 'static) {
+        self.redraw.request_rect(widget.paint_bounds());
         self.children.push(Box::new(widget));
+    }
+
+    /// How big the container is.
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Make the container `size` big, repainting where it was and where it
+    /// is.
+    pub fn set_size(&mut self, size: Size) {
+        if size != self.size {
+            self.size = size;
+            self.redraw.request();
+        }
+    }
+
+    pub fn background(&self) -> Option<Color> {
+        self.background
+    }
+
+    /// Fill the container with `background` behind its children, or with
+    /// nothing, repainting it.
+    pub fn set_background(&mut self, background: Option<Color>) {
+        if background != self.background {
+            self.background = background;
+            self.redraw.request();
+        }
+    }
+
+    pub fn border(&self) -> Option<Color> {
+        self.border
+    }
+
+    /// Frame the container in `border`, or in nothing, repainting it.
+    pub fn set_border(&mut self, border: Option<Color>) {
+        if border != self.border {
+            self.border = border;
+            self.redraw.request();
+        }
     }
 
     /// Index of the currently-focused child, or `None` if nothing has been
@@ -101,10 +145,13 @@ impl Container {
             && let Some(c) = self.children.get_mut(old)
         {
             c.set_focused(false);
+            self.redraw.request_rect(c.paint_bounds());
         }
         let focused = self.children[index].focus_first();
         if focused {
             self.focused = Some(index);
+            self.redraw
+                .request_rect(self.children[index].paint_bounds());
         }
         focused
     }
@@ -151,10 +198,14 @@ impl Container {
         if new_focus == self.focused {
             return;
         }
+        // Only the widget losing the focus and the one taking it change, so
+        // only they are repainted — however they show it, whether or not they
+        // can ask for a repaint of their own.
         if let Some(old) = self.focused
             && let Some(child) = self.children.get_mut(old)
         {
             child.set_focused(false);
+            ctx.request_paint_rect(child.paint_bounds());
         }
         if let Some(new) = new_focus
             && let Some(child) = self.children.get_mut(new)
@@ -163,9 +214,9 @@ impl Container {
             // nested target get a chance to set up the right leaf, rather
             // than just marking themselves focused.
             child.focus_first();
+            ctx.request_paint_rect(child.paint_bounds());
         }
         self.focused = new_focus;
-        ctx.request_paint();
     }
 
     fn focusable_count(&self) -> usize {
@@ -235,6 +286,7 @@ impl Widget for Container {
         let dx = bounds.x - self.origin.x;
         let dy = bounds.y - self.origin.y;
         if dx != 0 || dy != 0 {
+            self.redraw.request();
             for child in &mut self.children {
                 let b = child.bounds();
                 child.layout(Rect::new(b.x + dx, b.y + dy, b.w, b.h));
@@ -392,6 +444,16 @@ impl Widget for Container {
             if self.focused == Some(idx) {
                 self.change_focus(None, ctx);
             }
+        }
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in &mut self.children {
+            f(child.as_mut());
         }
     }
 

@@ -90,6 +90,7 @@ use crate::geometry::{Color, Point, Rect, Size};
 use crate::ime::ImeTracker;
 use crate::mime_drop::{self, Reading, URI_LIST};
 use crate::painter::Painter;
+use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
 use crate::widget::{PopupKind, PopupRequest, Widget};
@@ -109,7 +110,7 @@ const DEFAULT_ICON_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128];
 const UI_EPSILON: f32 = 1e-4;
 
 pub(crate) fn run(app: App) {
-    let (window_cfg, mut themes, root, app_scale, waker) = app.into_parts();
+    let (window_cfg, mut themes, root, app_scale, waker, repaint_after_handlers) = app.into_parts();
 
     let conn = Connection::connect_to_env().expect("saudade: Wayland connect failed");
     let (globals, event_queue) =
@@ -301,6 +302,7 @@ pub(crate) fn run(app: App) {
         damage: Damage::NONE,
         frames: Vec::new(),
         damage_check: DamageCheck::default(),
+        redraw: WindowRedraw::new(repaint_after_handlers),
         exit: false,
         tick_requested: false,
         tick_deadline: None,
@@ -470,6 +472,9 @@ struct State {
     frames: Vec<KeptBuffer>,
     /// The last frame, for `SAUDADE_CHECK_DAMAGE` (see [`DamageCheck`]).
     damage_check: DamageCheck,
+    /// Where the widgets' [`Redraw`](crate::Redraw) handles take their
+    /// requests.
+    redraw: WindowRedraw,
     exit: bool,
     /// The earliest deadline a widget asked to be ticked at with
     /// [`EventCtx::request_tick_at`]; cleared when its tick is dispatched. The
@@ -1528,6 +1533,7 @@ impl State {
         ctx.modifiers = self.modifiers;
         ctx.dragging_out = self.drag_source.is_some();
         self.root.event(event, &mut ctx);
+        self.redraw.update(&mut *self.root, &mut ctx);
         if ctx.paint_requested {
             self.needs_redraw = true;
             self.mark_popups_dirty();
@@ -2054,6 +2060,9 @@ impl State {
             .stale
             .replace(Vec::new())
             .map(|stale| crate::damage::merge_phys(&stale));
+        if damage.is_full() {
+            self.redraw.painting_whole(&mut *self.root);
+        }
         let canvas = match self.frames[idx].buffer.canvas(&mut self.pool) {
             Some(c) => c,
             None => return,
@@ -2848,6 +2857,10 @@ impl WindowHandler for State {
                 // widget on initial configure so single-widget roots react
                 // to keyboard input out of the box.
                 self.root.focus_first();
+                // Link the widgets' repaint handles; whatever they asked for
+                // is in the first frame, which is painted whole.
+                let mut ctx = EventCtx::with_fullscreen(self.fullscreen);
+                self.redraw.update(&mut *self.root, &mut ctx);
                 self.probe_ime();
             }
             return;

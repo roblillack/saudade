@@ -2,6 +2,7 @@ use crate::accel::{Accel, ModifierScheme};
 use crate::event::{Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 use crate::widgets::menu_popup::{self, ITEM_HEIGHT, MenuPopup, SEPARATOR_HEIGHT};
@@ -264,6 +265,10 @@ pub struct MenuBar {
     /// [`MenuBar::with_app_name`]. Only the macOS menu bar reads it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     app_name: Option<String>,
+    /// The setters change it outside an event of its own and repaint the
+    /// whole window through this: an open menu floats over everything, in a
+    /// window of its own.
+    redraw: Redraw,
 }
 
 /// How tall a bar is put in the window when the `Rect` it was built with has
@@ -282,6 +287,7 @@ impl MenuBar {
             last_pointer: None,
             cache: Cache::default(),
             app_name: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -377,6 +383,7 @@ impl MenuBar {
 
     pub fn push_menu(&mut self, menu: Menu) {
         self.menus.push(menu);
+        self.redraw.request_full();
     }
 
     /// Programmatically open the menu at `index` — useful for tests and
@@ -385,6 +392,7 @@ impl MenuBar {
         if index < self.menus.len() {
             self.open = Some(index);
             self.hovered_item = None;
+            self.redraw.request_full();
         }
     }
 
@@ -453,6 +461,7 @@ impl MenuBar {
             self.menus[menu_idx].items.get_mut(item_idx)
         {
             callback(ctx);
+            ctx.note_handler_ran();
         }
     }
 
@@ -472,6 +481,7 @@ impl MenuBar {
             return false;
         }
         callback(ctx);
+        ctx.note_handler_ran();
         ctx.request_paint();
         true
     }
@@ -495,6 +505,10 @@ impl MenuBar {
 }
 
 impl Widget for MenuBar {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -806,6 +820,7 @@ impl MenuBar {
                     continue;
                 }
                 callback(ctx);
+                ctx.note_handler_ran();
                 ctx.consume_event();
                 ctx.swallow_key_until_release();
                 ctx.request_paint();

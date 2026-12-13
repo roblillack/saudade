@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx, Ime, Key, MouseButton, NamedKey};
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widgets::scrollbar::SCROLLBAR_THICKNESS;
@@ -58,6 +59,7 @@ pub struct NumberInput {
     /// Shown after the number, inside the field; empty for none.
     unit: String,
     on_change: Option<ChangeHandler>,
+    redraw: Redraw,
 }
 
 impl NumberInput {
@@ -77,6 +79,7 @@ impl NumberInput {
             precision: 0,
             unit: String::new(),
             on_change: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -94,7 +97,11 @@ impl NumberInput {
     /// default) shows none. It is only shown, not part of the text: it can't
     /// be typed over or selected, and the value doesn't include it.
     pub fn set_unit(&mut self, unit: impl Into<String>) {
-        self.unit = unit.into();
+        let unit = unit.into();
+        if unit != self.unit {
+            self.redraw.request();
+        }
+        self.unit = unit;
     }
 
     pub fn with_value(mut self, value: f64) -> Self {
@@ -288,6 +295,7 @@ impl NumberInput {
         self.value = value;
         if let Some(handler) = self.on_change.as_mut() {
             handler(ctx, value);
+            ctx.note_handler_ran();
         }
     }
 
@@ -375,6 +383,15 @@ fn spin_rect(rect: Rect) -> Rect {
 impl Widget for NumberInput {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.field);
+        f(&mut self.spin);
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -529,6 +546,9 @@ impl Widget for NumberInput {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request();
+        }
         self.rect = bounds;
         self.place_parts();
     }

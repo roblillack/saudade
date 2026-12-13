@@ -1049,7 +1049,11 @@ fn list_mouse_wheel_scrolls_when_hovered() {
             delta_y: 9.0,
         },
     );
-    assert!(over.paint_requested, "scrolling over the list repaints it");
+    assert_eq!(
+        over.damage,
+        saudade::Damage::rect(rect),
+        "scrolling over the list repaints it, and only it"
+    );
     assert_eq!(
         list.selected_index(),
         None,
@@ -1065,7 +1069,7 @@ fn list_mouse_wheel_scrolls_when_hovered() {
         },
     );
     assert!(
-        !away.paint_requested,
+        away.damage.is_empty(),
         "a scroll outside the list's bounds is ignored"
     );
 }

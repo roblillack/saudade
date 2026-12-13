@@ -179,10 +179,10 @@ impl Sheet {
         let inner = card.w.max(text_w);
         // Three lines of box for two lines of text: the host's sans face decides
         // how far the instruction wraps, and a `Label` clips what doesn't fit.
-        self.intro.rect = Rect::new(MARGIN, 12, inner, 3 * LINE);
+        self.intro.set_rect(Rect::new(MARGIN, 12, inner, 3 * LINE));
         self.card.rect = Rect::new(
             MARGIN + (inner - card.w) / 2,
-            self.intro.rect.bottom() + 6,
+            self.intro.bounds().bottom() + 6,
             card.w,
             card.h,
         );
@@ -194,6 +194,10 @@ impl Sheet {
 impl Widget for Sheet {
     fn bounds(&self) -> Rect {
         self.bounds
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.intro);
     }
 
     fn layout(&mut self, bounds: Rect) {

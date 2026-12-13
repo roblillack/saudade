@@ -63,8 +63,8 @@ use std::rc::Rc;
 
 use saudade::{
     App, Button, ButtonGroup, Checkbox, Container, Dropdown, Event, EventCtx, GroupButton, Label,
-    NumberInput, Painter, PopupRequest, ProgressBar, Rect, SCROLLBAR_THICKNESS, ScrollBar, Size,
-    Slider, SvgImage, TextInput, Theme, Widget, WindowConfig, include_svg,
+    NumberInput, Painter, PopupRequest, ProgressBar, Rect, Redraw, SCROLLBAR_THICKNESS, ScrollBar,
+    Size, Slider, SvgImage, TextInput, Theme, Widget, WindowConfig, include_svg,
 };
 
 // The page_layout example's page icons, for the button group in the panel.
@@ -451,6 +451,10 @@ impl Widget for Root {
     fn bounds(&self) -> Rect {
         self.bounds
     }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.inner);
+    }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         // The preview opens at the window's own scale, so the panel starts out
         // looking like the rest of the window. The first paint is not always
@@ -502,10 +506,10 @@ impl Widget for Root {
         let (w, h) = (bounds.w, bounds.h);
         self.slider.borrow_mut().set_rect(slider_rect(w));
         for (label, rect) in &self.labels {
-            label.borrow_mut().rect = rect(w);
+            label.borrow_mut().set_rect(rect(w));
         }
         for (i, preset) in self.presets.iter().enumerate() {
-            preset.borrow_mut().rect = preset_rect(i as i32, w);
+            preset.borrow_mut().set_rect(preset_rect(i as i32, w));
         }
         self.zoom_box.borrow_mut().set_rect(zoom_rect(h));
         self.fit_box.borrow_mut().set_rect(fit_rect(h));
@@ -545,6 +549,10 @@ struct ScalePreview {
     /// to the panel's top-left. They are painted, never sent events — this is a
     /// display, not an interactive surface.
     sample: Vec<Box<dyn Widget>>,
+    /// The factor, zoom and fit as the last `on_update` saw them.
+    shown: (f32, bool, bool),
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
 }
 
 impl ScalePreview {
@@ -555,11 +563,13 @@ impl ScalePreview {
         win: Rc<Cell<Size>>,
     ) -> Self {
         Self {
+            redraw: Redraw::polling(),
             factor,
             zoom,
             fit,
             win,
             sample: build_sample(),
+            shown: (0.0, false, false),
         }
     }
 }
@@ -620,9 +630,23 @@ fn build_sample() -> Vec<Box<dyn Widget>> {
 }
 
 impl Widget for ScalePreview {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn bounds(&self) -> Rect {
         let win = self.win.get();
         canvas_rect(win.w, win.h)
+    }
+
+    /// The slider, the presets and the checkboxes set what the preview shows:
+    /// repaint it when they did.
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        let now = (self.factor.get(), self.zoom.get(), self.fit.get());
+        if now != self.shown {
+            self.shown = now;
+            ctx.request_paint_rect(self.bounds());
+        }
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -672,22 +696,42 @@ struct FactorReadout {
     factor: Rc<Cell<f32>>,
     zoom: Rc<Cell<bool>>,
     fit: Rc<Cell<bool>>,
+    /// The factor, zoom and fit as the last `on_update` saw them.
+    shown: (f32, bool, bool),
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
 }
 
 impl FactorReadout {
     fn new(rect: Rect, factor: Rc<Cell<f32>>, zoom: Rc<Cell<bool>>, fit: Rc<Cell<bool>>) -> Self {
         Self {
+            redraw: Redraw::polling(),
             rect,
             factor,
             zoom,
             fit,
+            shown: (0.0, false, false),
         }
     }
 }
 
 impl Widget for FactorReadout {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    /// The slider, the presets and the checkboxes set what the readout says:
+    /// repaint it when they did.
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        let now = (self.factor.get(), self.zoom.get(), self.fit.get());
+        if now != self.shown {
+            self.shown = now;
+            ctx.request_paint_rect(self.rect);
+        }
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -760,5 +804,60 @@ impl Widget for StatusBar {
             line.push_str(&format!("    ·    Rendering at {win_scale:.2}x"));
         }
         painter.text(CANVAS_X, top + 7, &line, 10.0, theme.disabled_text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use saudade::mock::MockBackend;
+    use saudade::{Damage, Font, Modifiers, MouseButton, Point};
+
+    fn backend(w: i32, h: i32) -> MockBackend {
+        let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
+        MockBackend::new(w, h)
+            .with_sans_font(Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
+            .with_damage_check(true)
+    }
+
+    fn click(backend: &MockBackend, root: &mut impl Widget, pos: Point) -> Damage {
+        let modifiers = Modifiers::default();
+        let button = MouseButton::Left;
+        backend.dispatch(
+            root,
+            &Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            },
+        );
+        let up = Event::PointerUp {
+            pos,
+            button,
+            modifiers,
+        };
+        backend.dispatch(root, &up).damage
+    }
+
+    fn inside(rect: Rect) -> Point {
+        Point::new(rect.x + 4, rect.y + rect.h / 2)
+    }
+
+    /// The checkboxes and the presets set what the readout and the preview
+    /// show, and those repaint themselves for it: the damage check finds
+    /// nothing stale, though the window isn't repainted whole.
+    #[test]
+    fn the_readout_and_the_preview_follow_the_controls() {
+        let (_, mut root) = window();
+        let (w, h) = window_for_footprint(SAMPLE_W, SAMPLE_H);
+        let backend = backend(w, h);
+        backend.render(&mut root);
+
+        let zoom = click(&backend, &mut root, inside(zoom_rect(h)));
+        assert!(!zoom.is_full(), "{zoom:?}");
+        assert!(zoom.intersects(canvas_rect(w, h)), "{zoom:?}");
+
+        let preset = click(&backend, &mut root, inside(preset_rect(2, w)));
+        assert!(!preset.is_full(), "{preset:?}");
     }
 }

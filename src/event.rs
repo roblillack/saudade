@@ -503,6 +503,8 @@ pub struct EventCtx {
     /// The rectangles widgets reported with [`Self::request_paint_rect`].
     /// Moot once `paint_requested` is set, which repaints everything.
     pub(crate) damage: Damage,
+    /// Set when a widget ran an app's handler — see [`Self::note_handler_ran`].
+    pub(crate) handler_ran: bool,
     pub(crate) close_requested: bool,
     pub(crate) focus_requested: bool,
     pub(crate) focus_released: bool,
@@ -586,6 +588,7 @@ impl EventCtx {
         Self {
             paint_requested: false,
             damage: Damage::NONE,
+            handler_ran: false,
             close_requested: false,
             focus_requested: false,
             focus_released: false,
@@ -663,8 +666,11 @@ impl EventCtx {
     /// button pressed in, text typed into a field — and pass a rectangle that
     /// holds everything the change touches, including any frame or focus ring
     /// drawn outside the widget. Anything else on screen keeps the pixels it
-    /// had, so a change that also shows elsewhere (a value another widget
-    /// displays, a layout that moves) needs [`Self::request_paint`].
+    /// had, so a change that also shows elsewhere needs a repaint there, too:
+    /// [`Self::request_paint`] for a layout that moves, say. Another widget
+    /// that shows the value asks for its own repaint as it is told of it —
+    /// the built-in widgets' setters do — through its
+    /// [`Redraw`](crate::Redraw) handle.
     ///
     /// The widget tree is painted as usual, clipped to the damage: `paint`
     /// needn't know which part was asked for. Several calls in one event add
@@ -673,11 +679,26 @@ impl EventCtx {
     /// A widget that hands an event to a child and changes something of its
     /// own on the way — moves its focus, updates a count it shows — must ask
     /// for that repaint itself: the child's damage covers only the child.
-    /// `TextInput`, `TextEditor` and `Button` ask for this little for most
-    /// events. `SAUDADE_CHECK_DAMAGE=1` reports what a repaint missed, live
+    /// `TextInput`, `TextEditor`, `Button`, `List`, `Dropdown`, `Checkbox`
+    /// and `ScrollBar` ask for this little for most events.
+    /// `SAUDADE_CHECK_DAMAGE=1` reports what a repaint missed, live
     /// and in tests through [`MockBackend`](crate::mock::MockBackend).
     pub fn request_paint_rect(&mut self, rect: Rect) {
         self.damage.add(rect);
+    }
+
+    /// Note that the widget has just run a handler of the app's —
+    /// `Button::on_click`, `TextInput::on_change` and the like — which may
+    /// have changed anything.
+    ///
+    /// The built-in widgets call this around every handler they run. It
+    /// changes nothing unless the app asked for
+    /// [`App::repaint_after_handlers`](crate::App::repaint_after_handlers),
+    /// which repaints the whole window after it, as saudade always did before
+    /// widgets could ask for less. A widget of your own that runs handlers can
+    /// call it too.
+    pub fn note_handler_ran(&mut self) {
+        self.handler_ran = true;
     }
 
     /// What this dispatch asked to have repainted: everything after

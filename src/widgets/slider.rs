@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
@@ -32,6 +33,7 @@ pub struct Slider {
     dragging: bool,
     enabled: bool,
     on_change: Option<ChangeHandler>,
+    redraw: Redraw,
 }
 
 impl Slider {
@@ -47,6 +49,7 @@ impl Slider {
             dragging: false,
             enabled: true,
             on_change: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -67,6 +70,9 @@ impl Slider {
     /// Enable or disable the slider. A disabled slider can't take focus and
     /// ignores clicks, drags, and arrow keys.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.dragging = false;
@@ -104,7 +110,11 @@ impl Slider {
     }
 
     pub fn set_value(&mut self, value: i32) {
-        self.value = value.clamp(self.min, self.max);
+        let value = value.clamp(self.min, self.max);
+        if value != self.value {
+            self.value = value;
+            self.redraw.request();
+        }
     }
 
     pub fn min(&self) -> i32 {
@@ -117,6 +127,9 @@ impl Slider {
 
     pub fn set_range(&mut self, min: i32, max: i32) {
         let (min, max) = if min <= max { (min, max) } else { (max, min) };
+        if (min, max) != (self.min, self.max) {
+            self.redraw.request();
+        }
         self.min = min;
         self.max = max;
         self.value = self.value.clamp(min, max);
@@ -127,6 +140,9 @@ impl Slider {
     }
 
     pub fn set_rect(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.redraw.request();
+        }
         self.rect = rect;
     }
 
@@ -169,15 +185,21 @@ impl Slider {
             self.value = nv;
             if let Some(handler) = self.on_change.as_mut() {
                 handler(ctx, nv);
+                ctx.note_handler_ran();
             }
         }
-        ctx.request_paint();
+        // The thumb moves within the slider, and nothing else shows it.
+        ctx.request_paint_rect(self.rect);
     }
 }
 
 impl Widget for Slider {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -213,6 +235,7 @@ impl Widget for Slider {
                 ..
             } if self.rect.contains(*pos) => {
                 ctx.request_focus();
+                ctx.request_paint_rect(self.rect);
                 self.dragging = true;
                 let v = self.value_at_x(pos.x);
                 self.set_value_notify(v, ctx);
@@ -271,10 +294,16 @@ impl Widget for Slider {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request();
+        }
         self.rect = bounds;
     }
 }

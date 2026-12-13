@@ -266,6 +266,11 @@ impl Widget for Specimen {
         self.bounds
     }
 
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.vbar);
+        f(&mut self.hbar);
+    }
+
     fn layout(&mut self, bounds: Rect) {
         // Track the live window size: everything below is derived from it.
         self.bounds = bounds;

@@ -6,7 +6,8 @@
 //!
 //! Here T is a `Label` sitting inside a sunken `Bevel` (so it reads as a
 //! read-only field) and B is a default `Button`. The count lives in a shared
-//! cell so the button's `on_click` can bump it and rewrite the label.
+//! cell so the button's `on_click` can bump it and rewrite the label, whose
+//! `set_text` repaints it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,10 +33,9 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .on_click({
             let count = count.clone();
             let display = display.clone();
-            move |cx| {
+            move |_| {
                 *count.borrow_mut() += 1;
-                display.borrow_mut().text = count.borrow().to_string();
-                cx.request_paint();
+                display.borrow_mut().set_text(count.borrow().to_string());
             }
         });
 

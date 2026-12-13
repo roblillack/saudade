@@ -4,6 +4,7 @@ use crate::event::{Event, EventCtx, MouseButton, WHEEL_LINES_PER_DETENT};
 use crate::geometry::{Point, Rect};
 use crate::include_svg;
 use crate::painter::{Merged, Painter};
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
@@ -93,6 +94,7 @@ pub struct SpinButton {
     /// a notch's worth of lines in many small deltas, and those add up here.
     wheel_accum: f32,
     on_step: Option<StepHandler>,
+    redraw: Redraw,
 }
 
 impl SpinButton {
@@ -104,6 +106,7 @@ impl SpinButton {
             held: None,
             wheel_accum: 0.0,
             on_step: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -154,6 +157,9 @@ impl SpinButton {
     /// Enable or disable the buttons. Disabled, they draw their arrows greyed
     /// and ignore the mouse.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.held = None;
@@ -300,6 +306,10 @@ impl Widget for SpinButton {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         // The scrollbar's light button chrome for each half. The second one
         // drawn overlaps the first by a pixel, and marks that edge merged so
@@ -350,6 +360,7 @@ impl Widget for SpinButton {
             && let Some(handler) = self.on_step.as_mut()
         {
             handler(ctx, steps);
+            ctx.note_handler_ran();
         }
     }
 
@@ -362,6 +373,9 @@ impl Widget for SpinButton {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request();
+        }
         self.rect = bounds;
     }
 }

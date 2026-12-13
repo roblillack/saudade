@@ -1,5 +1,6 @@
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
@@ -18,6 +19,7 @@ pub struct ProgressBar {
     /// Fill amount, always clamped to `0.0..=1.0`.
     fraction: f32,
     show_percentage: bool,
+    redraw: Redraw,
 }
 
 impl ProgressBar {
@@ -26,6 +28,7 @@ impl ProgressBar {
             rect,
             fraction: 0.0,
             show_percentage: false,
+            redraw: Redraw::new(),
         }
     }
 
@@ -45,7 +48,11 @@ impl ProgressBar {
     }
 
     pub fn set_fraction(&mut self, fraction: f32) {
-        self.fraction = fraction.clamp(0.0, 1.0);
+        let fraction = fraction.clamp(0.0, 1.0);
+        if fraction != self.fraction {
+            self.fraction = fraction;
+            self.redraw.request();
+        }
     }
 
     pub fn rect(&self) -> Rect {
@@ -53,6 +60,9 @@ impl ProgressBar {
     }
 
     pub fn set_rect(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.redraw.request();
+        }
         self.rect = rect;
     }
 }
@@ -60,6 +70,10 @@ impl ProgressBar {
 impl Widget for ProgressBar {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -99,6 +113,9 @@ impl Widget for ProgressBar {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request();
+        }
         self.rect = bounds;
     }
 }

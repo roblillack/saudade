@@ -72,7 +72,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 let start = start.clone();
                 let back = back.clone();
                 let dialog = dialog.clone();
-                move |cx| {
+                move |_| {
                     let is_return = flight_type.borrow().selected_index() == Some(RETURN);
                     let start_date = start.borrow().text();
                     let message = if is_return {
@@ -85,7 +85,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                         format!("You have booked a one-way flight on {}.", start_date)
                     };
                     dialog.borrow_mut().show_info("Flight booked", message);
-                    cx.request_paint();
                 }
             }),
     ));
@@ -97,7 +96,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |cx, idx| {
+        move |_, idx| {
             let is_return = idx == RETURN;
             // Safe to mutate `back` here: this runs from the dropdown's event,
             // not the return field's.
@@ -112,7 +111,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 &start_err,
                 &back_err,
             );
-            cx.request_paint();
         }
     });
 
@@ -122,11 +120,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |cx, text| {
+        move |_, text| {
             let is_return = flight_type.borrow().selected_index() == Some(RETURN);
             let back_text = back.borrow().text();
             revalidate(text, &back_text, is_return, &book, &start_err, &back_err);
-            cx.request_paint();
         }
     });
 
@@ -136,11 +133,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |cx, text| {
+        move |_, text| {
             let is_return = flight_type.borrow().selected_index() == Some(RETURN);
             let start_text = start.borrow().text();
             revalidate(&start_text, text, is_return, &book, &start_err, &back_err);
-            cx.request_paint();
         }
     });
 
@@ -201,8 +197,8 @@ fn revalidate(
 
     book.borrow_mut()
         .set_enabled(!start_bad && !back_bad && !out_of_order);
-    start_err.borrow_mut().text = invalid_text(start_bad);
-    back_err.borrow_mut().text = invalid_text(back_bad);
+    start_err.borrow_mut().set_text(invalid_text(start_bad));
+    back_err.borrow_mut().set_text(invalid_text(back_bad));
 }
 
 fn invalid_text(bad: bool) -> String {
