@@ -33,19 +33,9 @@
 //! never grows a blank record. Surname filtering is case-insensitive.
 
 use saudade::{
-    App, Button, Container, Label, List, ListItem, Rect, Shared, TextInput, Widget, WidgetExt,
-    WindowConfig, clone, shared,
+    Align, App, Button, Column, Label, List, ListItem, Rect, Row, Shared, TextInput, Widget,
+    WidgetExt, WindowConfig, clone, shared,
 };
-
-const W: i32 = 420;
-const H: i32 = 268;
-
-const LIST_RECT: Rect = Rect::new(12, 46, 230, 174);
-const NAME_RECT: Rect = Rect::new(318, 50, 90, 22);
-const SURNAME_RECT: Rect = Rect::new(318, 80, 90, 22);
-const CREATE_RECT: Rect = Rect::new(12, 232, 80, 26);
-const UPDATE_RECT: Rect = Rect::new(100, 232, 80, 26);
-const DELETE_RECT: Rect = Rect::new(188, 232, 80, 26);
 
 fn main() {
     let (config, root) = window();
@@ -67,32 +57,29 @@ pub fn window() -> (WindowConfig, impl Widget) {
         visible: Vec::new(),
     });
 
-    let list = List::new(LIST_RECT).shared();
+    let list = List::new(Rect::sized(230, 174)).shared();
     // Populate the list from the seed data before the first paint. Nothing is
     // selected initially, so Update / Delete start disabled.
     refill(&model, &list, None);
 
-    let name = TextInput::new(NAME_RECT).shared();
-    let surname = TextInput::new(SURNAME_RECT).shared();
+    let name = TextInput::new(Rect::sized(90, 22)).shared();
+    let surname = TextInput::new(Rect::sized(90, 22)).shared();
 
     // Tprefix filters the list live: each keystroke updates the stored prefix
     // and refills, keeping the selected person selected when it still matches.
-    let filter = TextInput::new(Rect::new(104, 14, 150, 22)).on_change(clone!(
-        model,
-        list,
-        move |_, _, text| {
+    let filter =
+        TextInput::new(Rect::sized(150, 22)).on_change(clone!(model, list, move |_, _, text| {
             // Note which database row is selected under the *old* filter before
             // we change it, so it survives the rebuild if it still matches.
             let keep = model.with(|m| m.selected_db(list.with(List::selected_index)));
             let text = text.to_string();
             model.update(move |m| m.filter = text);
             refill(&model, &list, keep);
-        }
-    ));
+        }));
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
-    let create = Button::new(CREATE_RECT, "Create")
+    let create = Button::new(Rect::sized(80, 26), "Create")
         .on_click(clone!(model, list, name, surname, move |_, _| {
             let person = read_person(&name, &surname);
             model.update(move |m| m.people.push(person));
@@ -105,7 +92,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     // BU — replace the selected person in place, keeping it selected if its new
     // surname still matches the filter.
-    let update = Button::new(UPDATE_RECT, "Update")
+    let update = Button::new(Rect::sized(80, 26), "Update")
         .on_click(clone!(model, list, name, surname, move |_, _| {
             let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
             if let Some(db) = target {
@@ -120,7 +107,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     // BD — remove the selected person and clear the selection (which disables
     // Update / Delete again until the user picks another row).
-    let delete = Button::new(DELETE_RECT, "Delete")
+    let delete = Button::new(Rect::sized(80, 26), "Delete")
         .on_click(clone!(model, list, move |_, _| {
             let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
             if let Some(db) = target {
@@ -130,19 +117,47 @@ pub fn window() -> (WindowConfig, impl Widget) {
         }))
         .update_with(clone!(list, move |b, _| b.set_enabled(has_selection(&list))));
 
-    let root = Container::new(W, H)
-        .add(Label::new(Rect::new(12, 18, 90, 16), "Filter prefix:"))
-        .add(filter)
-        .add(list.clone())
-        .add(Label::new(Rect::new(254, 54, 60, 16), "Name:"))
-        .add(name.clone())
-        .add(Label::new(Rect::new(254, 84, 60, 16), "Surname:"))
-        .add(surname.clone())
-        .add(create)
-        .add(update)
-        .add(delete);
+    // The filter on top; the list with the name fields beside it; the buttons
+    // underneath. The window is as big as that.
+    let field = |text, input| {
+        Row::new()
+            .with_spacing(4)
+            .with_align(Align::Center)
+            .add(Label::new(Rect::sized(60, 16), text))
+            .add(input)
+    };
+    let root = Column::new()
+        .with_padding(12)
+        .with_spacing(12)
+        .add(
+            Row::new()
+                .with_spacing(2)
+                .with_align(Align::Center)
+                .add(Label::new(Rect::sized(90, 16), "Filter prefix:"))
+                .add(filter),
+        )
+        .add(
+            Row::new()
+                .with_spacing(12)
+                .with_align(Align::Start)
+                .add(list.clone())
+                .add(
+                    Column::new()
+                        .with_spacing(8)
+                        .add(field("Name:", name.clone()))
+                        .add(field("Surname:", surname.clone())),
+                ),
+        )
+        .add(
+            Row::new()
+                .with_spacing(8)
+                .add(create)
+                .add(update)
+                .add(delete),
+        );
+    let size = root.bounds();
 
-    (WindowConfig::new("CRUD", W, H), root)
+    (WindowConfig::new("CRUD", size.w, size.h), root)
 }
 
 // ============================================================================
@@ -367,9 +382,16 @@ mod tests {
     use saudade::mock::MockBackend;
     use saudade::{Damage, Font, Key, Modifiers, MouseButton, NamedKey, Point};
 
+    // Where the layout puts the widgets the tests click and expect repainted.
+    const LIST_RECT: Rect = Rect::new(12, 46, 230, 174);
+    const NAME_RECT: Rect = Rect::new(318, 46, 90, 22);
+    const CREATE_RECT: Rect = Rect::new(12, 232, 80, 26);
+    const DELETE_RECT: Rect = Rect::new(188, 232, 80, 26);
+
     fn backend() -> MockBackend {
         let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
-        MockBackend::new(W, H)
+        let size = window().0.size;
+        MockBackend::new(size.w, size.h)
             .with_sans_font(Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
             .with_damage_check(true)
     }

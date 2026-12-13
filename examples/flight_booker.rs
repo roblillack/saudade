@@ -22,12 +22,10 @@
 //! [`update_with`](WidgetExt::update_with), whenever they change.
 
 use saudade::{
-    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, Shared, TextInput,
+    Align, App, Button, Color, Column, Dialog, Dropdown, Label, Rect, Row, Shared, TextInput,
     Widget, WidgetExt, WindowConfig, clone,
 };
 
-const W: i32 = 300;
-const H: i32 = 170;
 /// Index of the "return flight" entry in the dropdown.
 const RETURN: usize = 1;
 const INITIAL_DATE: &str = "27.03.2014";
@@ -40,14 +38,14 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let flight_type = Dropdown::new(Rect::new(16, 16, 268, 24))
+    let flight_type = Dropdown::new(Rect::sized(268, 24))
         .with_items(["one-way flight", "return flight"])
         .shared();
-    let start = TextInput::new(Rect::new(16, 52, 170, 24))
+    let start = TextInput::new(Rect::sized(170, 24))
         .with_text(INITIAL_DATE)
         .shared();
     // The return field starts disabled — the dropdown defaults to one-way.
-    let back = TextInput::new(Rect::new(16, 84, 170, 24))
+    let back = TextInput::new(Rect::sized(170, 24))
         .with_text(INITIAL_DATE)
         .with_enabled(false)
         .shared();
@@ -58,12 +56,12 @@ pub fn window() -> (WindowConfig, impl Widget) {
         Form::check(&flight_type, &start, &back)
     });
 
-    let start_err = Label::new(Rect::new(192, 57, 92, 16), "")
+    let start_err = Label::new(Rect::sized(92, 16), "")
         .with_color(Color::RED)
         .update_with(clone!(form, move |l, _| {
             l.set_text(invalid_text(form().start_bad))
         }));
-    let back_err = Label::new(Rect::new(192, 89, 92, 16), "")
+    let back_err = Label::new(Rect::sized(92, 16), "")
         .with_color(Color::RED)
         .update_with(clone!(form, move |l, _| l.set_text(invalid_text(form().back_bad))));
 
@@ -73,7 +71,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // highlighted row instead; once the list closes Enter books again. A
     // disabled Book button also gives up the accelerator, so Enter does
     // nothing while the dates are invalid.
-    let book = Button::new(Rect::new(16, 124, 268, 26), "Book")
+    let book = Button::new(Rect::sized(268, 26), "Book")
         .default(true)
         .on_click(clone!(flight_type, start, back, dialog, move |_, _| {
             let start_date = start.with(TextInput::text);
@@ -90,25 +88,34 @@ pub fn window() -> (WindowConfig, impl Widget) {
         }))
         .update_with(move |b, _| b.set_enabled(form().can_book()));
 
-    let content = Container::new(W, H)
-        .add(start)
-        .add(back.update_with(clone!(flight_type, move |back, _| {
-            let enabled = is_return(&flight_type);
-            back.update(move |b| b.set_enabled(enabled))
-        })))
-        .add(start_err)
-        .add(back_err)
+    let back = back.update_with(clone!(flight_type, move |back, _| {
+        let enabled = is_return(&flight_type);
+        back.update(move |b| b.set_enabled(enabled))
+    }));
+
+    // The form top to bottom, each date beside where it says it's invalid.
+    // The dialog floats over it as an overlay so the runtime can host it in
+    // its own top-level window; the window is as big as the form.
+    let root = Column::new()
+        .with_padding(16)
+        .with_spacing(10)
+        .add(flight_type)
+        .add(date_row(start, start_err))
+        .add(date_row(back, back_err))
         .add(book)
-        // The dropdown is added last so its popup paints above its siblings in
-        // the overlay pass.
-        .add(flight_type);
+        .add_overlay(dialog);
+    let size = root.bounds();
 
-    // Like the picker example: wrap the fixed-size form as the fill child and
-    // float the dialog as an overlay so the runtime can host it in its own
-    // top-level window.
-    let root = Column::new().add_fill(content).add_overlay(dialog);
+    (WindowConfig::new("Flight Booker", size.w, size.h), root)
+}
 
-    (WindowConfig::new("Flight Booker", W, H), root)
+/// A date field with the marker that says it's invalid beside it.
+fn date_row(field: impl Widget + 'static, err: impl Widget + 'static) -> Row {
+    Row::new()
+        .with_spacing(6)
+        .with_align(Align::Center)
+        .add(field)
+        .add(err)
 }
 
 fn is_return(flight_type: &Shared<Dropdown>) -> bool {

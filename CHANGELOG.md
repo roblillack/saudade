@@ -12,6 +12,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Row` and `Column` take `with_spacing`, `with_padding` and `with_align`
+  (`Align::Stretch`, `Start`, `Center`, `End`), and `add`, which gives a child
+  the size it was built with — `Rect::sized(w, h)` says just that. Until it is
+  laid out, a row or column is as big as its children need, so rows and
+  columns nest and a window can be made as big as its root. (#136)
+- `Widget::focus_last`, `focus_next` and `focus_count`, through which Tab
+  steps through containers nested in containers. (#136)
 - `Painter::stroke_ellipse`, the anti-aliased outline of the ellipse
   `fill_ellipse` fills, drawn inside its rect like `stroke_rect`. (#135)
 - `Timer`, which calls a handler every interval while it runs — with the
@@ -183,6 +190,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Fixed
 
+- The keyboard focus finds its way through nested rows, columns and
+  containers: a click into a widget deep inside routes the keys there, and Tab
+  steps through every focusable widget in the window rather than only those of
+  the outermost container. A row or container that loses the focus takes it
+  from its focused child, as a column did. (#136)
+- `Bevel` and `Image` follow `layout`, so they move with the rest of a
+  `Container` laid out away from the origin. (#136)
 - A popup opened from the keyboard — a `Dropdown` dropped open with Space,
   say — now gets the clicks on it, and a click elsewhere closes it. A
   container used to route clicks to a child's popup only when a press had set

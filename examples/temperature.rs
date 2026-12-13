@@ -10,10 +10,7 @@
 //! deliberately does *not* fire `on_change`, so updating one field from the
 //! other can't trigger an infinite ping-pong.
 
-use saudade::{App, Container, Label, Rect, TextInput, Widget, WidgetExt, WindowConfig, clone};
-
-const W: i32 = 320;
-const H: i32 = 72;
+use saudade::{Align, App, Label, Rect, Row, TextInput, Widget, WidgetExt, WindowConfig, clone};
 
 fn main() {
     let (config, root) = window();
@@ -23,8 +20,8 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let celsius = TextInput::new(Rect::new(16, 24, 70, 24)).shared();
-    let fahrenheit = TextInput::new(Rect::new(170, 24, 70, 24)).shared();
+    let celsius = TextInput::new(Rect::sized(70, 24)).shared();
+    let fahrenheit = TextInput::new(Rect::sized(70, 24)).shared();
 
     celsius.update(clone!(fahrenheit, move |field| {
         field.set_on_change(move |_, _cx, text| {
@@ -44,13 +41,19 @@ pub fn window() -> (WindowConfig, impl Widget) {
         })
     }));
 
-    let root = Container::new(W, H)
+    // A row of the two fields and their labels, centered on one line; the
+    // window is as big as the row.
+    let root = Row::new()
+        .with_padding(16)
+        .with_spacing(8)
+        .with_align(Align::Center)
         .add(celsius.clone())
-        .add(Label::new(Rect::new(94, 29, 72, 16), "Celsius ="))
+        .add(Label::new(Rect::sized(72, 16), "Celsius ="))
         .add(fahrenheit.clone())
-        .add(Label::new(Rect::new(248, 29, 64, 16), "Fahrenheit"));
+        .add(Label::new(Rect::sized(64, 16), "Fahrenheit"));
+    let size = root.bounds();
 
-    (WindowConfig::new("TempConv", W, H), root)
+    (WindowConfig::new("TempConv", size.w, size.h), root)
 }
 
 /// Format a converted temperature: round to one decimal, then drop a trailing
