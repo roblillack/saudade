@@ -12,6 +12,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Painter::stroke_ellipse`, the anti-aliased outline of the ellipse
+  `fill_ellipse` fills, drawn inside its rect like `stroke_rect`. (#135)
 - `Timer`, which calls a handler every interval while it runs — with the
   time that really passed since it last fired — and sleeps in between. The
   handler can `stop` it, and a shared handle `start` it again. (#134)
