@@ -320,7 +320,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 slider,
                 factor,
                 move |_, _| {
-                    slider.borrow_mut().set_value(pct);
+                    slider.update(move |s| s.set_value(pct));
                     factor.set(pct as f32 / 100.0);
                 }
             ));
@@ -338,7 +338,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let fit_box = Checkbox::new(fit_rect(init_h), "Scale to fit")
         .on_toggle(clone!(fit, zoom_box, move |_, _, on| {
             fit.set(on);
-            zoom_box.borrow_mut().set_enabled(!on);
+            zoom_box.update(move |b| b.set_enabled(!on));
         }))
         .shared();
 
@@ -459,9 +459,8 @@ impl Widget for Root {
         if self.factor.get() == self.seed.get() && self.seed.get() != win_scale {
             self.seed.set(win_scale);
             self.factor.set(win_scale);
-            self.slider
-                .borrow_mut()
-                .set_value((win_scale * 100.0).round() as i32);
+            let pct = (win_scale * 100.0).round() as i32;
+            self.slider.update(move |s| s.set_value(pct));
         }
         painter.fill_rect(self.bounds, theme.background);
         self.inner.paint(painter, theme);
@@ -493,15 +492,17 @@ impl Widget for Root {
         // Reflow the controls that track an edge: the top band follows the
         // width, the toggle row the height.
         let (w, h) = (bounds.w, bounds.h);
-        self.slider.borrow_mut().set_rect(slider_rect(w));
+        self.slider.update(move |s| s.set_rect(slider_rect(w)));
         for (label, rect) in &self.labels {
-            label.borrow_mut().set_rect(rect(w));
+            let rect = rect(w);
+            label.update(move |l| l.set_rect(rect));
         }
         for (i, preset) in self.presets.iter().enumerate() {
-            preset.borrow_mut().set_rect(preset_rect(i as i32, w));
+            let rect = preset_rect(i as i32, w);
+            preset.update(move |p| p.set_rect(rect));
         }
-        self.zoom_box.borrow_mut().set_rect(zoom_rect(h));
-        self.fit_box.borrow_mut().set_rect(fit_rect(h));
+        self.zoom_box.update(move |b| b.set_rect(zoom_rect(h)));
+        self.fit_box.update(move |b| b.set_rect(fit_rect(h)));
         self.inner.layout(bounds);
     }
     fn popup_request(&self) -> Option<PopupRequest> {

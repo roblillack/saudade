@@ -26,23 +26,23 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let celsius = TextInput::new(Rect::new(16, 24, 70, 24)).shared();
     let fahrenheit = TextInput::new(Rect::new(170, 24, 70, 24)).shared();
 
-    celsius
-        .borrow_mut()
-        .set_on_change(clone!(fahrenheit, move |_, _cx, text| {
+    celsius.update(clone!(fahrenheit, move |field| {
+        field.set_on_change(move |_, _cx, text| {
             if let Ok(c) = text.trim().parse::<f64>() {
-                let f = c * 9.0 / 5.0 + 32.0;
-                fahrenheit.borrow_mut().set_text(&fmt_temp(f));
+                let f = fmt_temp(c * 9.0 / 5.0 + 32.0);
+                fahrenheit.update(move |field| field.set_text(&f));
             }
-        }));
+        })
+    }));
 
-    fahrenheit
-        .borrow_mut()
-        .set_on_change(clone!(celsius, move |_, _cx, text| {
+    fahrenheit.update(clone!(celsius, move |field| {
+        field.set_on_change(move |_, _cx, text| {
             if let Ok(f) = text.trim().parse::<f64>() {
-                let c = (f - 32.0) * 5.0 / 9.0;
-                celsius.borrow_mut().set_text(&fmt_temp(c));
+                let c = fmt_temp((f - 32.0) * 5.0 / 9.0);
+                celsius.update(move |field| field.set_text(&c));
             }
-        }));
+        })
+    }));
 
     let root = Container::new(W, H)
         .add(celsius.clone())

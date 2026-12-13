@@ -109,14 +109,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // decimal. `side` is its index into `PageSetup::margins`.
     let margin = |x, y, side: usize| {
         let setup = setup.clone();
-        let value = setup.borrow().margins[side];
+        let value = setup.with(|s| s.margins[side]);
         NumberInput::new(Rect::new(x, y, 72, 24))
             .with_range(0.0, 50.0)
             .with_step(0.5)
             .with_precision(1)
             .with_unit("mm")
             .with_value(value)
-            .on_change(move |_, _cx, mm| setup.borrow_mut().margins[side] = mm)
+            .on_change(move |_, _cx, mm| setup.update(move |s| s.margins[side] = mm))
     };
 
     let scale = NumberInput::new(Rect::new(72, 184, 72, 24))
@@ -124,20 +124,22 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_range(25.0, 400.0)
         .with_step(5.0)
         .with_value(100.0)
-        .on_change(clone!(setup, move |_, _cx, percent| setup
-            .borrow_mut()
-            .scale = percent));
+        .on_change(clone!(setup, move |_, _cx, percent| {
+            setup.update(move |s| s.scale = percent)
+        }));
     let copies = NumberInput::new(Rect::new(216, 184, 72, 24))
         .with_range(1.0, 99.0)
         .with_value(1.0)
-        .on_change(clone!(setup, move |_, _cx, n| setup.borrow_mut().copies = n as u32));
+        .on_change(clone!(setup, move |_, _cx, n| {
+            setup.update(move |s| s.copies = n as u32)
+        }));
 
     let paper = Dropdown::new(Rect::new(104, 16, 184, 24))
         .with_items(PAPERS.iter().map(|paper| paper.name))
-        .with_selected(setup.borrow().paper)
-        .on_change(clone!(setup, move |_, _cx, index| setup
-            .borrow_mut()
-            .paper = index));
+        .with_selected(setup.with(|s| s.paper))
+        .on_change(clone!(setup, move |_, _cx, index| {
+            setup.update(move |s| s.paper = index)
+        }));
 
     // The buttons are in the order of `ORIENTATIONS`, so the index of the
     // selected one is the orientation.
@@ -146,15 +148,15 @@ pub fn window() -> (WindowConfig, impl Widget) {
             GroupButton::new(ORIENTATIONS[0]).with_icon(PORTRAIT),
             GroupButton::new(ORIENTATIONS[1]).with_icon(LANDSCAPE),
         ])
-        .with_selected(setup.borrow().orientation)
-        .on_change(clone!(setup, move |_, _cx, index| setup
-            .borrow_mut()
-            .orientation = index));
+        .with_selected(setup.with(|s| s.orientation))
+        .on_change(clone!(setup, move |_, _cx, index| {
+            setup.update(move |s| s.orientation = index)
+        }));
 
     let ok = Button::new(Rect::new(320, 184, 60, 24), "OK")
         .default(true)
         .on_click(clone!(setup, move |_, cx| {
-            print_settings(&setup.borrow());
+            setup.with(print_settings);
             cx.close();
         }));
     let cancel = Button::new(Rect::new(388, 184, 60, 24), "Cancel").on_click(|_, cx| cx.close());
@@ -211,7 +213,7 @@ struct Preview {
 
 impl Preview {
     fn new(setup: Shared<PageSetup>) -> Self {
-        let shown = setup.borrow().clone();
+        let shown = setup.get();
         Self {
             setup,
             shown,
@@ -240,14 +242,15 @@ impl Widget for Preview {
     /// The fields' handlers change the setup: repaint the preview when they
     /// did.
     fn on_update(&mut self, ctx: &mut EventCtx) {
-        if *self.setup.borrow() != self.shown {
-            self.shown = self.setup.borrow().clone();
+        let setup = self.setup.get();
+        if setup != self.shown {
+            self.shown = setup;
             ctx.request_paint_rect(PREVIEW);
         }
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        let setup = self.setup.borrow();
+        let setup = self.setup.get();
         painter.fill_rect(PREVIEW, theme.face);
         painter.sunken_bevel(PREVIEW, theme.highlight, theme.shadow);
         painter.stroke_rect(PREVIEW, theme.border);

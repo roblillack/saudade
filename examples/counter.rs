@@ -29,7 +29,8 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .default(true)
         .on_click(clone!(display, move |_, _| {
             count += 1;
-            display.borrow_mut().set_text(count.to_string());
+            let text = count.to_string();
+            display.update(move |d| d.set_text(text));
         }));
 
     let root = Container::new(W, H)

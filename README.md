@@ -789,27 +789,33 @@ protocol via `EventCtx::is_focus_requested` / `is_focus_released` /
 ### Widgets the handlers change
 
 The tree owns its widgets, so a widget that another widget's handler changes
-is shared between the two: `.shared()` puts any widget behind a `Shared<W>`
-(an `Rc<RefCell<W>>`, which is a widget itself), one clone of which goes into
-the tree and the others into the handlers. `clone!` clones the handles a
-closure needs under their own names, and `shared(value)` does for a model
-what `.shared()` does for a widget:
+is shared between the two: `.shared()` puts any widget behind a `Shared<W>`,
+which is a widget itself, one clone of which goes into the tree and the others
+into the handlers. `clone!` clones the handles a closure needs under their own
+names, and `shared(value)` does for a model what `.shared()` does for a
+widget:
 
 ```rust
 let total = shared(0);
 let label = Label::new(Rect::new(16, 16, 120, 16), "0").shared();
 let add = Button::new(Rect::new(16, 40, 80, 24), "Add")
     .on_click(clone!(total, label, move |_, _| {
-        *total.borrow_mut() += 1;
-        label.borrow_mut().set_text(total.borrow().to_string());
+        total.update(|t| *t += 1);
+        let text = total.get().to_string();
+        label.update(move |l| l.set_text(text));
     }));
 let root = Container::new(160, 80).add(label).add(add);
 ```
 
-A handler mustn't hold a borrow across a call that reaches the same widget
-while the runtime dispatches to it; `RefCell` panics if it does. The widget a
-handler belongs to is handed to it as its first argument, so it never needs a
-handle on itself.
+A `Shared` value is only reached inside a closure: `with` reads it, `update`
+changes it, and `get` and `set` copy it out and replace it. No borrow outlives
+the call, so a handler can't hold one while the runtime reaches the same
+widget. A change that finds the value busy — a handler changing the widget
+whose event it runs in, or a value read further up — waits and is made as soon
+as the value is free, which is why `update` takes a `move` closure. Only a
+read can still find it busy: a widget read from inside its own event panics,
+and says so. The widget a handler belongs to is handed to it as its first
+argument, so it never needs a handle on itself.
 
 ### `Container`
 
@@ -1818,7 +1824,7 @@ let root = Column::new()
     .add_overlay(modal.clone());
 
 // From a button or menu item:
-modal.borrow_mut().show("Set value", Size::new(280, 160), Box::new(body));
+modal.update(move |m| m.show("Set value", Size::new(280, 160), Box::new(body)));
 ```
 
 The body is laid out into the dialog's client area, in the root widget's
@@ -1856,10 +1862,10 @@ number of messages in turn.
 ```rust
 let dialog = Dialog::new().shared();
 
-dialog.borrow_mut().show_info("Information", "Your changes have been saved.");
-dialog.borrow_mut().show_warning("Warning", "This may overwrite existing data.");
-dialog.borrow_mut().show_error("Error", "The file could not be opened.");
-dialog.borrow_mut().show("Notice", "No icon on this one.", DialogIcon::None);
+dialog.update(|d| d.show_info("Information", "Your changes have been saved."));
+dialog.update(|d| d.show_warning("Warning", "This may overwrite existing data."));
+dialog.update(|d| d.show_error("Error", "The file could not be opened."));
+dialog.update(|d| d.show("Notice", "No icon on this one.", DialogIcon::None));
 ```
 
 The box keeps the classic width, word-wraps the message to it the way a
@@ -1877,12 +1883,14 @@ message, and two buttons — Cancel, and one labeled as you choose, which
 runs the handler.
 
 ```rust
-dialog.borrow_mut().show_confirm(
-    "Delete file?",
-    "This permanently deletes the file. This cannot be undone.",
-    "Delete",
-    |cx| { /* delete it */ cx.request_paint(); },
-);
+dialog.update(|d| {
+    d.show_confirm(
+        "Delete file?",
+        "This permanently deletes the file. This cannot be undone.",
+        "Delete",
+        |cx| { /* delete it */ cx.request_paint(); },
+    )
+});
 ```
 
 Cancel is the default button and starts out with the focus, so Enter — like
@@ -1917,15 +1925,19 @@ let dialog = FileDialog::new()
     .shared();
 
 // From a menu / button handler:
-dialog.borrow_mut().show_open(|cx, path| {
-    // load `path` …
-    cx.request_paint();
+dialog.update(|d| {
+    d.show_open(|cx, path| {
+        // load `path` …
+        cx.request_paint();
+    })
 });
 
 // Saving suggests a name and need not point at an existing file:
-dialog.borrow_mut().show_save("Untitled.txt", |cx, path| {
-    // write to `path` …
-    cx.request_paint();
+dialog.update(|d| {
+    d.show_save("Untitled.txt", |cx, path| {
+        // write to `path` …
+        cx.request_paint();
+    })
 });
 ```
 
@@ -2004,7 +2016,7 @@ pub trait Widget {
   container implements it. A widget of the app's own that holds others
   needn't: the built-in widgets inside still repaint just where they were
   painted, and only one that moved repaints the whole window.
-- An `Shared<W>` of a widget is a widget too, passing every hook on to
+- A `Shared<W>` of a widget is a widget too, passing every hook on to
   the one inside: add one clone of it to the tree and keep another in the
   handlers that change it, with no wrapper to write.
 - `redraw_handle` returns the widget's `Redraw`, if it has one: what it asks
@@ -2741,7 +2753,7 @@ fn main() {
             "&File",
             vec![
                 MenuItem::action("&New", clone!(editor, move |_| {
-                    editor.borrow_mut().set_text("")
+                    editor.update(|e| e.set_text(""))
                 })),
                 MenuItem::separator(),
                 MenuItem::action("E&xit", |cx| cx.close()).with_role(MenuRole::Quit),

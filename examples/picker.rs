@@ -53,15 +53,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let ok = Button::new(Rect::new(96, 236, 80, 24), "OK")
         .default(true)
         .on_click(clone!(list, favorite, name, dialog, move |_, cx| {
-            let picks: Vec<String> = {
-                let l = list.borrow();
+            let picks: Vec<String> = list.with(|l| {
                 l.selected_indices()
                     .iter()
                     .filter_map(|&i| l.items().get(i).map(|x| x.label.clone()))
                     .collect()
-            };
-            let starred = favorite.borrow().is_checked();
-            let who = name.borrow().text();
+            });
+            let starred = favorite.with(Checkbox::is_checked);
+            let who = name.with(TextInput::text);
             let who = if who.trim().is_empty() {
                 "Anonymous".to_string()
             } else {
@@ -77,16 +76,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
                     format!("{} picked:\n\n{}", who, picked)
                 }
             };
-            dialog.borrow_mut().show_info("Confirmed", body);
+            dialog.update(move |d| d.show_info("Confirmed", body));
             cx.request_paint();
         }));
 
     let cancel = Button::new(Rect::new(184, 236, 80, 24), "Cancel").on_click(clone!(
         dialog,
         move |_, cx| {
-            dialog
-                .borrow_mut()
-                .show_info("Cancelled", "No selection was saved.");
+            dialog.update(|d| d.show_info("Cancelled", "No selection was saved."));
             cx.request_paint();
         }
     ));
