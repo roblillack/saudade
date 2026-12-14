@@ -65,7 +65,7 @@ type SharedModalHandle = Rc<RefCell<Modal>>;
 
 fn main() {
     let (config, root) = window();
-    App::new(config, root).with_theme(Theme::windows_31()).run();
+    App::new(config, root).run();
 }
 
 /// The window and the widget tree inside it, kept apart from `main` so

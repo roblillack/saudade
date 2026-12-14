@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use saudade::{
     Accel, App, Column, Dialog, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
-    MenuRole, NamedKey, Rect, SvgImage, TextEditor, Theme, Widget, WindowConfig, include_svg,
+    MenuRole, NamedKey, Rect, SvgImage, TextEditor, Widget, WindowConfig, include_svg,
 };
 
 const WINDOW_W: i32 = 520;
@@ -30,10 +30,7 @@ fn main() {
     // macOS it becomes the system menu bar at the top of the screen, and
     // everywhere else the runtime puts it in the window, above the editor.
     let (config, menu_bar, root) = window(initial_path);
-    App::new(config, root)
-        .with_menu_bar(menu_bar)
-        .with_theme(Theme::windows_31())
-        .run();
+    App::new(config, root).with_menu_bar(menu_bar).run();
 }
 
 /// The window, its menu bar and the widget tree inside it, editing the file at

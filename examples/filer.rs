@@ -34,7 +34,7 @@ fn main() {
     let start = start.canonicalize().unwrap_or_else(|_| PathBuf::from("/"));
 
     let (config, root) = window(start);
-    App::new(config, root).with_theme(Theme::windows_31()).run();
+    App::new(config, root).run();
 }
 
 /// The window and the widget tree inside it, browsing `start`, kept apart from
