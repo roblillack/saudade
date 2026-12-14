@@ -307,12 +307,14 @@ impl WindowRedraw {
     /// Whether the window shows its panes on surfaces of their own (see
     /// [`Self::panes_moved`]) or paints them into itself, where a pane that
     /// moved is repainted where it was and where it is.
+    #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) fn set_panes_on_surfaces(&self, on: bool) {
         self.panes_on_surfaces.set(on);
     }
 
     /// Whether a pane moved, came, went or changed places since the last
     /// call, on a window that shows its panes on surfaces of their own.
+    #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) fn take_panes_moved(&self) -> bool {
         self.panes_moved.replace(false)
     }
