@@ -31,7 +31,7 @@ use std::rc::{Rc, Weak};
 use crate::damage::Damage;
 use crate::event::EventCtx;
 use crate::geometry::Rect;
-use crate::widget::Widget;
+use crate::widget::{Pane, Widget};
 
 /// The widget itself is to be repainted: where it is painted now, and where it
 /// was last painted.
@@ -280,6 +280,16 @@ pub(crate) struct WindowRedraw {
     linked: Cell<bool>,
     /// See [`App::with_repaint_after_handlers`](crate::App::with_repaint_after_handlers).
     repaint_after_handlers: bool,
+    /// The root's panes as they were after the last event (see
+    /// [`Widget::collect_panes`]).
+    panes: RefCell<Vec<Pane>>,
+    /// The window shows its panes on surfaces of their own, which move and
+    /// stack without the window being repainted: a pane that moved only marks
+    /// [`Self::panes_moved`].
+    panes_on_surfaces: Cell<bool>,
+    /// A pane moved, came, went or changed places since the backend last
+    /// looked.
+    panes_moved: Cell<bool>,
 }
 
 impl WindowRedraw {
@@ -288,6 +298,45 @@ impl WindowRedraw {
             root: Node::new(true, false),
             linked: Cell::new(false),
             repaint_after_handlers,
+            panes: RefCell::new(Vec::new()),
+            panes_on_surfaces: Cell::new(false),
+            panes_moved: Cell::new(false),
+        }
+    }
+
+    /// Whether the window shows its panes on surfaces of their own (see
+    /// [`Self::panes_moved`]) or paints them into itself, where a pane that
+    /// moved is repainted where it was and where it is.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn set_panes_on_surfaces(&self, on: bool) {
+        self.panes_on_surfaces.set(on);
+    }
+
+    /// Whether a pane moved, came, went or changed places since the last
+    /// call, on a window that shows its panes on surfaces of their own.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn take_panes_moved(&self) -> bool {
+        self.panes_moved.replace(false)
+    }
+
+    /// Look at the root's panes after an event: one that moved, came, went
+    /// or changed places with another changes what the window shows there,
+    /// without the app having to say so. On surfaces of their own that is
+    /// for the backend to put right (see [`Self::take_panes_moved`]); painted
+    /// into the window, it is repainted where the pane was and where it is.
+    fn track_panes(&self, root: &dyn Widget, ctx: &mut EventCtx) {
+        let mut now = Vec::new();
+        root.collect_panes(&mut now);
+        let mut old = self.panes.borrow_mut();
+        if *old == now {
+            return;
+        }
+        let damage = pane_changes(&old, &now);
+        *old = now;
+        if self.panes_on_surfaces.get() {
+            self.panes_moved.set(true);
+        } else {
+            ctx.damage.merge(&damage);
         }
     }
 
@@ -333,6 +382,7 @@ impl WindowRedraw {
         } else {
             ctx.damage.merge(&out.damage);
         }
+        self.track_panes(root, ctx);
     }
 
     /// The window is about to be painted whole, which shows whatever the
@@ -386,6 +436,39 @@ fn collect_direct(root: &Node, out: &mut Collected) {
         settle(&node, out);
         true
     });
+}
+
+/// Where the window changes when its panes go from `old` to `now`, both bottom
+/// to top: where a pane that moved or changed size was and is, where one came
+/// or went, and, of those whose order among the others changed, where they
+/// are. (Two panes that changed places with each other differ in where they
+/// are in that order, at least one of them, and that one's rect holds their
+/// overlap.)
+fn pane_changes(old: &[Pane], now: &[Pane]) -> Damage {
+    let mut damage = Damage::NONE;
+    for pane in now {
+        match old.iter().find(|o| o.id == pane.id) {
+            Some(o) if o.rect == pane.rect => {}
+            Some(o) => {
+                damage.add(o.rect);
+                damage.add(pane.rect);
+            }
+            None => damage.add(pane.rect),
+        }
+    }
+    for o in old {
+        if !now.iter().any(|p| p.id == o.id) {
+            damage.add(o.rect);
+        }
+    }
+    let kept_old = old.iter().filter(|o| now.iter().any(|p| p.id == o.id));
+    let kept_now = now.iter().filter(|p| old.iter().any(|o| o.id == p.id));
+    for (o, p) in kept_old.zip(kept_now) {
+        if o.id != p.id {
+            damage.add(p.rect);
+        }
+    }
+    damage
 }
 
 /// Add what a node the runtime can't reach asked for to `out`, and clear it.

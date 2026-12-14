@@ -1009,3 +1009,114 @@ fn a_scroll_repaints_everything_unless_the_bar_knows_its_content() {
         backend.dispatch(&mut root, &up(down_arrow));
     }
 }
+
+/// A root that shows two cards as panes, the first draggable by a pointer
+/// press and move, the second shuffled to the bottom by a right-click.
+struct Cards {
+    rects: [Rect; 2],
+    /// Pane ids, bottom to top.
+    order: [u64; 2],
+    grab: Option<Point>,
+}
+
+impl Widget for Cards {
+    fn bounds(&self) -> Rect {
+        Rect::new(0, 0, W, H)
+    }
+    fn paint(&mut self, _painter: &mut Painter, _theme: &Theme) {}
+    fn collect_panes(&self, out: &mut Vec<saudade::Pane>) {
+        for id in self.order {
+            out.push(saudade::Pane {
+                id,
+                rect: self.rects[id as usize],
+            });
+        }
+    }
+    fn paint_pane(&mut self, id: u64, painter: &mut Painter, _theme: &Theme) {
+        let color = [Color::rgb(0xc0, 0x40, 0x40), Color::rgb(0x40, 0x40, 0xc0)][id as usize];
+        painter.fill_rect(self.rects[id as usize], color);
+    }
+    fn event(&mut self, event: &Event, _ctx: &mut EventCtx) {
+        match *event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                ..
+            } => self.grab = Some(pos),
+            Event::PointerDown {
+                button: MouseButton::Right,
+                ..
+            } => self.order.reverse(),
+            Event::PointerMove { pos } => {
+                if let Some(grab) = self.grab {
+                    let r = &mut self.rects[0];
+                    *r = Rect::new(r.x + pos.x - grab.x, r.y + pos.y - grab.y, r.w, r.h);
+                    self.grab = Some(pos);
+                }
+            }
+            Event::PointerUp { .. } => self.grab = None,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_pane_that_moves_or_restacks_is_repainted_without_being_asked() {
+    let backend = backend(1.0).with_damage_check(true);
+    let mut root = Cards {
+        rects: [Rect::new(10, 10, 40, 30), Rect::new(30, 20, 40, 30)],
+        order: [0, 1],
+        grab: None,
+    };
+    backend.render(&mut root);
+
+    // Moved by the pointer, without asking for a repaint: where it was and
+    // where it is now are repainted all the same.
+    backend.dispatch(&mut root, &down(Point::new(15, 15)));
+    let moved = backend
+        .dispatch(
+            &mut root,
+            &Event::PointerMove {
+                pos: Point::new(115, 65),
+            },
+        )
+        .damage;
+    assert!(!moved.is_full());
+    assert!(moved.intersects(Rect::new(10, 10, 40, 30)));
+    assert!(moved.intersects(Rect::new(110, 60, 40, 30)));
+    assert!(!moved.intersects(Rect::new(200, 200, 10, 10)));
+    backend.dispatch(&mut root, &up(Point::new(115, 65)));
+
+    // Back over the other one, and then put under it.
+    backend.dispatch(&mut root, &down(Point::new(115, 65)));
+    backend.dispatch(
+        &mut root,
+        &Event::PointerMove {
+            pos: Point::new(25, 25),
+        },
+    );
+    backend.dispatch(&mut root, &up(Point::new(25, 25)));
+    let restacked = backend
+        .dispatch(
+            &mut root,
+            &Event::PointerDown {
+                pos: Point::new(300, 200),
+                button: MouseButton::Right,
+                modifiers: Modifiers::default(),
+            },
+        )
+        .damage;
+    assert!(!restacked.is_full());
+    assert!(restacked.intersects(Rect::new(30, 20, 40, 30)));
+
+    // Nothing moved: nothing to repaint.
+    let still = backend
+        .dispatch(
+            &mut root,
+            &Event::PointerMove {
+                pos: Point::new(300, 200),
+            },
+        )
+        .damage;
+    assert!(still.is_empty());
+}

@@ -154,6 +154,7 @@ pub(crate) fn run(app: App) {
     // then painted into the window like the rest (see `Widget::collect_panes`).
     let subcompositor =
         SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &qh).ok();
+    let has_subcompositor = subcompositor.is_some();
     let xdg_shell = XdgShell::bind(&globals, &qh).expect("saudade: xdg_shell not available");
     let shm = Shm::bind(&globals, &qh).expect("saudade: wl_shm not available");
     // Optional: the dialog protocol is a "staging" extension. Compositors
@@ -380,7 +381,11 @@ pub(crate) fn run(app: App) {
         damage: Damage::NONE,
         frames: Vec::new(),
         damage_check: DamageCheck::default(),
-        redraw: WindowRedraw::new(repaint_after_handlers),
+        redraw: {
+            let redraw = WindowRedraw::new(repaint_after_handlers);
+            redraw.set_panes_on_surfaces(has_subcompositor);
+            redraw
+        },
         exit: false,
         tick_requested: false,
         tick_deadline: None,
@@ -711,12 +716,19 @@ struct PaneSurface {
     /// Where it was last put, in the main surface's units; `None` before it
     /// has been put anywhere.
     pos: Option<(i32, i32)>,
-    /// Its size in surface units, and the (premultiplied) pixels of the
-    /// buffer last attached: a pane painted again is handed to the compositor
-    /// only when they differ. `scratch` is what it is painted into.
+    /// Its size in surface units, and the pixels of the buffer last
+    /// attached, as painted (not yet premultiplied): a pane painted again is
+    /// handed to the compositor only when they differ, and a pane damaged in
+    /// part is repainted there over a copy of them. `scratch` is what it is
+    /// painted into.
     size: (u32, u32),
     pixels: Vec<u32>,
     scratch: Vec<u32>,
+    /// Where the pane's corner falls on its buffer's pixels, in 1/64 device
+    /// pixels: at a fractional scale a pane that moved can come to lie a
+    /// fraction of a pixel differently on the device pixels, and is then
+    /// painted again whole rather than in part over pixels that lie as before.
+    phase: (i32, i32),
     /// Where those pixels aren't see-through, in surface units from its
     /// corner.
     painted: Vec<Rect>,
@@ -1374,12 +1386,22 @@ impl State {
             self.dispatch(Event::Tick);
         }
 
-        if self.configured && (self.needs_redraw || !self.damage.is_empty()) {
+        let panes_moved = self.redraw.take_panes_moved();
+        if self.configured && (self.needs_redraw || !self.damage.is_empty() || panes_moved) {
             // The panes first: what they change shows with the commit of the
             // main surface that follows.
-            self.sync_panes();
+            let damage = if self.needs_redraw {
+                Damage::FULL
+            } else {
+                self.damage
+            };
+            self.sync_panes(&damage);
             if self.overlay && !self.panes.is_empty() {
                 self.draw_bare_main();
+            } else if damage.is_empty() && self.bare.is_none() {
+                // Only panes moved: their surfaces take the new places with
+                // this commit, and the window has nothing to paint.
+                self.main.wl_surface().commit();
             } else {
                 // A main surface that was left bare has none of what was
                 // drawn since in its kept buffers.
@@ -2547,14 +2569,15 @@ impl State {
 
     /// Bring the panes' surfaces in line with the panes the root has now (see
     /// [`Widget::collect_panes`]): make the new ones, drop the gone ones, stack
-    /// them in order, move them, and draw again those whose pixels changed —
-    /// each is painted every time, but only a pane that comes out different
-    /// is handed to the compositor — and gather where they paint into
-    /// [`Self::pane_input`].
+    /// them in order, move them, and draw again what `damage` (in the root's
+    /// coordinates) covers of them — all of a new pane or one that changed
+    /// size, none of one the damage misses, which only moves — and gather
+    /// where they paint into [`Self::pane_input`]. A pane is handed to the
+    /// compositor again only when it comes out different.
     ///
     /// Subsurfaces are synchronized, so none of it shows before the next
     /// commit of the main surface, which comes right after.
-    fn sync_panes(&mut self) {
+    fn sync_panes(&mut self, damage: &Damage) {
         let Some(subcompositor) = &self.subcompositor else {
             return;
         };
@@ -2592,6 +2615,7 @@ impl State {
                         size: (0, 0),
                         pixels: Vec::new(),
                         scratch: Vec::new(),
+                        phase: (0, 0),
                         painted: Vec::new(),
                     }
                 }
@@ -2645,47 +2669,101 @@ impl State {
 
             let px = |n: u32| ((n.max(1) as f32 * raster).round() as i32).max(1);
             let (buf_w, buf_h) = (px(w), px(h));
-            p.scratch.clear();
-            p.scratch.resize((buf_w * buf_h) as usize, 0);
+            let origin = (
+                -(x as f32 * raster).round() as i32,
+                -(y as f32 * raster).round() as i32,
+            );
+            let phase =
+                |v: i32, o: i32| ((v as f32 * paint_scale + o as f32) * 64.0).round() as i32;
+            let phase = (phase(pane.rect.x, origin.0), phase(pane.rect.y, origin.1));
+            // What to paint: `None` for all of it.
+            let clips = if damage.is_full()
+                || p.size != (w, h)
+                || p.phase != phase
+                || p.pixels.len() != (buf_w * buf_h) as usize
             {
-                let fonts = FontSet {
-                    sans: self.font.as_deref(),
-                    serif: self.serif_font.as_deref(),
-                    mono: self.mono_font.as_deref(),
-                };
-                let mut painter = Painter::new(
-                    &mut p.scratch,
-                    buf_w,
-                    buf_h,
-                    paint_scale,
-                    -(x as f32 * raster).round() as i32,
-                    -(y as f32 * raster).round() as i32,
-                    fonts,
-                )
-                .with_display_dpi(display_dpi);
+                None
+            } else {
+                let rects = to_physical(damage, paint_scale, origin, buf_w, buf_h);
+                if rects.is_empty() {
+                    // Untouched: at most moved, which the compositor does.
+                    self.pane_input.extend(
+                        p.painted
+                            .iter()
+                            .map(|r| Rect::new(r.x + x, r.y + y, r.w, r.h)),
+                    );
+                    continue;
+                }
+                Some(crate::damage::merge_phys(&rects))
+            };
+            let fonts = FontSet {
+                sans: self.font.as_deref(),
+                serif: self.serif_font.as_deref(),
+                mono: self.mono_font.as_deref(),
+            };
+            let theme = self.themes.current();
+            let root = &mut self.root;
+            let mut paint = |pixels: &mut [u32], clips: Option<&[PhysRect]>| {
+                let mut painter =
+                    Painter::new(pixels, buf_w, buf_h, paint_scale, origin.0, origin.1, fonts)
+                        .with_display_dpi(display_dpi);
                 painter.set_system_scale(system_scale);
-                self.root
-                    .paint_pane(pane.id, &mut painter, self.themes.current());
+                match clips {
+                    None => root.paint_pane(pane.id, &mut painter, theme),
+                    Some(clips) => {
+                        for &(x0, y0, x1, y1) in clips {
+                            painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
+                            painter.fill(Color::TRANSPARENT);
+                            root.paint_pane(pane.id, &mut painter, theme);
+                        }
+                    }
+                }
+            };
+            p.scratch.clear();
+            match &clips {
+                None => p.scratch.resize((buf_w * buf_h) as usize, 0),
+                Some(_) => p.scratch.extend_from_slice(&p.pixels),
             }
-            crate::painter::premultiply(&mut p.scratch);
-            let unchanged = p.size == (w, h) && p.scratch == p.pixels;
+            paint(&mut p.scratch, clips.as_deref());
+            if crate::damage::checking()
+                && let Some(clips) = &clips
+            {
+                let mut whole = vec![0; p.scratch.len()];
+                paint(&mut whole, None);
+                let mut checked = Damage::NONE;
+                for r in damage.rects() {
+                    if let Some(r) = r.intersection(pane.rect) {
+                        checked.add(r);
+                    }
+                }
+                for &area in clips {
+                    crate::damage::report_stale(&p.scratch, &whole, buf_w, area, &checked);
+                }
+            }
+            let unchanged = p.size == (w, h) && p.phase == phase && p.scratch == p.pixels;
             if !unchanged
                 && let Ok((buffer, canvas)) =
                     pool.create_buffer(buf_w, buf_h, buf_w * 4, wl_shm::Format::Argb8888)
             {
                 std::mem::swap(&mut p.pixels, &mut p.scratch);
                 // The pool may round the canvas up past the buffer.
-                bytes_as_u32_mut(canvas)[..p.pixels.len()].copy_from_slice(&p.pixels);
-                p.painted = crate::overlay::painted_region(
-                    &p.pixels,
-                    buf_w as usize,
-                    buf_h as usize,
-                    raster,
-                );
+                let canvas = &mut bytes_as_u32_mut(canvas)[..p.pixels.len()];
+                canvas.copy_from_slice(&p.pixels);
+                crate::painter::premultiply(canvas);
+                p.painted =
+                    crate::overlay::painted_region(canvas, buf_w as usize, buf_h as usize, raster);
                 let _ = buffer.attach_to(&p.surface);
-                p.surface.damage_buffer(0, 0, buf_w, buf_h);
+                match &clips {
+                    Some(clips) => {
+                        for &(x0, y0, x1, y1) in clips {
+                            p.surface.damage_buffer(x0, y0, x1 - x0, y1 - y0);
+                        }
+                    }
+                    None => p.surface.damage_buffer(0, 0, buf_w, buf_h),
+                }
                 Self::apply_surface_scale(&p.surface, p.viewport.as_ref(), w, h, integer_scale);
                 p.size = (w, h);
+                p.phase = phase;
                 p.surface.commit();
             }
             self.pane_input.extend(
