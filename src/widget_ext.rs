@@ -2,12 +2,13 @@
 
 use crate::decorator::Decorator;
 use crate::event::{Event, EventCtx};
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::shared::{Reads, Shared, shared, track};
 use crate::theme::Theme;
 use crate::widget::Widget;
+use crate::widgets::{MenuItem, WithContextMenu};
 
 /// Methods every widget has, on top of [`Widget`]'s hooks.
 pub trait WidgetExt: Widget + Sized + 'static {
@@ -52,6 +53,44 @@ pub trait WidgetExt: Widget + Sized + 'static {
             reads: None,
             touched: true,
         }
+    }
+
+    /// Give the widget a right-click menu: on a right-press inside it, `items`
+    /// gets the widget, the dispatch's context and where the press landed,
+    /// and says what the menu holds there — or `None` for no menu.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # struct Sheet { rect: Rect }
+    /// # impl Sheet { fn cell_at(&self, _: Point) -> Option<usize> { Some(0) } }
+    /// # impl Widget for Sheet {
+    /// #     fn bounds(&self) -> Rect { self.rect }
+    /// #     fn paint(&mut self, _: &mut Painter, _: &Theme) {}
+    /// # }
+    /// # let sheet = Sheet { rect: Rect::new(0, 0, 200, 100) };
+    /// let sheet = sheet.with_context_menu(|sheet, _ctx, pos| {
+    ///     let cell = sheet.cell_at(pos)?;
+    ///     Some(vec![
+    ///         MenuItem::action("Cu&t", move |_| { /* cut `cell` */ }),
+    ///         MenuItem::action("&Copy", move |_| { /* copy `cell` */ }),
+    ///     ])
+    /// });
+    /// ```
+    ///
+    /// The menu is a [`ContextMenu`](crate::ContextMenu): it opens at the
+    /// press, in a window of its own, and takes the pointer and the keyboard
+    /// until it closes, as the widget it was hosted in would have to arrange.
+    /// [`on_close`](crate::WithContextMenu::on_close) hears it close. The keys
+    /// come through the accelerator routing of the container the widget sits
+    /// in, which a container nested in another only gets while it holds the
+    /// focus: put the widget in the window's root, or in a container that
+    /// takes the focus. It wraps the widget in a
+    /// [`WithContextMenu`](crate::WithContextMenu).
+    fn with_context_menu(
+        self,
+        items: impl FnMut(&mut Self, &mut EventCtx, Point) -> Option<Vec<MenuItem>> + 'static,
+    ) -> WithContextMenu<Self> {
+        WithContextMenu::new(self, items)
     }
 
     /// Repaint the widget once a [`Shared`] value it read while it painted

@@ -1368,6 +1368,21 @@ layout. Hold it in the widget whose rows it acts on, forward `paint`,
 once it leaves those rows. Added to a `Container` instead, the
 container's own routing does all of that for you.
 
+**Or let a widget have one.** `with_context_menu` does all of that for any
+widget, and opens the menu on a right-press inside it: the closure gets the
+widget, the `EventCtx` and where the press landed, and returns the items for
+there — or `None` for no menu. `on_close` hears the menu close:
+
+```rust
+let canvas = Canvas::new(doc.clone())
+    .with_context_menu(|canvas, cx, pos| {
+        let circle = canvas.circle_at(pos)?;
+        canvas.highlight(Some(circle), cx);
+        Some(vec![MenuItem::action("&Adjust diameter..", move |_| { /* … */ })])
+    })
+    .on_close(|canvas, cx| canvas.highlight(None, cx));
+```
+
 **Items per opening.** A context menu usually acts on whatever was
 right-clicked, so build its rows fresh each time: `set_items()` then
 `open_at()`. Labels are mnemonic-parsed, so an `&` in a name the app did
