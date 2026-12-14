@@ -98,8 +98,14 @@ impl SvgImage {
 
     /// Fill into the physical-pixel rectangle `phys` (origin-relative device
     /// coordinates, as handed in by [`Painter::physical`]).
+    /// Only the part inside the painter's clip is rasterized: an icon clipped
+    /// away — by a repaint of some other part of the window, say — costs
+    /// next to nothing.
     fn fill_phys(&self, painter: &mut Painter, phys: Rect, tint: Option<Color>) {
-        self.scan(phys, tint, |x, y, color, alpha| {
+        let Some(window) = phys.intersection(painter.clip_rel()) else {
+            return;
+        };
+        self.scan(phys, window, tint, |x, y, color, alpha| {
             painter.blend_pixel_phys(x, y, color, alpha)
         });
     }
@@ -121,7 +127,8 @@ impl SvgImage {
         let px = size as usize;
         let mut rgba = vec![0u8; px * px * 4];
         let edge = size as i32;
-        self.scan(Rect::new(0, 0, edge, edge), None, |x, y, color, alpha| {
+        let all = Rect::new(0, 0, edge, edge);
+        self.scan(all, all, None, |x, y, color, alpha| {
             if x < 0 || y < 0 || x >= edge || y >= edge {
                 return;
             }
@@ -136,8 +143,14 @@ impl SvgImage {
     /// `(x, y, color, alpha)`, `alpha` being the polygon's own alpha scaled by
     /// that pixel's anti-aliased coverage. Polygons arrive in document order, so
     /// a sink that composites in the order it is called reproduces the painter's
-    /// algorithm.
-    fn scan(&self, phys: Rect, tint: Option<Color>, mut blend: impl FnMut(i32, i32, Color, u8)) {
+    /// algorithm. Only pixels inside `window` are visited.
+    fn scan(
+        &self,
+        phys: Rect,
+        window: Rect,
+        tint: Option<Color>,
+        mut blend: impl FnMut(i32, i32, Color, u8),
+    ) {
         if phys.w <= 0 || phys.h <= 0 || self.width <= 0.0 || self.height <= 0.0 {
             return;
         }
@@ -149,7 +162,7 @@ impl SvgImage {
         let tx = phys.x as f32 + (phys.w as f32 - self.width * scale) * 0.5;
         let ty = phys.y as f32 + (phys.h as f32 - self.height * scale) * 0.5;
 
-        let mut raster = Rasterizer::new(phys);
+        let mut raster = Rasterizer::new(window);
         for poly in self.polygons {
             raster.fill(&mut blend, poly, scale, tx, ty, tint);
         }
@@ -405,6 +418,10 @@ pub(crate) fn fill_logical_rings<R: AsRef<[(f32, f32)]>>(
         max_x.ceil() as i32 - x0 + 1,
         max_y.ceil() as i32 - y0 + 1,
     );
+    // Only what the clip lets through is worth rasterizing.
+    let Some(footprint) = footprint.intersection(painter.clip_rel()) else {
+        return;
+    };
     let mut raster = Rasterizer::new(footprint);
     raster.fill_rings(
         &mut |x, y, c, a| painter.blend_pixel_phys(x, y, c, a),

@@ -569,6 +569,10 @@ impl TextInput {
         if let Some(handler) = self.on_change.as_mut() {
             handler(ctx, &text);
         }
+        // The field itself repaints only its own rect, but the handler may
+        // have changed anything — and apps have always relied on the field's
+        // repaint to show it.
+        ctx.request_paint();
     }
 }
 
@@ -803,6 +807,10 @@ impl TextInput {
     }
 
     fn handle(&mut self, event: &Event, ctx: &mut EventCtx) {
+        // A click repaints the whole window: it takes the focus from whatever
+        // had it. Everything after only changes the field itself and repaints
+        // just that — except an edit that reaches an `on_change` handler (see
+        // `fire_change`).
         match event {
             Event::PointerDown {
                 pos,
@@ -839,7 +847,7 @@ impl TextInput {
                     let local_x = pos.x - self.rect.x;
                     self.cursor = self.char_index_at_x(local_x);
                     self.reset_blink();
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
                 // I-beam over the field (and throughout a selection drag, even
                 // if it strays outside) so the field reads as editable text.
@@ -855,7 +863,7 @@ impl TextInput {
                 if self.selection_anchor == Some(self.cursor) {
                     self.selection_anchor = None;
                 }
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::Char { ch, modifiers } if !modifiers.suppresses_text() => {
                 if !self.focused {
@@ -866,7 +874,7 @@ impl TextInput {
                     self.insert_char(*ch);
                     self.fire_change(ctx);
                     self.reset_blink();
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             Event::KeyDown { key, modifiers } if self.focused => {
@@ -898,7 +906,7 @@ impl TextInput {
                     };
                     if consumed {
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                         return;
                     }
                 }
@@ -909,14 +917,14 @@ impl TextInput {
                             self.fire_change(ctx);
                         }
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Delete) => {
                         if self.delete_forward() {
                             self.fire_change(ctx);
                         }
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Left) => {
                         self.before_move(modifiers.shift);
@@ -928,7 +936,7 @@ impl TextInput {
                             self.move_left();
                         }
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Right) => {
                         self.before_move(modifiers.shift);
@@ -940,19 +948,19 @@ impl TextInput {
                             self.move_right();
                         }
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Home) => {
                         self.before_move(modifiers.shift);
                         self.move_home();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::End) => {
                         self.before_move(modifiers.shift);
                         self.move_end();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     _ => {}
                 }
@@ -960,7 +968,7 @@ impl TextInput {
             Event::Ime(Ime::Preedit { text, cursor }) if self.focused => {
                 if self.set_preedit(text, *cursor) {
                     self.reset_blink();
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             Event::Ime(Ime::Commit(text)) if self.focused => {
@@ -969,7 +977,7 @@ impl TextInput {
                     self.fire_change(ctx);
                 }
                 self.reset_blink();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::Tick => {
                 if !self.focused {
@@ -979,7 +987,7 @@ impl TextInput {
                 let on = (elapsed_ms / BLINK_HALF_MS).is_multiple_of(2);
                 if on != self.blink_on {
                     self.blink_on = on;
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             _ => {}

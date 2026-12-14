@@ -254,7 +254,9 @@ impl Widget for Container {
             painter.fill_rect(self.bounds(), bg);
         }
         for child in &mut self.children {
-            child.paint(painter, theme);
+            if painter.should_paint(child.as_ref()) {
+                child.paint(painter, theme);
+            }
         }
         if let Some(border) = self.border {
             painter.stroke_rect(self.bounds(), border);

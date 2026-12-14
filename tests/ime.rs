@@ -132,7 +132,7 @@ fn composed_text_goes_in_once_and_the_composition_is_not_text() {
     type_char(&backend, &mut root, 'a');
     // A dead key: the accent waits for its letter, shown but not typed.
     let outcome = backend.dispatch(&mut root, &preedit("´"));
-    assert!(outcome.paint_requested);
+    assert!(!outcome.damage.is_empty(), "the composition shows");
     assert!(outcome.ime_area.is_some());
     assert_eq!(field.borrow().text(), "a");
     // A click on the label asks the field again — with the composition

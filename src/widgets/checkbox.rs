@@ -115,6 +115,13 @@ impl Widget for Checkbox {
         self.rect
     }
 
+    /// The focus rectangle around the label, lifted with it, reaches a little
+    /// past the bounds.
+    fn paint_bounds(&self) -> Rect {
+        self.rect
+            .inset(-FOCUS_PAD_X.max(FOCUS_PAD_Y + LABEL_NUDGE_Y))
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         let box_rect = self.box_rect();
         let pressed_visual = self.pressed && self.armed;

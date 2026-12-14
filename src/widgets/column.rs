@@ -369,7 +369,9 @@ impl Widget for Column {
             painter.fill_rect(self.bounds, bg);
         }
         for child in &mut self.children {
-            child.widget.paint(painter, theme);
+            if painter.should_paint(child.widget.as_ref()) {
+                child.widget.paint(painter, theme);
+            }
         }
         for child in &mut self.children {
             child.widget.paint_overlay(painter, theme);

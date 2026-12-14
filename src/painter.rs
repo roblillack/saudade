@@ -660,6 +660,56 @@ impl<'a> Painter<'a> {
         (x0 - self.origin_x, x1 - self.origin_x)
     }
 
+    /// [`Self::glyph_clip_x`] for rows: the clip's top and bottom (exclusive)
+    /// in the same coordinates, so a line of text above or below it — as most
+    /// of a window's text is, when only part of the window is repainted —
+    /// skips its glyphs instead of testing every pixel of them.
+    pub(crate) fn glyph_clip_y(&self) -> (i32, i32) {
+        let (_, y0, _, y1) = self.clip_bounds();
+        (y0 - self.origin_y, y1 - self.origin_y)
+    }
+
+    /// Whether any of the logical rectangle `rect` lies inside the clip, so
+    /// that drawing there would change a pixel. Drawing outside is clipped
+    /// anyway; this is for a widget whose own preparation is the expensive
+    /// part (rendering offscreen, laying out a long text) to skip it when
+    /// none of it would show — as most of a window doesn't, when only part of
+    /// it is repainted (see [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect)).
+    pub fn visible(&self, rect: Rect) -> bool {
+        if rect.w <= 0 || rect.h <= 0 {
+            return false;
+        }
+        let (x0, y0, x1, y1) = crate::damage::device_reach(rect, self.scale);
+        Rect::new(x0, y0, x1 - x0, y1 - y0).intersects(self.clip_rel())
+    }
+
+    /// Whether painting `child` could change a pixel inside the clip: whether
+    /// its [`paint_bounds`](crate::Widget::paint_bounds) are
+    /// [`visible`](Self::visible). Empty paint bounds say nothing — a widget
+    /// that works out where it goes as it paints, like a menu opened before
+    /// it was ever painted — so such a widget is painted anyway.
+    ///
+    /// A widget that holds children paints only those this says yes to, as
+    /// the built-in containers do: when only part of the window is repainted,
+    /// the rest would be clipped away whole.
+    pub fn should_paint(&self, child: &dyn crate::Widget) -> bool {
+        let bounds = child.paint_bounds();
+        bounds.w <= 0 || bounds.h <= 0 || self.visible(bounds)
+    }
+
+    /// The active clip in the device pixels the rasterizer works in — physical,
+    /// relative to the logical origin, like [`Self::glyph_clip_x`]. A shape
+    /// lying wholly outside it can skip rasterizing.
+    pub(crate) fn clip_rel(&self) -> Rect {
+        let (x0, y0, x1, y1) = self.clip_bounds();
+        Rect::new(
+            x0 - self.origin_x,
+            y0 - self.origin_y,
+            (x1 - x0).max(0),
+            (y1 - y0).max(0),
+        )
+    }
+
     pub fn size(&self) -> Size {
         Size::new(self.width, self.height)
     }
@@ -1216,6 +1266,11 @@ impl<'a> Painter<'a> {
         if rect.w <= 0 || rect.h <= 0 {
             return;
         }
+        // Wholly outside the clip — as most of a window is in a repaint of
+        // part of it — there is no outline worth working out.
+        if !self.visible(rect) {
+            return;
+        }
         let (rx, ry) = (rect.w as f32 / 2.0, rect.h as f32 / 2.0);
         let (cx, cy) = (rect.x as f32 + rx, rect.y as f32 + ry);
         // Enough segments that no chord strays more than a fraction of a
@@ -1313,8 +1368,8 @@ impl<'a> Painter<'a> {
     /// window into a memcpy per row — which is worth having on a HiDPI surface,
     /// where the same window is four times as many pixels.
     ///
-    /// Like the other whole-surface fills, this ignores the clip rect: it runs
-    /// before the widget tree, as the ground everything else is painted onto.
+    /// Unlike [`fill`](Self::fill) it honours the clip, so a repaint of part
+    /// of the window lays the ground down only there.
     fn stamp_pattern(
         &mut self,
         base: Color,
@@ -1373,20 +1428,22 @@ impl<'a> Painter<'a> {
             (ax - shift).rem_euclid(step) < thick
         };
         let fg = fg.0;
-        for y in 0..self.height {
+        let (cx0, cy0, cx1, cy1) = self.clip_bounds();
+        for y in cy0..cy1 {
             // The x-spans this row paints: the whole row, or the strips either
-            // side of the caller's gap.
+            // side of the caller's gap — within the clip.
             let in_gap = y >= gy0 && y < gy1;
             let spans = if in_gap {
-                [(0, gx0), (gx1, self.width)]
+                [(cx0, gx0.min(cx1)), (gx1.max(cx0), cx1)]
             } else {
-                [(0, self.width), (0, 0)]
+                [(cx0, cx1), (0, 0)]
             };
             let row = (y * self.width) as usize;
-            // A row `period` back carries the same pattern phase; when it also
-            // paints the same spans, copy it rather than recompute it.
+            // A row `period` back carries the same pattern phase; when this
+            // pass painted it, with the same spans, copy it rather than
+            // recompute it.
             let src = y - period;
-            if src >= 0 && (src >= gy0 && src < gy1) == in_gap {
+            if src >= cy0 && (src >= gy0 && src < gy1) == in_gap {
                 let src_row = (src * self.width) as usize;
                 for (x0, x1) in spans {
                     if x1 > x0 {

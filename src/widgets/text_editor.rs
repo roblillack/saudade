@@ -1460,6 +1460,9 @@ impl TextEditor {
             ctx.set_cursor(Cursor::Text);
         }
 
+        // A click repaints the whole window: it takes the focus from whatever
+        // had it. Everything after only changes the editor itself — the text,
+        // the caret, the selection, the view of it — and repaints just that.
         match event {
             // A press in the corner between the scrollbars is nobody's.
             Event::PointerDown {
@@ -1504,7 +1507,7 @@ impl TextEditor {
                 // Dragging past the left or right edge pulls the view along.
                 self.reveal_caret = true;
                 self.reset_blink();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::PointerUp {
                 button: MouseButton::Left,
@@ -1514,7 +1517,7 @@ impl TextEditor {
                 if self.selection_anchor == Some(self.cursor) {
                     self.selection_anchor = None;
                 }
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::Char { ch, modifiers } if !modifiers.suppresses_text() => {
                 if !self.focused || self.read_only {
@@ -1524,7 +1527,7 @@ impl TextEditor {
                     self.insert_char(*ch);
                     self.ensure_cursor_visible();
                     self.reset_blink();
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             Event::KeyDown { key, modifiers } if self.focused => {
@@ -1571,7 +1574,7 @@ impl TextEditor {
                     };
                     if consumed {
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                         return;
                     }
                 }
@@ -1583,19 +1586,19 @@ impl TextEditor {
                         self.insert_newline();
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Backspace) => {
                         self.backspace();
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Delete) => {
                         self.delete_forward();
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Left) => {
                         self.before_move(modifiers.shift);
@@ -1608,7 +1611,7 @@ impl TextEditor {
                         }
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Right) => {
                         self.before_move(modifiers.shift);
@@ -1621,7 +1624,7 @@ impl TextEditor {
                         }
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Up) => {
                         self.before_move(modifiers.shift);
@@ -1632,7 +1635,7 @@ impl TextEditor {
                         }
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Down) => {
                         self.before_move(modifiers.shift);
@@ -1643,7 +1646,7 @@ impl TextEditor {
                         }
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::Home) => {
                         self.before_move(modifiers.shift);
@@ -1654,7 +1657,7 @@ impl TextEditor {
                         }
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::End) => {
                         self.before_move(modifiers.shift);
@@ -1665,21 +1668,21 @@ impl TextEditor {
                         }
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::PageUp) => {
                         self.before_move(modifiers.shift);
                         self.move_page(-1);
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     Key::Named(NamedKey::PageDown) => {
                         self.before_move(modifiers.shift);
                         self.move_page(1);
                         self.ensure_cursor_visible();
                         self.reset_blink();
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                     _ => {}
                 }
@@ -1689,7 +1692,7 @@ impl TextEditor {
                     // The caret goes where the input method has it, in view.
                     self.ensure_cursor_visible();
                     self.reset_blink();
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             Event::Ime(Ime::Commit(text)) if self.takes_text() => {
@@ -1697,7 +1700,7 @@ impl TextEditor {
                 self.commit_text(text);
                 self.ensure_cursor_visible();
                 self.reset_blink();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::Tick => {
                 if !self.focused {
@@ -1707,11 +1710,29 @@ impl TextEditor {
                 let on = (elapsed_ms / BLINK_HALF_MS).is_multiple_of(2);
                 if on != self.blink_on {
                     self.blink_on = on;
-                    ctx.request_paint();
+                    // Only the caret's line shows the blink — none, if the
+                    // caret is scrolled out of view.
+                    if let Some(line) = self.caret_line() {
+                        ctx.request_paint_rect(line);
+                    }
                 }
             }
             _ => {}
         }
+    }
+
+    /// The visible line the caret is on, across the text area — what a blink
+    /// of the caret, or of a composition's, repaints. `None` while that line
+    /// is scrolled out of view.
+    fn caret_line(&self) -> Option<Rect> {
+        let text = self.text_area();
+        let row = self.cursor.0.checked_sub(self.scroll_top())?;
+        if row >= self.visible_rows() as usize {
+            return None;
+        }
+        let y = text.y + PADDING_Y + row as i32 * LINE_HEIGHT;
+        let bottom = (y + LINE_HEIGHT).min(text.bottom());
+        (bottom > y).then(|| Rect::new(text.x, y, text.w, bottom - y))
     }
 
     fn paint_line(

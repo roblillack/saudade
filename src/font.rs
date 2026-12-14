@@ -794,6 +794,7 @@ impl Font {
     ) -> f32 {
         let baseline = y + size * scale;
         let (clip_lo, clip_hi) = painter.glyph_clip_x();
+        let (clip_top, clip_bottom) = painter.glyph_clip_y();
         let mut pen_x = x;
         for ch in text.chars() {
             let glyph = self.glyph(ch, size, scale, style);
@@ -810,8 +811,13 @@ impl Font {
                 continue;
             }
             let glyph_y = baseline - metrics.ymin as f32 - metrics.height as f32;
-            for row in 0..metrics.height {
-                let dy = glyph_y as i32 + row as i32;
+            // Only the rows inside the clip: none at all for a line above or
+            // below it.
+            let top = glyph_y as i32;
+            let rows = (clip_top - top).max(0) as usize
+                ..((clip_bottom - top).max(0) as usize).min(metrics.height);
+            for row in rows {
+                let dy = top + row as i32;
                 let src_row = row * metrics.width;
                 for col in 0..metrics.width {
                     let alpha = glyph.bitmap[src_row + col];

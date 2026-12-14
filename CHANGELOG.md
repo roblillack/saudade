@@ -10,8 +10,76 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ## [Unreleased] - ReleaseDate
 
+### Added
+
+- Repainting only what changed. `EventCtx::request_paint_rect` tells the
+  runtime that a change stays inside a rectangle; the window is then repainted
+  only there — the widget tree painted clipped to the damage, the built-in
+  containers skipping the children that lie outside it — and only that part
+  is handed to the window system (`present_with_damage` on X11
+  and Windows, `damage_buffer` on Wayland). `request_paint` still repaints
+  everything. The Wayland backend keeps its buffers from frame to frame to
+  make this possible, each tracking what changed since it was last drawn; on
+  macOS, whose surface can't say what its buffer still holds, the last frame
+  is kept and copied over. (#128)
+- `Damage`, what a dispatch asked to have repainted: `EventCtx::damage`,
+  `DispatchOutcome::damage`, and `MockBackend::repaint`, which repaints the
+  damaged part of a snapshot the way the runtime does — compare it with a
+  fresh `render` to test that a widget's damage covers what it changed. (#128)
+- `Painter::visible`, whether any of a rectangle lies inside the clip, for a
+  widget to skip costly preparation (an offscreen render, a long layout) that
+  would be clipped away. (#128)
+- `Widget::paint_bounds`, where a widget paints if that reaches past its
+  bounds — a focus ring, a shadow — and `Painter::should_paint`, whether a
+  child's paint bounds lie in the part of the window being repainted, for a
+  widget that holds children to skip the rest as the built-in containers do.
+  (#128)
+- `SAUDADE_CHECK_DAMAGE=1` repaints every partial frame again in full,
+  offscreen, and reports any pixel that differs on stderr (`verbose` also
+  reports the frames that matched). It also keeps the last frame of every
+  window and reports any pixel that changed outside the damage the window
+  system was told about. (#128)
+- `MockBackend::with_damage_check`, on by default when `SAUDADE_CHECK_DAMAGE`
+  is set: every `dispatch` after the first `render` checks that the event's
+  damage covers what it changed, and panics if not. Run an app's UI tests with
+  `SAUDADE_CHECK_DAMAGE=1 cargo test` to find widgets that rely on a repaint
+  they no longer get. (#128)
+- `Rect::intersects`, `Rect::intersection`, `Rect::union` and
+  `Damage::intersects`. (#128)
+
+### Changed
+
+- **Breaking:** `TextInput`, `TextEditor` and `Button` repaint only
+  themselves for changes that show nowhere else: typing, the caret blinking,
+  moving the caret, selecting, scrolling, a button sinking and rising. A click
+  that takes the focus, a `TextInput` edit that reaches its `on_change`
+  handler and a `Button` click that reaches its `on_click` handler still
+  repaint the whole window, so handlers that change other widgets keep
+  showing without asking. A blink of `TextEditor`'s caret repaints only the
+  caret's line. A widget that hands events to one of them and changes
+  something of its own on the way — moves its own focus, say — used to be
+  repainted along with it and now has to ask with `request_paint` itself.
+  A widget whose `paint` updates state (polls a model, re-places children)
+  shows the update only where the window is repainted. (#128)
+- `Painter::fill_pattern` and `fill_pattern_around` honour the clip. (#128)
+
 ### Performance
 
+- Shapes and SVG images wholly outside the clip are no longer rasterized,
+  and those partly outside only where they show: `fill_ellipse`,
+  `fill_polygon`, `line` and `draw_svg` cost next to nothing when clipped
+  away. (#128)
+- Text above or below the clip is skipped a glyph row at a time instead of
+  testing every pixel of it, `List` skips its rows outside the clip, and
+  `Container`, `Column` and `Row` skip their children outside it: repainting
+  a small part of a window full of text no longer costs nearly as much as
+  painting all of it. (#128)
+- A Wayland buffer that fell behind by several frames merges what it missed
+  into at most four rectangles before repainting them, instead of painting
+  the widget tree once per rectangle, up to sixteen times. (#128)
+- On macOS the last frame is copied for the next to paint over in part only
+  while frames are asked for in part, not after every frame painted whole.
+  (#128)
 - `fill_rect` and the other solid fills write a row at a time: about four
   times faster in unoptimized builds. (#125)
 - The Wayland backend no longer lays down the window background pattern under
