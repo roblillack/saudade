@@ -12,6 +12,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `decorator::Decorator`, for a widget that wraps another: it names the
+  widget it wraps and writes only the hooks it changes, every other one passed
+  on, and every `Decorator` is a `Widget`. (#132)
 - `WidgetExt::shared`, which puts a widget behind a `Shared<W>` — a widget
   itself — for the handlers that change it, and `shared(value)`, which does
   the same for a model. A `Shared` hands its value only to a closure, `with`

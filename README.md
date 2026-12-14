@@ -2087,6 +2087,32 @@ impl Widget for ColorBox {
 }
 ```
 
+### Wrapping a widget
+
+A widget that wraps another and changes a little of what it does implements
+`saudade::decorator::Decorator` instead: it names the widget it wraps, and
+every hook it doesn't write is passed on to that one — paint, events, focus,
+layout, popups. Every `Decorator` is a `Widget`.
+
+```rust
+/// A button that turns itself off while there is nothing to save.
+struct SaveButton { button: Button, dirty: Shared<bool>, redraw: Redraw }
+
+impl saudade::decorator::Decorator for SaveButton {
+    type Inner = Button;
+    fn inner(&self) -> &Button { &self.button }
+    fn inner_mut(&mut self) -> &mut Button { &mut self.button }
+
+    fn redraw_handle(&self) -> Option<&Redraw> { Some(&self.redraw) } // polling
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        self.button.set_enabled(self.dirty.get());
+    }
+}
+```
+
+Implement it by its path, as here, rather than importing it: in scope, its
+hooks make a call like `save.bounds()` ambiguous with `Widget`'s.
+
 ## Painter API
 
 `Painter` is the only thing widgets use to draw. It exposes a

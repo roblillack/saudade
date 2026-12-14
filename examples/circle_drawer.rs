@@ -560,40 +560,25 @@ impl ToolButton {
     }
 }
 
-impl Widget for ToolButton {
+impl saudade::decorator::Decorator for ToolButton {
+    type Inner = Button;
+    fn inner(&self) -> &Button {
+        &self.button
+    }
+    fn inner_mut(&mut self) -> &mut Button {
+        &mut self.button
+    }
+
     fn redraw_handle(&self) -> Option<&Redraw> {
         Some(&self.redraw)
-    }
-
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.button);
-    }
-
-    fn bounds(&self) -> Rect {
-        self.button.bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.button.paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.button.event(event, ctx);
     }
     /// Enable or disable the button as the history says now. The button
     /// repaints itself if that changed it.
     fn on_update(&mut self, _ctx: &mut EventCtx) {
         self.button.set_enabled((self.enabled)());
     }
-    fn captures_pointer(&self) -> bool {
-        self.button.captures_pointer()
-    }
     fn focusable(&self) -> bool {
         (self.enabled)()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.button.set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.button.layout(bounds);
     }
 }
 
