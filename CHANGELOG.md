@@ -18,21 +18,22 @@ While pre-1.0, the minor version is bumped for breaking changes.
   widgets. A `Normal` one stacks like any window, but can't be moved or
   resized — on Wayland a maximized toplevel without decorations, in the
   taskbar and the Alt-Tab switcher like any window — and the other two are
-  kept under or over the windows. Only what the
-  widget tree paints shows, and a click anywhere its pixels are fully
-  transparent goes through to whatever is beneath. On Wayland `Below` and
-  `Above` are a `zwlr_layer_shell_v1` surface in the `bottom` or `top` layer that takes the
-  keyboard when clicked, with menus and dropdowns as `xdg_popup`s of it; a
-  compositor without layer shell gets a borderless fullscreen toplevel. On
-  X11, Windows and macOS it is an undecorated, transparent window over the
-  primary display, kept below or above the other windows, with an X11 input
-  shape cut to the painted pixels. The `overlay` example shows it.
+  kept under or over the windows. Only what the widget tree paints shows, and
+  a click anywhere its pixels are fully transparent goes through to whatever
+  is beneath. On Wayland `Below` and `Above` are a `zwlr_layer_shell_v1`
+  surface in the `bottom` or `top` layer that takes the keyboard when clicked,
+  with menus and dropdowns as `xdg_popup`s of it; a compositor without layer
+  shell gets a borderless fullscreen toplevel. On X11, Windows and macOS it is
+  an undecorated, transparent window over the primary display, kept below or
+  above the other windows, with an X11 input shape cut to the painted pixels.
+  The `overlay` example shows it. (#123)
 - Panes: `Widget::collect_panes` and `Widget::paint_pane` let the root show
   parts of the window — the notes of a sticky-note overlay, say — each on a
   surface of its own. On Wayland each is a subsurface, which the compositor
   moves and stacks without anything being drawn again, and which is handed
-  over again only when its pixels change; an overlay with panes leaves its
-  own display-sized surface bare. Elsewhere they are painted into the window.
+  over again only when its pixels change; an overlay with panes leaves its own
+  display-sized surface bare. Elsewhere they are painted into the window.
+  (#123)
 - `TextEditor` options for an editor that is all text, like a sticky note:
   `with_word_wrap` wraps lines at the field's width, with the arrows,
   Home / End, Page Up / Down, the wheel and the scrollbar going by the lines
