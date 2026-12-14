@@ -15,10 +15,10 @@
 //! last significant change. The redo button will reverse the latest undo until
 //! more recent changes have been made."
 //!
-//! This is the example that exercises custom canvas painting (there is no
-//! circle primitive — [`Canvas`] rasterizes outlines with a midpoint algorithm
-//! and fills disks with horizontal spans), pointer-driven *hover* selection,
-//! an undo/redo history, and a real modal dialog.
+//! This is the example that exercises custom canvas painting (the circles are
+//! [`Painter::stroke_ellipse`] outlines, the selected one filled with
+//! [`Painter::fill_ellipse`]), pointer-driven *hover* selection, an undo/redo
+//! history, and a real modal dialog.
 //!
 //! The "another frame with a slider" is a genuine modal dialog ([`Modal`]): a
 //! separate top-level window hosting a [`Slider`] over the selected circle's
@@ -426,10 +426,11 @@ impl Widget for Canvas {
             let hi = highlighted(circles, self.pointer, self.menu_target, adjust.as_ref());
             for (i, circle) in circles.iter().enumerate() {
                 let r = render_diameter(i, circle.d, adjust.as_ref()) / 2;
+                let rect = Rect::new(circle.x - r, circle.y - r, 2 * r + 1, 2 * r + 1);
                 if Some(i) == hi {
-                    fill_disk(painter, circle.x, circle.y, r, selected_fill(theme));
+                    painter.fill_ellipse(rect, selected_fill(theme));
                 }
-                draw_circle_outline(painter, circle.x, circle.y, r, theme.text);
+                painter.stroke_ellipse(rect, 1.0, theme.text);
             }
         });
         painter.restore_clip(saved);
@@ -484,51 +485,6 @@ impl Widget for Canvas {
 
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
         self.menu.collect_popups(out);
-    }
-}
-
-/// Midpoint-circle outline at logical center `(cx, cy)`, radius `r`.
-fn draw_circle_outline(painter: &mut Painter, cx: i32, cy: i32, r: i32, color: Color) {
-    if r <= 0 {
-        painter.pixel(cx, cy, color);
-        return;
-    }
-    let mut x = r;
-    let mut y = 0;
-    let mut err = 1 - r;
-    while x >= y {
-        for (px, py) in [
-            (cx + x, cy + y),
-            (cx - x, cy + y),
-            (cx + x, cy - y),
-            (cx - x, cy - y),
-            (cx + y, cy + x),
-            (cx - y, cy + x),
-            (cx + y, cy - x),
-            (cx - y, cy - x),
-        ] {
-            painter.pixel(px, py, color);
-        }
-        y += 1;
-        if err < 0 {
-            err += 2 * y + 1;
-        } else {
-            x -= 1;
-            err += 2 * (y - x) + 1;
-        }
-    }
-}
-
-/// Filled disk drawn as horizontal spans — the gray selection fill.
-fn fill_disk(painter: &mut Painter, cx: i32, cy: i32, r: i32, color: Color) {
-    if r <= 0 {
-        return;
-    }
-    let r2 = (r as i64) * (r as i64);
-    for dy in -r..=r {
-        let dy2 = (dy as i64) * (dy as i64);
-        let half = ((r2 - dy2) as f64).sqrt() as i32;
-        painter.h_line(cx - half, cy + dy, half * 2 + 1, color);
     }
 }
 

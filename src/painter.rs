@@ -1295,19 +1295,45 @@ impl<'a> Painter<'a> {
         if !self.visible(rect) {
             return;
         }
+        let points = self.ellipse_points(rect, 0.0);
+        self.fill_polygon(&points, color);
+    }
+
+    /// Draw the outline of the ellipse inscribed in `rect`, `width` logical
+    /// pixels thick, anti-aliased — a ring when `rect` is square. Like
+    /// [`stroke_rect`](Self::stroke_rect), the line runs along the inside of
+    /// `rect`, so it never paints outside it. An outline as thick as the
+    /// ellipse is wide fills it.
+    pub fn stroke_ellipse(&mut self, rect: Rect, width: f32, color: Color) {
+        if rect.w <= 0 || rect.h <= 0 || width <= 0.0 {
+            return;
+        }
+        if !self.visible(rect) {
+            return;
+        }
+        if width * 2.0 >= rect.w.min(rect.h) as f32 {
+            return self.fill_ellipse(rect, color);
+        }
+        let outer = self.ellipse_points(rect, 0.0);
+        let inner = self.ellipse_points(rect, width);
+        self.fill_polygon_rings(&[&outer, &inner], crate::svg::FillRule::EvenOdd, color);
+    }
+
+    /// The outline of the ellipse inscribed in `rect`, `inset` logical pixels
+    /// in from it, as a polygon fine enough that no chord strays more than a
+    /// fraction of a device pixel from the true curve at this size and scale.
+    fn ellipse_points(&self, rect: Rect, inset: f32) -> Vec<(f32, f32)> {
         let (rx, ry) = (rect.w as f32 / 2.0, rect.h as f32 / 2.0);
         let (cx, cy) = (rect.x as f32 + rx, rect.y as f32 + ry);
-        // Enough segments that no chord strays more than a fraction of a
-        // device pixel from the true curve at this size and scale.
+        let (rx, ry) = (rx - inset, ry - inset);
         let r_phys = rx.max(ry) * self.scale;
         let segments = ((r_phys.sqrt() * 8.0).ceil() as usize).clamp(16, 256);
-        let points: Vec<(f32, f32)> = (0..segments)
+        (0..segments)
             .map(|i| {
                 let t = i as f32 / segments as f32 * std::f32::consts::TAU;
                 (cx + rx * t.cos(), cy + ry * t.sin())
             })
-            .collect();
-        self.fill_polygon(&points, color);
+            .collect()
     }
 
     /// The font families this painter draws with.
@@ -2270,6 +2296,42 @@ impl AxisMap {
 mod tests {
     use super::*;
     use crate::background::BackgroundPattern;
+
+    #[test]
+    fn an_ellipse_outline_paints_its_rim_and_leaves_its_middle() {
+        let (w, h) = (40, 30);
+        let mut pixels = vec![0u32; (w * h) as usize];
+        {
+            let mut p = Painter::new(&mut pixels, w, h, 1.0, 0, 0, FontSet::default());
+            p.stroke_ellipse(Rect::new(0, 0, w, h), 2.0, Color::BLACK);
+        }
+        let at = |x: i32, y: i32| pixels[(y * w + x) as usize];
+        // The rim, on each axis, inside the rect.
+        for (x, y) in [(0, 15), (39, 15), (20, 0), (20, 29)] {
+            assert_eq!(at(x, y) & 0xFF_FFFF, 0, "rim at {x},{y}");
+            assert_ne!(at(x, y), 0, "rim at {x},{y} left unpainted");
+        }
+        // The middle, and the corners outside the curve.
+        for (x, y) in [(20, 15), (10, 15), (0, 0), (39, 29)] {
+            assert_eq!(at(x, y), 0, "painted at {x},{y}");
+        }
+    }
+
+    #[test]
+    fn an_outline_as_thick_as_the_ellipse_fills_it() {
+        let (w, h) = (20, 20);
+        let mut stroked = vec![0u32; (w * h) as usize];
+        let mut filled = stroked.clone();
+        let r = Rect::new(0, 0, w, h);
+        Painter::new(&mut stroked, w, h, 1.0, 0, 0, FontSet::default()).stroke_ellipse(
+            r,
+            10.0,
+            Color::BLACK,
+        );
+        Painter::new(&mut filled, w, h, 1.0, 0, 0, FontSet::default())
+            .fill_ellipse(r, Color::BLACK);
+        assert_eq!(stroked, filled);
+    }
 
     /// Paint `pattern` into a fresh `w × h` buffer at scale 1 and hand the
     /// pixels back for inspection.
