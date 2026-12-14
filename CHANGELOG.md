@@ -39,7 +39,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   elsewhere the panes it misses aren't painted at all. A pane that moves,
   comes, goes or changes places needs no repaint asked for: the runtime sees
   it after the event, and on Wayland only moves its surface.
-  `SAUDADE_CHECK_DAMAGE` checks the panes repainted in part too.
+  `SAUDADE_CHECK_DAMAGE` checks the panes repainted in part too. (#146)
 - `TextEditor` options for an editor that is all text, like a sticky note:
   `with_word_wrap` wraps lines at the field's width, with the arrows,
   Home / End, Page Up / Down, the wheel and the scrollbar going by the lines
