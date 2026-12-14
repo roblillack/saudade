@@ -2165,6 +2165,17 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// How far one `ch` drawn in `family` and `style` at `size` advances the
+    /// pen, in logical pixels and unrounded: what [`wrap_text_styled`] and
+    /// [`cumulative_widths`] add up. Zero when that family has no font.
+    ///
+    /// [`wrap_text_styled`]: Self::wrap_text_styled
+    /// [`cumulative_widths`]: Self::cumulative_widths
+    pub(crate) fn advance(&self, ch: char, size: f32, family: FontFamily, style: FontStyle) -> f32 {
+        self.family_font(family)
+            .map_or(0.0, |font| font.advance(ch, size, style))
+    }
+
     /// Cumulative caret x-offsets for `text` drawn in `family` and `style` at
     /// `size` logical pixels — `out[i]` is the x where the caret sits before the
     /// i-th character, `out[len]` the end of the string. One O(n) pass over the
