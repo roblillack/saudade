@@ -279,7 +279,11 @@ impl MockBackend {
     /// describes around `root`: `config.size`, or else as big as `root`.
     /// Call it once the fonts are in, as an app's own [`App`](crate::App)
     /// would have them.
+    ///
+    /// `root` is [fit](Widget::fit) to what it shows first, as the runtime
+    /// does before its window opens.
     pub fn sized_for(mut self, config: &crate::WindowConfig, root: &mut dyn Widget) -> Self {
+        self.fit(root);
         let size = config.size_for(root);
         self.logical_size = Size::new(size.w.max(1), size.h.max(1));
         self
@@ -470,6 +474,9 @@ impl MockBackend {
         // mirror that here so fractional scales (1.25, 1.5) match.
         let logical_w = (physical.w as f32 / self.scale).round().max(1.0) as i32;
         let logical_h = (physical.h as f32 / self.scale).round().max(1.0) as i32;
+        // Widgets not yet laid out fit what they show first, as in the live
+        // runtime before its window opens.
+        self.fit(root);
         root.layout(Rect::new(0, 0, logical_w, logical_h));
         // A whole frame shows everything as it is now: whatever the widgets'
         // repaint handles asked for is in it, as in the live runtime's first.
@@ -777,6 +784,14 @@ impl MockBackend {
             chrome::paint_window(&mut painter, m, chrome);
         }
         canvas.blit(content, x + m.content.x, y + m.content.y);
+    }
+
+    /// [Fit](Widget::fit) `root` to what it shows, with the backend's fonts
+    /// and theme.
+    fn fit(&self, root: &mut dyn Widget) {
+        let mut nothing: [u32; 0] = [];
+        let painter = Painter::new(&mut nothing, 0, 0, 1.0, 0, 0, self.fonts());
+        crate::widget::fit_tree(root, &painter, &self.theme);
     }
 
     fn fonts(&self) -> FontSet<'_> {

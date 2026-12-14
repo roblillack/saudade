@@ -75,8 +75,9 @@ impl Row {
         self
     }
 
-    /// Add a child as wide as it was built — its bounds' width. With an
-    /// [`Align`] other than `Stretch` it keeps its height too.
+    /// Add a child as wide as it was built — its bounds' width — or as it
+    /// [fits](Widget::fit) what it shows. With an [`Align`] other than
+    /// `Stretch` it keeps its height too.
     // `add` is an intentional builder-style method name, not an arithmetic op.
     #[allow(clippy::should_implement_trait)]
     pub fn add(mut self, widget: impl Widget + 'static) -> Self {
@@ -85,8 +86,11 @@ impl Row {
     }
 
     pub fn push(&mut self, widget: impl Widget + 'static) {
-        let width = widget.bounds().w;
-        self.push_fixed(widget, width);
+        // Laid out again, every child may move.
+        self.redraw.request();
+        self.children
+            .push(Child::new(Box::new(widget), SizeMode::Natural));
+        self.refresh_natural();
     }
 
     /// The size that fits every child at its own size: until the row is laid
@@ -241,6 +245,14 @@ impl Widget for Row {
         }
     }
 
+    /// Take the sizes the children fit to for theirs, until laid out.
+    fn fit(&mut self, _painter: &Painter, _theme: &Theme) {
+        if !self.laid_out {
+            flex::refit(&mut self.children);
+            self.refresh_natural();
+        }
+    }
+
     fn layout(&mut self, bounds: Rect) {
         if bounds != self.bounds {
             self.redraw.request_moved();
@@ -250,7 +262,11 @@ impl Widget for Row {
         self.laid_out = true;
 
         let inner = bounds.inset(self.padding);
-        let modes: Vec<SizeMode> = self.children.iter().map(|c| c.mode).collect();
+        let modes: Vec<SizeMode> = self
+            .children
+            .iter()
+            .map(|c| c.mode.resolve(c.natural.w))
+            .collect();
         let spans = flex::spans(&modes, inner.x, inner.w, self.spacing);
         for (child, (x, w)) in self.children.iter_mut().zip(spans) {
             let (y, h) = flex::across(self.align, inner.y, inner.h, child.natural.h);

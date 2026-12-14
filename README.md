@@ -783,7 +783,10 @@ width)` / `add_fill(widget)` API, laying children left-to-right across the
 Besides those, `add(widget)` gives a child the size it was built with — its
 bounds' height in a column, its width in a row — so a form needs no
 coordinates at all: build its widgets with `Rect::sized(w, h)`, which only
-says how big they are, and let rows and columns place them.
+says how big they are, or with `Label::fit(text)` and `Button::fit(label)`,
+which are as big as what they show — and `TextInput::fit(chars)`,
+`Dropdown::fit()` and `Slider::fit(min, max)`, as tall as a line of text or
+their thumb — and let rows and columns place them.
 `with_spacing(px)` leaves room between neighbours, `with_padding(px)` around
 the edges, and `with_align(Align::Center)` (or `Start` / `End`) keeps each
 child at its own height across a row — its own width across a column —
@@ -802,11 +805,18 @@ let field = |text, input| {
 let root = Column::new()
     .with_padding(12)
     .with_spacing(8)
-    .add(field("Name:", TextInput::new(Rect::sized(120, 22))))
-    .add(field("Surname:", TextInput::new(Rect::sized(120, 22))))
-    .add(Button::new(Rect::sized(80, 26), "OK"));
+    .add(field("Name:", TextInput::fit(16)))
+    .add(field("Surname:", TextInput::fit(16)))
+    .add(Button::fit("OK"));
 App::new(WindowConfig::new("Form"), root).run();
 ```
+
+The text is measured with the fonts and the theme the window paints with, as
+it opens: the runtime hands every widget to `Widget::fit` once, children
+before their parents, so the rows and columns take the sizes their children
+fit to, and the window those. A widget of the app's own can size itself to
+what it shows there, too. (The field labels above stay one width, so the
+fields line up.)
 
 The keyboard focus finds its way through nested rows and columns: clicking a
 field deep inside routes the keys there, and Tab steps through every focusable
@@ -942,6 +952,19 @@ Placed in a `Column` or `Row`, a label adopts its slot and wraps/clips to
 that; placed at an absolute position in a `Container`, it keeps the
 rectangle it was constructed with.
 
+`Label::fit(text)` makes a label as big as its text — the widest line across,
+a line height per line down — for a row or column to place. It is measured
+once, as the window opens, so a label whose text changes is better built as
+big as its longest text. `.with_sunken_frame(true)` sets a label in a sunken frame, the way
+a read-only field shows a value, its text centered up and down:
+
+```rust
+Row::new()
+    .with_spacing(4)
+    .add(Label::fit("Count:"))
+    .add(Label::new(Rect::sized(64, 24), "0").with_sunken_frame(true));
+```
+
 ### `FocusLabel`
 
 A single-line caption that carries a keyboard **mnemonic** and moves focus to
@@ -974,6 +997,17 @@ action.
 Button::new(Rect::new(317, 16, 60, 22), "OK")
     .default(true)
     .on_click(|_, cx| cx.close());
+```
+
+`Button::fit(label)` makes a button as big as its label (and icon) needs, but
+no narrower than a standard button, so a row of OK / Cancel / Help comes out
+in buttons of one width:
+
+```rust
+Row::new()
+    .with_spacing(8)
+    .add(Button::fit("OK").default(true))
+    .add(Button::fit("Cancel"));
 ```
 
 Press behavior matches Windows: pressing inside arms the button,
@@ -1400,7 +1434,7 @@ picks an integer value in an inclusive `[min, max]` range. Unlike `ScrollBar`
 control — use it to dial a number.
 
 ```rust
-let slider = Slider::new(Rect::new(16, 16, 200, 24), 0, 100)
+let slider = Slider::fit(0, 100)       // or ::new(rect, 0, 100) to place it
     .with_value(40)
     .with_step(5)                       // arrow-key increment (default 1)
     .on_change(|_, cx, value| {
@@ -1505,7 +1539,7 @@ but set in the proportional UI font, for names, numbers, search terms —
 anywhere one line is enough.
 
 ```rust
-let celsius = TextInput::new(Rect::new(16, 16, 120, 22))
+let celsius = TextInput::fit(8)         // a line tall, 8 digits wide
     .with_text("0")
     .on_change(|_, cx, text| {
         // fires on every edit made in the field, with the new text
@@ -1822,7 +1856,7 @@ machinery `MenuBar` uses — so the list can extend past the main window's botto
 edge.
 
 ```rust
-let flight_type = Dropdown::new(Rect::new(16, 16, 200, 24))
+let flight_type = Dropdown::fit()       // as wide as its widest item
     .with_items(["one-way flight", "return flight"])
     .with_selected(0)
     .on_change(|_, cx, index| {
@@ -2074,6 +2108,7 @@ pub trait Widget {
     fn focusable(&self) -> bool { false }
     fn set_focused(&mut self, _focused: bool) {}
     fn accepts_accelerators(&self) -> bool { false }
+    fn fit(&mut self, _painter: &Painter, _theme: &Theme) {}
     fn layout(&mut self, _bounds: Rect) {}
     fn popup_request(&self) -> Option<PopupRequest> { None }
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) { /* push popup_request() */ }
@@ -2128,6 +2163,13 @@ pub trait Widget {
   this to show/hide a cursor, commit pending input, etc.
 - `accepts_accelerators` makes the widget receive keyboard events even
   without focus — used by menu bars for Alt+letter combos.
+- `fit` sizes the widget to what it shows, measuring with the painter's
+  fonts and the theme — as `Label::fit`, `Button::fit` and
+  `TextInput::fit` do. The runtime calls it on every widget in the tree once
+  before the window opens, children first (through `for_each_child`), so the
+  rows and columns holding them, and a window that fits its root, take the
+  new sizes; a `Modal` calls it on its content as it is shown. The painter
+  only measures; there's nothing to paint into.
 - `layout` is called by a layout-aware parent (e.g., `Column`) whenever
   the available rect changes. Widgets used in absolutely-positioned
   layouts ignore it; flexible widgets store the new rect and propagate

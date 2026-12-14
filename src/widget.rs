@@ -186,6 +186,22 @@ pub trait Widget {
         false
     }
 
+    /// Size the widget to what it shows, measured with the fonts and the theme
+    /// it is painted with: a [`Label::fit`](crate::Label::fit) to its text, a
+    /// [`Button::fit`](crate::Button::fit) to its label.
+    ///
+    /// The runtime calls it on every widget in the tree — reaching them
+    /// through [`for_each_child`](Self::for_each_child), children before the
+    /// widget holding them, so a [`Row`](crate::Row) or
+    /// [`Column`](crate::Column) takes its children's new sizes — before the
+    /// window opens, so a window [as big as its root](crate::WindowConfig::new)
+    /// is as big as what the root shows. A widget added to the tree later isn't
+    /// fit, but for the content of a [`Modal`](crate::Modal), which is fit as
+    /// it is shown. Only measure here, the painter has nothing to paint into.
+    ///
+    /// Default: nothing.
+    fn fit(&mut self, _painter: &Painter, _theme: &Theme) {}
+
     /// Position the widget inside the rectangle the parent has allocated.
     ///
     /// Layout containers (`Column`, etc.) call this to tell each child where
@@ -383,4 +399,42 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn wants_ticks(&self) -> bool {
         self.borrow().wants_ticks()
     }
+}
+
+/// [Fit](Widget::fit) `widget` and everything in it, children first.
+pub(crate) fn fit_tree(widget: &mut dyn Widget, painter: &Painter, theme: &Theme) {
+    widget.for_each_child(&mut |child| fit_tree(child, painter, theme));
+    widget.fit(painter, theme);
+}
+
+thread_local! {
+    /// The theme the app fits its widgets with: see [`set_fit_theme`].
+    static FIT_THEME: RefCell<Option<Theme>> = const { RefCell::new(None) };
+}
+
+/// Fit widgets with `theme` from now on — the app's light theme, which it fits
+/// its root with — wherever they are fit after the window opens: in a
+/// [`Modal`](crate::Modal) shown later.
+pub(crate) fn set_fit_theme(theme: Theme) {
+    FIT_THEME.set(Some(theme));
+}
+
+/// [Fit](Widget::fit) `widget` and everything in it with the fonts every
+/// window paints with, and the theme the app fits with (the default theme
+/// before an app runs).
+pub(crate) fn fit_with_system_fonts(widget: &mut dyn Widget) {
+    use crate::font::{Font, FontFamily, FontSet};
+    let [sans, serif, mono] =
+        [FontFamily::Sans, FontFamily::Serif, FontFamily::Mono].map(Font::system);
+    let fonts = FontSet {
+        sans: sans.as_deref(),
+        serif: serif.as_deref(),
+        mono: mono.as_deref(),
+    };
+    let mut nothing: [u32; 0] = [];
+    let painter = Painter::new(&mut nothing, 0, 0, 1.0, 0, 0, fonts);
+    let theme = FIT_THEME
+        .with_borrow(|theme| theme.clone())
+        .unwrap_or_default();
+    fit_tree(widget, &painter, &theme);
 }

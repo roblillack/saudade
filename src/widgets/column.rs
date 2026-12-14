@@ -93,8 +93,9 @@ impl Column {
         self
     }
 
-    /// Add a child as tall as it was built — its bounds' height. With an
-    /// [`Align`] other than `Stretch` it keeps its width too.
+    /// Add a child as tall as it was built — its bounds' height — or as it
+    /// [fits](Widget::fit) what it shows. With an [`Align`] other than
+    /// `Stretch` it keeps its width too.
     // `add` is an intentional builder-style method name, not an arithmetic op.
     #[allow(clippy::should_implement_trait)]
     pub fn add(mut self, widget: impl Widget + 'static) -> Self {
@@ -103,8 +104,11 @@ impl Column {
     }
 
     pub fn push(&mut self, widget: impl Widget + 'static) {
-        let height = widget.bounds().h;
-        self.push_fixed(widget, height);
+        // Laid out again, every child may move.
+        self.redraw.request();
+        self.children
+            .push(Child::new(Box::new(widget), SizeMode::Natural));
+        self.refresh_natural();
     }
 
     /// The size that fits every child at its own size: until the column is
@@ -348,6 +352,14 @@ impl Widget for Column {
         }
     }
 
+    /// Take the sizes the children fit to for theirs, until laid out.
+    fn fit(&mut self, _painter: &Painter, _theme: &Theme) {
+        if !self.laid_out {
+            flex::refit(&mut self.children);
+            self.refresh_natural();
+        }
+    }
+
     fn layout(&mut self, bounds: Rect) {
         if bounds != self.bounds {
             self.redraw.request_moved();
@@ -357,7 +369,11 @@ impl Widget for Column {
         self.laid_out = true;
 
         let inner = bounds.inset(self.padding);
-        let modes: Vec<SizeMode> = self.children.iter().map(|c| c.mode).collect();
+        let modes: Vec<SizeMode> = self
+            .children
+            .iter()
+            .map(|c| c.mode.resolve(c.natural.h))
+            .collect();
         let spans = flex::spans(&modes, inner.y, inner.h, self.spacing);
         for (child, (y, h)) in self.children.iter_mut().zip(spans) {
             let (x, w) = flex::across(self.align, inner.x, inner.w, child.natural.w);

@@ -164,7 +164,7 @@ impl NumberInput {
         if value.is_nan() {
             return;
         }
-        self.value = self.fit(value);
+        self.value = self.round_and_clamp(value);
         self.show_value();
     }
 
@@ -243,7 +243,7 @@ impl NumberInput {
     }
 
     /// `value` rounded to the precision and clamped to the range.
-    fn fit(&self, value: f64) -> f64 {
+    fn round_and_clamp(&self, value: f64) -> f64 {
         let scale = 10f64.powi(self.precision as i32);
         let scaled = (value * scale).round();
         // A value too large to scale has no decimals left to round anyway.
@@ -321,7 +321,7 @@ impl NumberInput {
             at = nearest;
         }
         let from = if steps > 0 { at.floor() } else { at.ceil() };
-        let target = |n: f64| self.fit((from + n) * self.step);
+        let target = |n: f64| self.round_and_clamp((from + n) * self.step);
         let mut value = target(f64::from(steps));
         // A step finer than the precision can round straight back onto the
         // value it left; go one further then, so the arrows never stall.
@@ -350,7 +350,7 @@ impl NumberInput {
         }
         // "", "-" and "." don't read as a number yet, and leave the value be.
         if let Ok(value) = text.parse::<f64>() {
-            let value = self.fit(value);
+            let value = self.round_and_clamp(value);
             self.change_to(value, ctx);
         }
     }
