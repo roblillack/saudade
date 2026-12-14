@@ -1551,9 +1551,10 @@ let text: String = celsius.text();
 
 `on_change` fires for typing, Backspace / Delete, and cut / paste from the
 keyboard, but never for `set_text` — so two fields that update each other
-(Celsius ↔ Fahrenheit in the `temperature` example) don't loop. Use
-`set_on_change` to wire the handlers once both fields exist. `set_text`
-drops any newlines.
+(Celsius ↔ Fahrenheit in the `temperature` example) don't loop. `set_text`
+drops any newlines, and leaves the field alone — caret and selection
+included — when the text is what it shows already, so a field can pull its
+text from a model with `update_with` (as the `temperature` example's do).
 
 Editing works like the editor's, minus the vertical moves:
 

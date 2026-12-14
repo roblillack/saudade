@@ -5,16 +5,13 @@
 //! Adjusting S takes effect immediately. When e ≥ d the timer stops (G full);
 //! raising d above e starts it ticking again. R resets e to zero."
 //!
-//! Pieces:
-//! * G  → [`ProgressBar`] (the gauge), filled to `e / d`.
-//! * S  → [`Slider`] over `0..=30` seconds; its `on_change` re-fills G live.
-//! * R  → [`Button`] that zeroes `e`.
-//! * the clock → a [`Timer`] that advances `e` by the time that really passed,
-//!   stops itself once `e` reaches `d`, and is started again by S and R.
-//!
-//! Everything that more than one of those needs to touch (`e`, `d`, the gauge,
-//! the elapsed label, the timer) lives behind a shared cell. Nobody asks for a
-//! repaint: the gauge's and the labels' setters repaint them.
+//! The model is a [`Clock`]: `e` and `d`. Only three things change it — the
+//! [`Timer`] advancing `e` by the time that really passed, S setting `d`, R
+//! zeroing `e` — and everything else shows it, pulling what it shows with
+//! [`update_with`](WidgetExt::update_with) whenever the clock changes: the
+//! [`ProgressBar`] G filled to `e / d`, the two labels, and the timer itself,
+//! which runs while the clock has time left to run. Nobody asks for a repaint:
+//! the gauge's and the labels' setters repaint them.
 
 use std::time::Duration;
 
@@ -27,6 +24,28 @@ use saudade::{
 const MAX_SECONDS: i32 = 30;
 const DEFAULT_SECONDS: i32 = 15;
 
+/// How long the clock has run, and how long it is to run, in seconds.
+#[derive(Clone, Copy)]
+struct Clock {
+    elapsed: f64,
+    duration: f64,
+}
+
+impl Clock {
+    /// How much of the duration has passed, from 0 to 1.
+    fn fraction(self) -> f32 {
+        if self.duration > 0.0 {
+            (self.elapsed / self.duration).min(1.0) as f32
+        } else {
+            1.0
+        }
+    }
+
+    fn is_done(self) -> bool {
+        self.elapsed >= self.duration
+    }
+}
+
 fn main() {
     let (config, root) = window();
     App::new(config, root).run();
@@ -35,69 +54,53 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    // Elapsed time and duration, in seconds.
-    let elapsed = shared(0.0f64);
-    let duration = shared(DEFAULT_SECONDS as f64);
-    // The gauge sets how wide the window is; everything else is stretched
-    // across it.
-    let gauge = ProgressBar::new(Rect::sized(268, 16)).shared();
-    let elapsed_label = Label::fit("0.0 s").shared();
-    let duration_label = Label::fit(format!("{DEFAULT_SECONDS} s")).shared();
-
-    // Show `e` against `d`: fill the gauge, write the label.
-    let show = clone!(elapsed, duration, gauge, elapsed_label, move || {
-        let (e, d) = (elapsed.get(), duration.get());
-        let frac = if d > 0.0 { (e / d).min(1.0) } else { 1.0 };
-        gauge.update(move |g| g.set_fraction(frac as f32));
-        elapsed_label.update(move |l| l.set_text(format!("{e:.1} s")));
+    let clock = shared(Clock {
+        elapsed: 0.0,
+        duration: DEFAULT_SECONDS as f64,
     });
 
+    // The gauge sets how wide the window is; everything else is stretched
+    // across it.
+    let gauge = ProgressBar::new(Rect::sized(268, 16))
+        .update_with(clone!(clock, move |g, _| g.set_fraction(clock.get().fraction())));
+    let elapsed = Label::fit("0.0 s").update_with(clone!(clock, move |l, _| {
+        l.set_text(format!("{:.1} s", clock.get().elapsed))
+    }));
+    let duration = Label::fit(format!("{DEFAULT_SECONDS} s"))
+        .update_with(clone!(clock, move |l, _| l
+            .set_text(format!("{} s", clock.get().duration))));
+
+    // Stops itself once the clock is done, and starts again once the slider
+    // or Reset give it time to run.
     let timer = Timer::new(Duration::from_millis(50))
-        .on_tick(clone!(elapsed, duration, show, move |timer, _, dt| {
-            let d = duration.get();
-            let e = (elapsed.get() + dt.as_secs_f64()).min(d);
-            elapsed.set(e);
-            if e >= d {
+        .on_tick(clone!(clock, move |timer, _, dt| {
+            clock.update(move |c| c.elapsed = (c.elapsed + dt.as_secs_f64()).min(c.duration));
+            if clock.get().is_done() {
                 timer.stop();
             }
-            show();
         }))
-        .shared();
+        .update_with(clone!(clock, move |timer, _| {
+            if !clock.get().is_done() {
+                timer.start();
+            }
+        }));
 
-    // The gauge follows the duration immediately, even while the timer is
-    // stopped; a duration past `e` starts it again.
     let slider = Slider::fit(0, MAX_SECONDS)
         .with_value(DEFAULT_SECONDS)
-        .on_change(clone!(
-            elapsed,
-            duration,
-            duration_label,
-            timer,
-            show,
-            move |_, _, d| {
-                duration.set(d as f64);
-                duration_label.update(move |l| l.set_text(format!("{d} s")));
-                if elapsed.get() < d as f64 {
-                    timer.update(Timer::start);
-                }
-                show();
-            }
-        ));
-
-    let reset = Button::fit("Reset").on_click(clone!(elapsed, timer, show, move |_, _| {
-        elapsed.set(0.0);
-        timer.update(Timer::start);
-        show();
-    }));
+        .on_change(clone!(clock, move |_, _, d| {
+            clock.update(move |c| c.duration = d as f64)
+        }));
+    let reset =
+        Button::fit("Reset").on_click(clone!(clock, move |_, _| clock.update(|c| c.elapsed = 0.0)));
 
     // Each value beside what it is, over the gauge or slider showing it; the
     // timer takes no room beside the button that starts it again.
     let root = Column::new()
         .with_padding(16)
         .with_spacing(8)
-        .add(caption("Elapsed time:", elapsed_label.clone()))
-        .add(gauge.clone())
-        .add(caption("Duration:", duration_label.clone()))
+        .add(caption("Elapsed time:", elapsed))
+        .add(gauge)
+        .add(caption("Duration:", duration))
         .add(slider)
         .add(Row::new().add_fill(reset).add(timer));
 
