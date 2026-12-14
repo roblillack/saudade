@@ -154,7 +154,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         }));
 
     let ok = Button::new(Rect::new(320, 184, 60, 24), "OK")
-        .default(true)
+        .with_default(true)
         .on_click(clone!(setup, move |_, cx| {
             setup.with(print_settings);
             cx.close();

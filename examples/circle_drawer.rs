@@ -329,7 +329,7 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
             });
         }));
     let ok = Button::fit("OK")
-        .default(true)
+        .with_default(true)
         .on_click(|_, cx| cx.request_dismiss());
     // Each as big as it fits, in the middle of the column.
     let body = Column::new()

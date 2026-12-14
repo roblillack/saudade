@@ -53,7 +53,7 @@ impl Checkbox {
         }
     }
 
-    pub fn checked(mut self, checked: bool) -> Self {
+    pub fn with_checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
     }

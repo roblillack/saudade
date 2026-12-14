@@ -13,7 +13,7 @@
 //! styled stacking window manager saudade is usually paired with): a teal
 //! desktop, a soft drop shadow, a navy active title bar, light-gray beveled
 //! window controls, and a black multi-layer border. Windows are drawn in their
-//! *active* (focused) state unless [`WindowChrome::inactive`] says otherwise.
+//! *active* (focused) state unless [`WindowChrome::with_active`] says otherwise.
 //!
 //! The caller picks one of three frame styles via [`WindowFrame`], mirroring
 //! the three Canoe paints for a window:
@@ -215,15 +215,6 @@ impl WindowChrome {
         Self::new(title, WindowFrame::Dialog)
     }
 
-    /// Draw the window *inactive*, as one without the focus: black title text
-    /// on a white bar, and a drop shadow half the size. For a screenshot of
-    /// several windows on a [`Desktop`](crate::mock::Desktop), where only one
-    /// of them can be the active window.
-    pub fn inactive(mut self) -> Self {
-        self.active = false;
-        self
-    }
-
     /// Override the teal desktop backdrop.
     pub fn with_desktop_background(mut self, color: Color) -> Self {
         self.desktop_background = color;
@@ -237,10 +228,12 @@ impl WindowChrome {
         self
     }
 
-    /// Draw the window active or not — [`Self::inactive`], for a window whose
-    /// focus comes and goes.
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
-    pub(crate) fn with_active(mut self, active: bool) -> Self {
+    /// Draw the window active, as it is by default, or *inactive*, as one
+    /// without the focus: black title text on a white bar, and a drop shadow
+    /// half the size. For a screenshot of several windows on a
+    /// [`Desktop`](crate::mock::Desktop), where only one of them can be the
+    /// active window, or for a window whose focus comes and goes.
+    pub fn with_active(mut self, active: bool) -> Self {
         self.active = active;
         self
     }

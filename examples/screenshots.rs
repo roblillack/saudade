@@ -385,7 +385,7 @@ impl<W: Widget> Shot<W> {
     /// Place the window on `desktop`, inactive, its frame's top-left corner at
     /// `at`. A dialog it has open stays off the desktop until placed itself.
     fn place_inactive(&mut self, desktop: &mut Desktop, at: Point) {
-        let chrome = self.chrome().inactive();
+        let chrome = self.chrome().with_active(false);
         self.backend
             .place_window(desktop, at, &mut self.root, &chrome);
     }

@@ -378,7 +378,7 @@ impl App {
     /// widgets don't, turns this on to keep showing everything its handlers
     /// change. `SAUDADE_CHECK_DAMAGE=1` reports the repaints it would miss
     /// without. Default: off.
-    pub fn repaint_after_handlers(mut self, on: bool) -> Self {
+    pub fn with_repaint_after_handlers(mut self, on: bool) -> Self {
         self.repaint_after_handlers = on;
         self
     }

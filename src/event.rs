@@ -698,7 +698,7 @@ impl EventCtx {
     ///
     /// The built-in widgets call this around every handler they run. It
     /// changes nothing unless the app asked for
-    /// [`App::repaint_after_handlers`](crate::App::repaint_after_handlers),
+    /// [`App::with_repaint_after_handlers`](crate::App::with_repaint_after_handlers),
     /// which repaints the whole window after it, as saudade always did before
     /// widgets could ask for less. A widget of your own that runs handlers can
     /// call it too.

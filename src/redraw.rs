@@ -278,7 +278,7 @@ impl Redraw {
 pub(crate) struct WindowRedraw {
     root: Rc<Node>,
     linked: Cell<bool>,
-    /// See [`App::repaint_after_handlers`](crate::App::repaint_after_handlers).
+    /// See [`App::with_repaint_after_handlers`](crate::App::with_repaint_after_handlers).
     repaint_after_handlers: bool,
 }
 

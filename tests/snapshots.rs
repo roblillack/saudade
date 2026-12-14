@@ -73,7 +73,7 @@ fn button_default() {
         Box::new(
             Container::new(120, 40)
                 .with_background(Color::LIGHT_GRAY)
-                .add(Button::new(Rect::new(20, 8, 80, 24), "OK").default(true)),
+                .add(Button::new(Rect::new(20, 8, 80, 24), "OK").with_default(true)),
         )
     });
 }
@@ -1135,7 +1135,9 @@ fn checkbox_checked() {
         Box::new(
             Container::new(200, 28)
                 .with_background(Color::LIGHT_GRAY)
-                .add(Checkbox::new(Rect::new(8, 6, 184, 16), "Add to favorites").checked(true)),
+                .add(
+                    Checkbox::new(Rect::new(8, 6, 184, 16), "Add to favorites").with_checked(true),
+                ),
         )
     });
 }
@@ -1143,7 +1145,7 @@ fn checkbox_checked() {
 #[test]
 fn checkbox_focused() {
     snapshot_at_all_scales("checkbox_focused", 200, 28, || {
-        let mut cb = Checkbox::new(Rect::new(8, 6, 184, 16), "Tab landed here").checked(true);
+        let mut cb = Checkbox::new(Rect::new(8, 6, 184, 16), "Tab landed here").with_checked(true);
         cb.set_focused(true);
         Box::new(
             Container::new(200, 28)
@@ -1174,7 +1176,7 @@ fn checkbox_disabled_checked() {
                 .with_background(Color::LIGHT_GRAY)
                 .add(
                     Checkbox::new(Rect::new(8, 6, 184, 16), "Locked on")
-                        .checked(true)
+                        .with_checked(true)
                         .with_enabled(false),
                 ),
         )
@@ -1396,7 +1398,7 @@ fn composite_about_box() {
                     Rect::new(16, 76, 228, 16),
                     "(c) Nobody in particular",
                 ))
-                .add(Button::new(Rect::new(90, 104, 80, 24), "OK").default(true)),
+                .add(Button::new(Rect::new(90, 104, 80, 24), "OK").with_default(true)),
         )
     });
 }
@@ -1572,7 +1574,7 @@ fn default_button_fires_on_enter_from_any_focus() {
             f.borrow_mut().push(label.to_string());
         });
         if default {
-            b = b.default(true);
+            b = b.with_default(true);
         }
         b
     };
@@ -1765,7 +1767,7 @@ fn open_dropdown_blocks_default_button_enter() {
         move |_, _cx, idx| changes.borrow_mut().push(idx)
     });
     let book = Button::new(Rect::new(10, 50, 80, 24), "Book")
-        .default(true)
+        .with_default(true)
         .on_click({
             let booked = booked.clone();
             move |_, _cx| *booked.borrow_mut() += 1
@@ -1884,7 +1886,7 @@ fn chrome_content() -> Box<dyn Widget> {
         Container::new(200, 96)
             .with_background(Color::WHITE)
             .add(Label::new(Rect::new(16, 16, 168, 16), "Document ready."))
-            .add(Button::new(Rect::new(60, 56, 80, 24), "OK").default(true)),
+            .add(Button::new(Rect::new(60, 56, 80, 24), "OK").with_default(true)),
     )
 }
 
@@ -1945,10 +1947,10 @@ fn dark_theme_panel() {
                 .add(Label::new(Rect::new(16, 12, 50, 16), "Name:"))
                 .add(TextInput::new(Rect::new(70, 8, 154, 22)).with_text("Ada"))
                 .add(list)
-                .add(Checkbox::new(Rect::new(148, 42, 80, 16), "Crisp").checked(true))
+                .add(Checkbox::new(Rect::new(148, 42, 80, 16), "Crisp").with_checked(true))
                 .add(Checkbox::new(Rect::new(148, 62, 80, 16), "Off").with_enabled(false))
                 .add(ProgressBar::new(Rect::new(148, 84, 76, 16)).with_fraction(0.5))
-                .add(Button::new(Rect::new(16, 114, 96, 24), "OK").default(true))
+                .add(Button::new(Rect::new(16, 114, 96, 24), "OK").with_default(true))
                 .add(Button::new(Rect::new(128, 114, 96, 24), "Cancel").with_enabled(false)),
         )
     });

@@ -20,7 +20,7 @@
 //!     .add(Label::new(Rect::new(10, 10, 180, 16), "Hello, world!"))
 //!     .add(
 //!         Button::new(Rect::new(60, 40, 80, 24), "OK")
-//!             .default(true)
+//!             .with_default(true)
 //!             .on_click(|_, cx| cx.close()),
 //!     );
 //!

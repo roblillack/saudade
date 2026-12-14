@@ -139,7 +139,7 @@ impl MockBackend {
     }
 
     /// Repaint everything after any handler a widget runs, as
-    /// [`App::repaint_after_handlers`](crate::App::repaint_after_handlers)
+    /// [`App::with_repaint_after_handlers`](crate::App::with_repaint_after_handlers)
     /// does for a live window. Off by default.
     pub fn with_repaint_after_handlers(mut self, on: bool) -> Self {
         self.redraw.set_repaint_after_handlers(on);
@@ -644,7 +644,7 @@ impl MockBackend {
     /// popup/dialog pass.
     ///
     /// The window is drawn *active* (focused) unless the chrome is
-    /// [inactive](WindowChrome::inactive). [`WindowChrome`] picks the title and
+    /// [inactive](WindowChrome::with_active). [`WindowChrome`] picks the title and
     /// the frame style — [`WindowFrame::Resizable`], [`WindowFrame::Fixed`], or
     /// [`WindowFrame::Dialog`] — which differ in their window controls and
     /// border, matching Canoe's three window paints.
@@ -820,7 +820,7 @@ impl MockBackend {
 ///     &mut desktop,
 ///     Point::new(20, 20),
 ///     &mut editor,
-///     &WindowChrome::resizable("Editor").inactive(),
+///     &WindowChrome::resizable("Editor").with_active(false),
 /// );
 /// MockBackend::new(160, 80).with_scale(2.0).place_window(
 ///     &mut desktop,
@@ -1065,7 +1065,7 @@ mod tests {
             backend.render_framed(&mut Container::new(120, 30), &WindowChrome::fixed("App"));
         let inactive = backend.render_framed(
             &mut Container::new(120, 30),
-            &WindowChrome::fixed("App").inactive(),
+            &WindowChrome::fixed("App").with_active(false),
         );
         assert!(count(&active, Color::NAVY) > 0);
         assert_eq!(count(&inactive, Color::NAVY), 0);
@@ -1117,7 +1117,7 @@ mod tests {
         let place = |dialog: crate::Dialog| {
             let mut root = crate::Column::new().add_overlay(dialog);
             let mut desktop = Desktop::new(300, 250, 1.0);
-            let chrome = WindowChrome::fixed("App").inactive();
+            let chrome = WindowChrome::fixed("App").with_active(false);
             backend.place_window(&mut desktop, Point::new(10, 10), &mut root, &chrome);
             let parent = desktop.snapshot().pixels().to_vec();
             let placed = backend.place_dialog(&mut desktop, Point::new(60, 60), &mut root);

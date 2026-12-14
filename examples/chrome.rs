@@ -61,7 +61,7 @@ pub fn about_box() -> impl Widget {
             Rect::new(28, 42, W - 56, 16),
             "Version 1.0 — © 1992",
         ))
-        .add(Button::new(Rect::new((W - 80) / 2, 80, 80, 26), "OK").default(true))
+        .add(Button::new(Rect::new((W - 80) / 2, 80, 80, 26), "OK").with_default(true))
 }
 
 /// The about box's gray ground: the theme's button face, rather than a fixed

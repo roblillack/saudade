@@ -611,8 +611,8 @@ fn build_sample() -> Vec<Box<dyn Widget>> {
                 ])
                 .with_selected(1),
         ),
-        Box::new(Checkbox::new(Rect::new(10, 128, 114, 14), "Crisp").checked(true)),
-        Box::new(Button::new(Rect::new(10, 150, 50, 22), "OK").default(true)),
+        Box::new(Checkbox::new(Rect::new(10, 128, 114, 14), "Crisp").with_checked(true)),
+        Box::new(Button::new(Rect::new(10, 150, 50, 22), "OK").with_default(true)),
         Box::new(Button::new(Rect::new(66, 150, 56, 22), "Cancel")),
         Box::new(focused),
         Box::new(ProgressBar::new(Rect::new(10, 206, 114, 10)).with_fraction(0.66)),

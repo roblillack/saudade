@@ -91,7 +91,7 @@ impl Button {
     /// # use saudade::*;
     /// let buttons = Row::new()
     ///     .with_spacing(8)
-    ///     .add(Button::fit("OK").default(true))
+    ///     .add(Button::fit("OK").with_default(true))
     ///     .add(Button::fit("Cancel"));
     /// ```
     pub fn fit(label: impl Into<String>) -> Self {
@@ -101,7 +101,7 @@ impl Button {
         }
     }
 
-    pub fn default(mut self, default: bool) -> Self {
+    pub fn with_default(mut self, default: bool) -> Self {
         self.default = default;
         self
     }
@@ -146,7 +146,7 @@ impl Button {
     }
 
     /// Whether this is the window's default button, which Enter presses
-    /// wherever the focus is — see [`default`](Self::default).
+    /// wherever the focus is — see [`with_default`](Self::with_default).
     pub fn is_default(&self) -> bool {
         self.default
     }
@@ -510,7 +510,7 @@ mod tests {
         // also be consumed — otherwise, hosted in a `Container` next to a
         // focused sibling, the held key would leak through and arm that one too
         // (the "both buttons depressed" bug).
-        let mut button = Button::new(Rect::new(0, 0, 70, 26), "OK").default(true);
+        let mut button = Button::new(Rect::new(0, 0, 70, 26), "OK").with_default(true);
 
         let mut ctx = EventCtx::new();
         button.event(&enter(), &mut ctx);
