@@ -15,9 +15,10 @@
 //! last significant change. The redo button will reverse the latest undo until
 //! more recent changes have been made."
 //!
-//! This is the example that exercises custom canvas painting (the circles are
+//! This is the example that exercises custom painting — a [`Canvas`] showing a
+//! [`Drawing`] of the app's own, the circles, which are
 //! [`Painter::stroke_ellipse`] outlines, the selected one filled with
-//! [`Painter::fill_ellipse`]), pointer-driven *hover* selection, an undo/redo
+//! [`Painter::fill_ellipse`] — pointer-driven *hover* selection, an undo/redo
 //! history, and a real modal dialog.
 //!
 //! The "another frame with a slider" is a genuine modal dialog ([`Modal`]): a
@@ -32,9 +33,9 @@
 //! own.
 
 use saudade::{
-    Align, App, Button, Color, Column, Event, EventCtx, Label, MenuItem, Modal, MouseButton,
-    Painter, Point, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig, clone,
-    shared,
+    Align, App, Button, Canvas, Color, Column, Drawing, Event, EventCtx, Label, MenuItem, Modal,
+    MouseButton, Painter, Point, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig,
+    clone, shared,
 };
 
 const W: i32 = 480;
@@ -102,10 +103,25 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     // The undo and redo buttons and the dialog change the circles the canvas
     // shows, so it is repainted once they do; what it changes itself, it
     // repaints in `event`.
-    let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone())
-        .with_context_menu(Canvas::menu_at)
-        .on_close(Canvas::menu_closed)
-        .repaint_on_change();
+    let canvas = Canvas::new(Circles {
+        doc: doc.clone(),
+        adjust: adjust.clone(),
+        modal: modal.clone(),
+        pointer: None,
+        menu_target: None,
+    })
+    .with_sunken_frame(true)
+    .with_context_menu(|canvas, _, pos| {
+        let menu = canvas.menu_at(pos);
+        canvas.repaint();
+        menu
+    })
+    .on_close(|canvas, _| {
+        // Stop drawing the menu's circle gray.
+        canvas.menu_target = None;
+        canvas.repaint();
+    })
+    .repaint_on_change();
 
     // The canvas sits in the root column itself, not in a container beside the
     // buttons: its context menu reads the keyboard as an accelerator, and a
@@ -255,14 +271,14 @@ fn highlighted(
 }
 
 // ============================================================================
-// Canvas — the interactive drawing surface. Its right-click menu comes from
-// `with_context_menu`, the diameter editor from a separate `Modal`.
+// Circles — what the canvas draws, and how it answers the pointer. Its
+// right-click menu comes from `with_context_menu`, the diameter editor from a
+// separate `Modal`.
 // ============================================================================
 
-struct Canvas {
-    /// Where the column put the drawing surface, in window coordinates. Circle
-    /// centers are stored in the same space and clipped to it when painted.
-    rect: Rect,
+/// The circles on the canvas. Their centers are in window coordinates, the
+/// space the canvas is laid out and gets the pointer in.
+struct Circles {
     doc: SharedDoc,
     adjust: SharedAdjust,
     modal: SharedModalHandle,
@@ -272,36 +288,18 @@ struct Canvas {
     menu_target: Option<usize>,
 }
 
-impl Canvas {
-    fn new(doc: SharedDoc, adjust: SharedAdjust, modal: SharedModalHandle) -> Self {
-        Self {
-            rect: Rect::sized(0, 0),
-            doc,
-            adjust,
-            modal,
-            pointer: None,
-            menu_target: None,
-        }
-    }
-
+impl Circles {
     /// The right-click menu for a press at `pos`: one on the circle there, if
     /// there is one. The single item captures clones of the shared state, so
     /// picking it needs nothing from the canvas — which is all a menu callback
     /// could reach anyway.
-    fn menu_at(&mut self, ctx: &mut EventCtx, pos: Point) -> Option<Vec<MenuItem>> {
+    fn menu_at(&mut self, pos: Point) -> Option<Vec<MenuItem>> {
         let target = self.doc.with(|d| pick(d.circles(), Some(pos)))?;
         self.menu_target = Some(target);
-        ctx.request_paint_rect(self.rect);
         let (doc, adjust, modal) = (self.doc.clone(), self.adjust.clone(), self.modal.clone());
         Some(vec![MenuItem::action("&Adjust diameter..", move |_| {
             open_dialog(&doc, &adjust, &modal, target)
         })])
-    }
-
-    /// The menu closed: stop drawing its circle gray.
-    fn menu_closed(&mut self, ctx: &mut EventCtx) {
-        self.menu_target = None;
-        ctx.request_paint_rect(self.rect);
     }
 }
 
@@ -343,22 +341,8 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
     modal.update(move |m| m.show("Adjust diameter", body));
 }
 
-impl Widget for Canvas {
-    fn bounds(&self) -> Rect {
-        self.rect
-    }
-
-    fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
-    }
-
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        let c = self.rect;
-        painter.fill_rect(c, theme.background);
-        painter.sunken_bevel(c, theme.highlight, theme.shadow);
-        painter.stroke_rect(c, theme.border);
-
-        let saved = painter.push_clip(c.inset(1));
+impl Drawing for Circles {
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme, _area: Rect) {
         let adjust = self.adjust.get();
         self.doc.with(|doc| {
             let circles = doc.circles();
@@ -372,10 +356,9 @@ impl Widget for Canvas {
                 painter.stroke_ellipse(rect, 1.0, theme.text);
             }
         });
-        painter.restore_clip(saved);
     }
 
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx, area: Rect) {
         match *event {
             Event::PointerMove { pos } => {
                 // Only repaint when the hovered circle actually changes.
@@ -383,13 +366,13 @@ impl Widget for Canvas {
                 self.pointer = Some(pos);
                 let after = self.doc.with(|d| pick(d.circles(), self.pointer));
                 if before != after {
-                    ctx.request_paint();
+                    ctx.request_paint_rect(area);
                 }
             }
             Event::PointerLeave => {
                 if self.pointer.is_some() {
                     self.pointer = None;
-                    ctx.request_paint();
+                    ctx.request_paint_rect(area);
                 }
             }
             Event::PointerDown {
@@ -399,7 +382,7 @@ impl Widget for Canvas {
             } => {
                 self.pointer = Some(pos);
                 self.doc.update(move |d| d.add_circle(pos.x, pos.y));
-                ctx.request_paint();
+                ctx.request_paint_rect(area);
             }
             _ => {}
         }

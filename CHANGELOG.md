@@ -15,6 +15,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `Label::from(closure)`, a label showing what the closure returns, and
   showing it anew once a `Shared` value the closure read has changed: the
   short way to say `Label::fit(…).update_with(…)`. (#143)
+- `Canvas`, a widget the app draws: a `Drawing` of its own — a closure that
+  paints, or a type with `paint` and `event` — in the rectangle a row or
+  column gives it, optionally in a sunken frame, clipped to it. The circle
+  drawer draws its circles on one. (#143)
 - `WidgetExt::with_context_menu`, which gives any widget a right-click
   menu: on a right-press inside it, a closure says what the menu holds there,
   and the menu takes the pointer and the keyboard until it closes, without

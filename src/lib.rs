@@ -117,9 +117,9 @@ pub use waker::Waker;
 pub use widget::{PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, WidgetExt};
 pub use widgets::{
-    Align, Bevel, Button, ButtonGroup, Checkbox, Column, Container, ContextMenu, Dialog,
-    DialogIcon, Dropdown, FileDialog, FileFilter, FocusLabel, GroupButton, Image, Label, List,
-    ListIcon, ListItem, Menu, MenuBar, MenuItem, MenuRole, Modal, NumberInput, Orientation,
+    Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
+    DialogIcon, Drawing, Dropdown, FileDialog, FileFilter, FocusLabel, GroupButton, Image, Label,
+    List, ListIcon, ListItem, Menu, MenuBar, MenuItem, MenuRole, Modal, NumberInput, Orientation,
     ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar, Slider, SpinButton, TextEditor, TextInput,
     Timer, WithContextMenu,
 };
