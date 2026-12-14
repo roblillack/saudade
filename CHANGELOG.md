@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `WidgetExt::repaint_on_change`, which repaints a widget once a `Shared`
+  value it read while it painted has changed — for a widget of the app's own
+  that paints a model other widgets change. It wraps the widget in a
+  `Repainting`. (#140)
 - `Label::fit(text)` and `Button::fit(label)`, as big as what they show,
   measured with the fonts and the theme the window paints with as it opens;
   `Label::with_sunken_frame`, a label in a sunken frame, the way a read-only

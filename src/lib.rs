@@ -115,7 +115,7 @@ pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use theme::Theme;
 pub use waker::Waker;
 pub use widget::{PopupKind, PopupRequest, Widget};
-pub use widget_ext::{Updating, WidgetExt};
+pub use widget_ext::{Repainting, Updating, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Checkbox, Column, Container, ContextMenu, Dialog,
     DialogIcon, Dropdown, FileDialog, FileFilter, FocusLabel, GroupButton, Image, Label, List,

@@ -3,8 +3,10 @@
 use crate::decorator::Decorator;
 use crate::event::{Event, EventCtx};
 use crate::geometry::Rect;
+use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::shared::{Reads, Shared, shared, track};
+use crate::theme::Theme;
 use crate::widget::Widget;
 
 /// Methods every widget has, on top of [`Widget`]'s hooks.
@@ -51,9 +53,97 @@ pub trait WidgetExt: Widget + Sized + 'static {
             touched: true,
         }
     }
+
+    /// Repaint the widget once a [`Shared`] value it read while it painted
+    /// has changed — by a handler anywhere in the tree, a menu item, a timer
+    /// — for a widget of the app's own that paints a model other widgets
+    /// change:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// struct Dots(Shared<Vec<Point>>);
+    ///
+    /// impl Widget for Dots {
+    ///     fn bounds(&self) -> Rect {
+    ///         Rect::new(0, 0, 200, 100)
+    ///     }
+    ///     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+    ///         for p in self.0.get() {
+    ///             painter.fill_rect(Rect::new(p.x - 1, p.y - 1, 3, 3), theme.text);
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// let dots = shared(Vec::new());
+    /// let add = Button::new(Rect::new(0, 104, 80, 24), "Add")
+    ///     .on_click(clone!(dots, move |_, _| dots.update(|d| d.push(Point::new(10, 10)))));
+    /// let root = Container::new(200, 128)
+    ///     .add(Dots(dots).repaint_on_change())
+    ///     .add(add);
+    /// ```
+    ///
+    /// The values are noted as [`with`](Shared::with) and [`get`](Shared::get)
+    /// read them, as for [`update_with`](Self::update_with); after an event
+    /// that changed one, the widget is repainted where it paints — its
+    /// [`paint_bounds`](Widget::paint_bounds) — and notes again what it reads.
+    /// What it changes itself in its own `event` it still asks to repaint
+    /// there. It wraps the widget in a [`Repainting`].
+    fn repaint_on_change(self) -> Repainting<Self> {
+        Repainting {
+            widget: self,
+            redraw: Redraw::polling(),
+            reads: None,
+        }
+    }
 }
 
 impl<W: Widget + 'static> WidgetExt for W {}
+
+/// A widget repainted once a shared value it painted from has changed: see
+/// [`WidgetExt::repaint_on_change`].
+pub struct Repainting<W> {
+    widget: W,
+    redraw: Redraw,
+    /// What the widget read the last time it painted; `None` before it has, and
+    /// once a repaint has been asked for.
+    reads: Option<Reads>,
+}
+
+impl<W> Repainting<W> {
+    /// The widget inside.
+    pub fn widget(&self) -> &W {
+        &self.widget
+    }
+
+    /// The widget inside, to change.
+    pub fn widget_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W: Widget> Decorator for Repainting<W> {
+    type Inner = W;
+    fn inner(&self) -> &W {
+        &self.widget
+    }
+    fn inner_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.widget.paint_bounds());
+        let ((), reads) = track(|| self.widget.paint(painter, theme));
+        self.reads = Some(reads);
+    }
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        if self.reads.as_ref().is_some_and(Reads::any_changed) {
+            self.reads = None;
+            self.redraw.request();
+        }
+    }
+}
 
 type UpdateFn<W> = Box<dyn FnMut(&mut W, &mut EventCtx)>;
 
@@ -265,5 +355,76 @@ mod tests {
             },
         );
         assert_eq!(runs.get(), before + 1);
+    }
+
+    /// Paints `count` filled squares.
+    struct Squares {
+        count: Shared<u32>,
+    }
+
+    impl Widget for Squares {
+        fn bounds(&self) -> Rect {
+            Rect::new(0, 30, 100, 20)
+        }
+        fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+            for i in 0..self.count.get() as i32 {
+                painter.fill_rect(Rect::new(i * 12, 30, 10, 10), theme.text);
+            }
+        }
+    }
+
+    fn squares() -> (Container, Shared<u32>) {
+        let count = shared(0);
+        let add = Button::new(Rect::new(0, 0, 100, 24), "Add")
+            .on_click(clone!(count, move |_, _| count.update(|c| *c += 1)));
+        let squares = Squares {
+            count: count.clone(),
+        };
+        let root = Container::new(100, 60)
+            .add(add)
+            .add(squares.repaint_on_change());
+        (root, count)
+    }
+
+    #[test]
+    fn repaint_on_change_repaints_the_widget_once_what_it_painted_from_changed() {
+        let (mut root, count) = squares();
+        let mock = MockBackend::new(100, 60).with_damage_check(true);
+        mock.render(&mut root);
+        mock.dispatch(
+            &mut root,
+            &Event::PointerDown {
+                pos: Point::new(5, 5),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        );
+        let release = mock.dispatch(
+            &mut root,
+            &Event::PointerUp {
+                pos: Point::new(5, 5),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_eq!(count.get(), 1);
+        // The button that rose and the squares, not the whole window — and
+        // the damage check finds nothing stale.
+        assert!(!release.damage.is_full());
+        assert!(release.damage.intersects(Rect::new(0, 30, 100, 20)));
+    }
+
+    #[test]
+    fn repaint_on_change_leaves_the_widget_be_when_nothing_it_read_changed() {
+        let (mut root, _) = squares();
+        let mock = MockBackend::new(100, 60).with_damage_check(true);
+        mock.render(&mut root);
+        let moved = mock.dispatch(
+            &mut root,
+            &Event::PointerMove {
+                pos: Point::new(5, 55),
+            },
+        );
+        assert!(!moved.damage.intersects(Rect::new(0, 30, 100, 20)));
     }
 }

@@ -212,11 +212,15 @@ impl Reads {
     /// the values it read has changed since, or is gone, or it read none, so
     /// that what it depends on can't be told.
     pub(crate) fn changed(&self) -> bool {
-        self.0.is_empty()
-            || self
-                .0
-                .iter()
-                .any(|(value, seen)| value.upgrade().is_none_or(|value| value.version() != *seen))
+        self.0.is_empty() || self.any_changed()
+    }
+
+    /// Whether one of the values the closure read has changed since, or is
+    /// gone: never, if it read none.
+    pub(crate) fn any_changed(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(value, seen)| value.upgrade().is_none_or(|value| value.version() != *seen))
     }
 }
 
