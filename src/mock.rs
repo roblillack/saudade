@@ -275,6 +275,21 @@ impl MockBackend {
         self
     }
 
+    /// Make the pretend window as big as the runtime makes the window `config`
+    /// describes around `root`: `config.size`, or else as big as `root`.
+    /// Call it once the fonts are in, as an app's own [`App`](crate::App)
+    /// would have them.
+    pub fn sized_for(mut self, config: &crate::WindowConfig, root: &mut dyn Widget) -> Self {
+        let size = config.size_for(root);
+        self.logical_size = Size::new(size.w.max(1), size.h.max(1));
+        self
+    }
+
+    /// Logical size of the pretend window.
+    pub fn logical_size(&self) -> Size {
+        self.logical_size
+    }
+
     /// Physical pixel size of the buffer that [`Self::render`] will
     /// produce.
     pub fn physical_size(&self) -> Size {

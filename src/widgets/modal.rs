@@ -34,6 +34,26 @@ type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
 ///
 /// # Hosting content
 ///
+/// [`show`](Modal::show) opens the dialog as big as its content: a
+/// [`Column`](crate::Column) or [`Row`](crate::Row) as big as its children
+/// need, a [`Container`](crate::Container) as big as it was built. Content
+/// with no size of its own — a custom widget that fills whatever room it gets
+/// — is shown with [`show_sized`](Modal::show_sized) instead.
+///
+/// ```
+/// # use saudade::*;
+/// let mut modal = Modal::new();
+/// modal.show(
+///     "Adjust diameter",
+///     Column::new()
+///         .with_padding(16)
+///         .with_spacing(8)
+///         .add(Label::new(Rect::sized(200, 16), "Diameter:"))
+///         .add(Slider::new(Rect::sized(200, 20), 4, 160))
+///         .add(Button::new(Rect::sized(64, 26), "OK")),
+/// );
+/// ```
+///
 /// The content is laid out into the dialog's client rectangle (in the root
 /// widget's coordinate space), so it must be a layout-aware widget that honors
 /// the bounds passed to [`Widget::layout`] — a `Column`/`Row`, a custom widget
@@ -85,15 +105,40 @@ impl Modal {
         self.on_dismiss = Some(Box::new(handler));
     }
 
+    /// Open the dialog, centered over the parent, as big as `content` — see
+    /// [`Modal`]. `content` is laid out into the dialog's client area and given
+    /// initial focus.
+    pub fn show(&mut self, title: impl Into<String>, content: impl Widget + 'static) {
+        self.open_with(title, None, Box::new(content));
+    }
+
     /// Open the dialog, centered over the parent, hosting `content` at the
-    /// given logical size. `content` is laid out into the dialog's client area
-    /// and given initial focus.
-    pub fn show(&mut self, title: impl Into<String>, size: Size, content: Box<dyn Widget>) {
+    /// given logical size, whatever size `content` is: for content that fills
+    /// whatever room it gets.
+    pub fn show_sized(
+        &mut self,
+        title: impl Into<String>,
+        size: Size,
+        content: impl Widget + 'static,
+    ) {
+        self.open_with(title, Some(size), Box::new(content));
+    }
+
+    /// Open the dialog at `size`, or as big as `content` for `None`.
+    pub(crate) fn open_with(
+        &mut self,
+        title: impl Into<String>,
+        size: Option<Size>,
+        mut content: Box<dyn Widget>,
+    ) {
+        let size = size.unwrap_or_else(|| {
+            let b = content.bounds();
+            Size::new(b.w, b.h)
+        });
         self.title = title.into();
         self.size = Size::new(size.w.max(80), size.h.max(48));
         self.open = true;
         self.frozen_origin = self.centered_origin();
-        let mut content = content;
         if let Some(rect) = self.frozen_origin.map(|o| self.rect_at(o)) {
             content.layout(rect);
         }

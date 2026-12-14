@@ -40,10 +40,10 @@ Reference apps live under `examples/`. Run any of them with
 
 | Example         | Screenshot                                                                                 | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notepad`       | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300">             | Editor window with menu bar (`MenuBar`, `TextEditor`); File → Open / Save As drive a `FileDialog`. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::icon`, so it shows the desktop's own icon slot filled.                                                                                                                                                                                                                              |
+| `notepad`       | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300">             | Editor window with menu bar (`MenuBar`, `TextEditor`); File → Open / Save As drive a `FileDialog`. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::with_icon`, so it shows the desktop's own icon slot filled.                                                                                                                                                                                                                         |
 | `filer`         | <img src="docs/screenshots/filer.png" alt="The filer example" width="300">                 | Filesystem browser using `List` with folder/file icons. Drag an entry out of the window to drop it onto another app (drag _source_ via `EventCtx::start_drag`; Wayland only).                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dnd`           | <img src="docs/screenshots/dnd.png" alt="The dnd example" width="300">                     | A drop zone that highlights while a drag hovers and shows what is dropped onto it, form by form: files by path, links, and files by their contents, with a thumbnail of a PNG image. Demonstrates OS drag-and-drop (`DragEnter` / `DragMove` / `DragLeave` / `Drop`) across macOS, Windows, X11, and Wayland.                                                                                                                                                                                                                                                                                                                                            |
-| `fullscreen`    | <img src="docs/screenshots/fullscreen.png" alt="The fullscreen example" width="300">       | Toggles the window in and out of fullscreen with a button, F, and Escape (`EventCtx::toggle_fullscreen` / `set_fullscreen`), showing the state `EventCtx::is_fullscreen` reports and the size the layout receives. Run it with `-- --fullscreen` to open fullscreen (`WindowConfig::fullscreen`).                                                                                                                                                                                                                                                                                                                                                        |
+| `fullscreen`    | <img src="docs/screenshots/fullscreen.png" alt="The fullscreen example" width="300">       | Toggles the window in and out of fullscreen with a button, F, and Escape (`EventCtx::toggle_fullscreen` / `set_fullscreen`), showing the state `EventCtx::is_fullscreen` reports and the size the layout receives. Run it with `-- --fullscreen` to open fullscreen (`WindowConfig::with_fullscreen`).                                                                                                                                                                                                                                                                                                                                                   |
 | `picker`        | <img src="docs/screenshots/picker.png" alt="The picker example" width="300">               | Pick-an-item dialog: `List` + buttons + `Dialog`, with Tab/Shift+Tab focus cycling.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `dialogs`       | <img src="docs/screenshots/dialogs.png" alt="The dialogs example" width="300">             | A launcher with one button per kind of dialog: message boxes (`Dialog::show_info` / `show_warning` / `show_error`, and `show` without an icon), a confirmation box (`Dialog::show_confirm`), and a custom `Modal` around an ordinary `Container` whose `Slider` previews its value in the launcher while open, commits on OK, and reverts on Cancel, Escape or the close button (`Widget::on_cancel`).                                                                                                                                                                                                                                                   |
 | `focus_form`    | <img src="docs/screenshots/focus_form.png" alt="The focus_form example" width="300">       | `FocusLabel` buddy labels: Alt+letter mnemonics jump focus to the next field.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -97,7 +97,7 @@ fn main() {
                 .on_click(|_, cx| cx.close()),
         );
 
-    App::new(WindowConfig::new("Hello", 220, 100), root).run();
+    App::new(WindowConfig::new("Hello"), root).run();
 }
 ```
 
@@ -155,7 +155,7 @@ to an object-oriented UI framework.
 | widget     | `Widget` trait (paint / event / focus / overlay hooks)                                                                                                                                                                                                                                                      |
 | widgets    | `Container`, `Column`, `Row`, `Label`, `FocusLabel`, `Button`, `ButtonGroup`, `Checkbox`, `Bevel`, `Image`, `MenuBar`, `Menu`, `MenuItem`, `MenuRole`, `ContextMenu`, `ScrollBar`, `Slider`, `SpinButton`, `ProgressBar`, `List`, `Dropdown`, `Modal`, `Dialog`, `FileDialog`, `TextInput`, `NumberInput`, `TextEditor` |
 | app        | `App`, `WindowConfig` — runtime entry point                                                                                                                                                                                                                                                                 |
-| icon       | turns `WindowConfig::icon` into what each platform's title bar, taskbar or dock wants                                                                                                                                                                                                                       |
+| icon       | turns `WindowConfig::with_icon` into what each platform's title bar, taskbar or dock wants                                                                                                                                                                                                                  |
 | mock       | `MockBackend`, `Snapshot`, `Desktop` — offscreen rendering to a pixel buffer / PNG                                                                                                                                                                                                                          |
 | chrome     | `WindowChrome`, `WindowFrame` — Canoe-style title bar + frame for screenshots                                                                                                                                                                                                                               |
 
@@ -541,7 +541,7 @@ app.run();
 #### Window position
 
 `EventCtx::window_position` tells where the main window's top-left corner
-sits on the desktop, and `WindowConfig::position` opens a window there, both
+sits on the desktop, and `WindowConfig::with_position` opens a window there, both
 in the platform's own logical coordinates (points on macOS), so an app can
 put its window back where the user left it. Wayland gives a window no say in
 where it goes: there the one is `None` and the other ignored.
@@ -587,7 +587,7 @@ and Wayland, keeping a fullscreen window covering the display it is moved to is
 the window manager's or compositor's job, and the new size arrives through
 `layout` as usual.)
 
-`WindowConfig::fullscreen(true)` opens a window fullscreen to begin
+`WindowConfig::with_fullscreen(true)` opens a window fullscreen to begin
 with, and `MockBackend` honors requests on the spot (`is_fullscreen()`,
 `with_fullscreen()`, and `DispatchOutcome::fullscreen_request`), so they can be
 tested offscreen.
@@ -788,8 +788,8 @@ says how big they are, and let rows and columns place them.
 the edges, and `with_align(Align::Center)` (or `Start` / `End`) keeps each
 child at its own height across a row — its own width across a column —
 instead of stretching it. Until it is laid out, a row or column is as big as
-its children need, so rows nest in columns and columns in rows, and a window
-can be made as big as its root:
+its children need, so rows nest in columns and columns in rows, and
+a window opens as big as its root:
 
 ```rust
 let field = |text, input| {
@@ -805,8 +805,7 @@ let root = Column::new()
     .add(field("Name:", TextInput::new(Rect::sized(120, 22))))
     .add(field("Surname:", TextInput::new(Rect::sized(120, 22))))
     .add(Button::new(Rect::sized(80, 26), "OK"));
-let size = root.bounds();
-App::new(WindowConfig::new("Form", size.w, size.h), root).run();
+App::new(WindowConfig::new("Form"), root).run();
 ```
 
 The keyboard focus finds its way through nested rows and columns: clicking a
@@ -1247,7 +1246,7 @@ let menu_bar = MenuBar::new(Rect::new(0, 0, 520, 20))
     ))
     .with_app_name("Notepad");
 
-App::new(WindowConfig::new("Notepad", 520, 340), root) // root: no menu bar in it
+App::new(WindowConfig::new("Notepad").with_size(520, 340), root) // root: no menu bar in it
     .with_menu_bar(menu_bar)
     .run();
 ```
@@ -1896,8 +1895,14 @@ let root = Column::new()
     .add_overlay(modal.clone());
 
 // From a button or menu item:
-modal.update(move |m| m.show("Set value", Size::new(280, 160), Box::new(body)));
+modal.update(move |m| m.show("Set value", body));
 ```
+
+The dialog is as big as its body, the way a window is as big as its root:
+a `Column` or `Row` as big as its children need, a `Container` as big as it
+was built. A body with no size of its own — a custom widget that fills
+whatever room it gets — goes in `show_sized(title, Size::new(w, h), body)`
+instead.
 
 The body is laid out into the dialog's client area, in the root widget's
 coordinates, and given the initial focus. So it has to honor
@@ -2313,7 +2318,7 @@ compile-time warning** at the `include_svg!` call site naming exactly what
 was skipped, so a surprising SVG fails loudly rather than rendering blank.
 (Under `#![deny(warnings)]` that warning is an error — by design.)
 
-The same constant is also what a program hands `WindowConfig::icon` to
+The same constant is also what a program hands `WindowConfig::with_icon` to
 become the icon the desktop shows for it — see "Application icon" — and
 `SvgImage::rasterize_rgba(size)` is the underlying "give me these pixels"
 call for anything else that wants an image rather than a draw.
@@ -2375,7 +2380,7 @@ the pixel.
 ```rust
 pub struct WindowConfig {
     pub title: String,
-    pub size: Size,               // logical pixels
+    pub size: Option<Size>,       // logical pixels; None: as big as the root
     pub resizable: bool,
     pub min_size: Option<Size>,   // logical pixels; resizable windows only
     pub icon: Option<SvgImage>,   // see "Application icon"
@@ -2384,21 +2389,28 @@ pub struct WindowConfig {
     pub position: Option<Point>,  // where to open it; see "Window position"
 }
 
-WindowConfig::new("About Retrofetch", 395, 305);
-WindowConfig::new("Notepad", 520, 340).resizable(true).icon(ICON).app_id("notepad");
-WindowConfig::new("Kiosk", 640, 480).fullscreen(true); // 640×480 once it leaves
+WindowConfig::new("About Retrofetch"); // as big as the root widget
+WindowConfig::new("Notepad").with_size(520, 340).with_resizable(true).with_icon(ICON).with_app_id("notepad");
+WindowConfig::new("Kiosk").with_size(640, 480).with_fullscreen(true); // 640×480 once it leaves
 ```
+
+`WindowConfig::new(title)` leaves the size to the root: the runtime opens the
+window as big as the root's bounds, which for a `Row` or `Column` not yet laid
+out is what its children need. A root that fills whatever room it gets — a
+resizable window's, mostly — has no size of its own, so its window takes one
+with `with_size(w, h)`. `MockBackend::sized_for(&config, &mut root)`
+sizes an offscreen window the same way.
 
 ### Application icon
 
-`WindowConfig::icon` names the mark the desktop shows for the program,
+`WindowConfig::with_icon` names the mark the desktop shows for the program,
 as one baked `SvgImage`:
 
 ```rust
 const ICON: SvgImage = include_svg!("assets/icons/notepad.svg");
 
 App::new(
-    WindowConfig::new("Notepad", 520, 340).resizable(true).icon(ICON),
+    WindowConfig::new("Notepad").with_size(520, 340).with_resizable(true).with_icon(ICON),
     root,
 ).run();
 ```
@@ -2424,12 +2436,12 @@ program that hasn't been *installed* gets a placeholder no matter what
 it asks for here.
 
 That file is found by name: a compositor or dock looks for
-`<app_id>.desktop`. `WindowConfig::app_id` sets the name, so give it the
+`<app_id>.desktop`. `WindowConfig::with_app_id` sets the name, so give it the
 basename of the desktop file the program installs:
 
 ```rust
 // Installed as share/applications/notepad.desktop, with Icon=notepad
-WindowConfig::new("Notepad", 520, 340).icon(ICON).app_id("notepad");
+WindowConfig::new("Notepad").with_size(520, 340).with_icon(ICON).with_app_id("notepad");
 ```
 
 It sets the Wayland app_id and both halves of the X11 `WM_CLASS`. Left
@@ -2876,7 +2888,7 @@ fn main() {
     // holds one clone of the editor, the menu's handler another.
     let root = Column::new().add_fill(editor.clone());
 
-    App::new(WindowConfig::new("Notepad", W, H).resizable(true), root)
+    App::new(WindowConfig::new("Notepad").with_size(W, H).with_resizable(true), root)
         .with_menu_bar(menu_bar)
         .run();
 }

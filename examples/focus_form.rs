@@ -32,5 +32,5 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(label(96, "&Email:"))
         .add(field(96));
 
-    (WindowConfig::new("Focus form", W, H), content)
+    (WindowConfig::new("Focus form"), content)
 }

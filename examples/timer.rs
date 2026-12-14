@@ -106,5 +106,5 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(reset)
         .add(timer);
 
-    (WindowConfig::new("Timer", W, H), root)
+    (WindowConfig::new("Timer").with_size(W, H), root)
 }

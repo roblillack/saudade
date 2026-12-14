@@ -143,9 +143,10 @@ pub fn window(start_fullscreen: bool) -> (WindowConfig, impl Widget) {
         fullscreen: start_fullscreen,
     };
     (
-        WindowConfig::new("Fullscreen", 420, 260)
-            .resizable(true)
-            .fullscreen(start_fullscreen),
+        WindowConfig::new("Fullscreen")
+            .with_size(420, 260)
+            .with_resizable(true)
+            .with_fullscreen(start_fullscreen),
         Column::new().add_fill(demo),
     )
 }

@@ -24,7 +24,7 @@
 //!             .on_click(|_, cx| cx.close()),
 //!     );
 //!
-//! App::new(WindowConfig::new("Hello", 200, 80), root).run();
+//! App::new(WindowConfig::new("Hello"), root).run();
 //! ```
 
 // Let the crate refer to itself as `saudade`, so the `include_svg!` macro —

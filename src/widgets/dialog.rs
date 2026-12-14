@@ -248,7 +248,7 @@ impl Dialog {
                 (size, Box::new(body))
             }
         };
-        self.modal.show(title, size, body);
+        self.modal.open_with(title, Some(size), body);
     }
 }
 

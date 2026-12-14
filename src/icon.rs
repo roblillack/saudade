@@ -2,7 +2,7 @@
 //! out.
 //!
 //! An app names its icon once, as an [`SvgImage`] on
-//! [`WindowConfig::icon`](crate::WindowConfig::icon). Nothing downstream takes
+//! [`WindowConfig::with_icon`](crate::WindowConfig::with_icon). Nothing downstream takes
 //! an SVG — every platform wants loose RGBA pixels, and each wants them at
 //! sizes of its own choosing — but because the source is resolution-independent
 //! geometry, each size is rasterized from the vectors rather than resampled off

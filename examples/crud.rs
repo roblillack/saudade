@@ -155,9 +155,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 .add(update)
                 .add(delete),
         );
-    let size = root.bounds();
-
-    (WindowConfig::new("CRUD", size.w, size.h), root)
+    (WindowConfig::new("CRUD"), root)
 }
 
 // ============================================================================
@@ -388,12 +386,15 @@ mod tests {
     const CREATE_RECT: Rect = Rect::new(12, 232, 80, 26);
     const DELETE_RECT: Rect = Rect::new(188, 232, 80, 26);
 
-    fn backend() -> MockBackend {
+    /// The window, and a backend as big as it.
+    fn open() -> (MockBackend, impl Widget) {
         let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
-        let size = window().0.size;
-        MockBackend::new(size.w, size.h)
+        let (config, mut root) = window();
+        let backend = MockBackend::new(0, 0)
             .with_sans_font(Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
             .with_damage_check(true)
+            .sized_for(&config, &mut root);
+        (backend, root)
     }
 
     fn click(backend: &MockBackend, root: &mut impl Widget, pos: Point) {
@@ -434,8 +435,7 @@ mod tests {
 
     #[test]
     fn typing_a_name_repaints_the_button_it_enables() {
-        let (_, mut root) = window();
-        let backend = backend();
+        let (backend, mut root) = open();
         backend.render(&mut root);
         click(&backend, &mut root, inside(NAME_RECT));
         let typed = backend.dispatch(
@@ -450,8 +450,7 @@ mod tests {
 
     #[test]
     fn selecting_by_keyboard_repaints_the_buttons_it_enables() {
-        let (_, mut root) = window();
-        let backend = backend();
+        let (backend, mut root) = open();
         backend.render(&mut root);
         // Below the last row: the list takes the focus, nothing is selected.
         click(
@@ -471,8 +470,7 @@ mod tests {
 
     #[test]
     fn deleting_repaints_the_list_and_the_button_it_disables() {
-        let (_, mut root) = window();
-        let backend = backend();
+        let (backend, mut root) = open();
         backend.render(&mut root);
         // The first row.
         click(

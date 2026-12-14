@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use saudade::{
     App, Button, Column, Container, Dialog, DialogIcon, Event, EventCtx, Label, Modal, Painter,
-    Rect, Redraw, Shared, Size, Slider, Theme, Widget, WidgetExt, WindowConfig, clone, shared,
+    Rect, Redraw, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
@@ -48,7 +48,7 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     let (.., root) = build_app();
-    (WindowConfig::new("Dialogs", W, H), root)
+    (WindowConfig::new("Dialogs").with_size(W, H), root)
 }
 
 /// Assemble the launcher plus the shared state behind it. Returns the shared
@@ -150,9 +150,7 @@ fn build_app() -> (
         status,
         move |_, _| {
             let body = NumberDialog::new(value.clone(), status.clone());
-            custom.update(move |c| {
-                c.show("Set value", Size::new(CUSTOM_W, CUSTOM_H), Box::new(body))
-            });
+            custom.update(move |c| c.show("Set value", body));
         }
     ));
 
@@ -344,7 +342,8 @@ impl NumberDialog {
             original,
             status,
             body,
-            rect: Rect::new(0, 0, 0, 0),
+            // As big as the dialog it fills, until it is laid out there.
+            rect: local,
             shown: original,
         }
     }
@@ -446,7 +445,7 @@ mod tests {
 
     fn open_custom(custom: &Shared<Modal>, value: &SharedValue, status: &SharedStatus) {
         let body = NumberDialog::new(value.clone(), status.clone());
-        custom.update(move |c| c.show("Set value", Size::new(CUSTOM_W, CUSTOM_H), Box::new(body)));
+        custom.update(move |c| c.show("Set value", body));
     }
 
     fn key(named: NamedKey, down: bool) -> Event {

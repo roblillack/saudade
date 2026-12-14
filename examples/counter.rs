@@ -38,5 +38,5 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(display.clone())
         .add(button);
 
-    (WindowConfig::new("Counter", W, H), root)
+    (WindowConfig::new("Counter").with_size(W, H), root)
 }

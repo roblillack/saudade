@@ -57,30 +57,46 @@ use crate::x11_drop as os_drop;
 
 pub struct WindowConfig {
     pub title: String,
-    pub size: Size,
+    /// The window's inner size, in logical pixels. `None` opens it as big as
+    /// its root widget — see [`new`](Self::new).
+    pub size: Option<Size>,
     pub resizable: bool,
     /// Smallest inner size the window may be resized to, in logical pixels.
     /// `None` leaves the lower bound to the window manager. Only meaningful for
-    /// [`resizable`](Self::resizable) windows.
+    /// [`with_resizable`](Self::with_resizable) windows.
     pub min_size: Option<Size>,
-    /// The program's icon, as vectors — see [`icon`](Self::icon). `None` leaves
+    /// The program's icon, as vectors — see [`with_icon`](Self::with_icon). `None` leaves
     /// whatever default the platform gives an app that doesn't name one.
     pub icon: Option<SvgImage>,
-    /// Open the window fullscreen — see [`fullscreen`](Self::fullscreen).
+    /// Open the window fullscreen — see [`with_fullscreen`](Self::with_fullscreen).
     pub fullscreen: bool,
-    /// The name the desktop knows the program by — see [`app_id`](Self::app_id).
+    /// The name the desktop knows the program by — see [`with_app_id`](Self::with_app_id).
     /// `None` takes the executable's file name.
     pub app_id: Option<String>,
-    /// Where to open the window — see [`position`](Self::position). `None`
+    /// Where to open the window — see [`with_position`](Self::with_position). `None`
     /// leaves it to the window manager.
     pub position: Option<Point>,
 }
 
 impl WindowConfig {
-    pub fn new(title: impl Into<String>, width: i32, height: i32) -> Self {
+    /// A window as big as its root widget: as a [`Row`](crate::Row) or
+    /// [`Column`](crate::Column) is before it is laid out, as big as its
+    /// children need, or as a [`Container`](crate::Container) was built.
+    ///
+    /// ```no_run
+    /// # use saudade::*;
+    /// let root = Column::new()
+    ///     .with_padding(12)
+    ///     .add(Button::new(Rect::sized(80, 26), "OK"));
+    /// App::new(WindowConfig::new("Form"), root).run();
+    /// ```
+    ///
+    /// A root that fills whatever room it gets has no size of its own to
+    /// open at; give its window one with [`with_size`](Self::with_size).
+    pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
-            size: Size::new(width, height),
+            size: None,
             resizable: false,
             min_size: None,
             icon: None,
@@ -90,14 +106,26 @@ impl WindowConfig {
         }
     }
 
-    pub fn resizable(mut self, resizable: bool) -> Self {
+    /// Open the window at this inner size, in logical pixels, whatever size
+    /// its root is.
+    ///
+    /// ```no_run
+    /// # use saudade::*;
+    /// WindowConfig::new("Notepad").with_size(520, 340).with_resizable(true);
+    /// ```
+    pub fn with_size(mut self, width: i32, height: i32) -> Self {
+        self.size = Some(Size::new(width, height));
+        self
+    }
+
+    pub fn with_resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
         self
     }
 
     /// Constrain how small the user may drag the window. The window manager
     /// enforces the bound, so the layout never has to cope with sizes below it.
-    pub fn min_size(mut self, width: i32, height: i32) -> Self {
+    pub fn with_min_size(mut self, width: i32, height: i32) -> Self {
         self.min_size = Some(Size::new(width, height));
         self
     }
@@ -110,7 +138,7 @@ impl WindowConfig {
     /// ```no_run
     /// # use saudade::*;
     /// const ICON: SvgImage = include_svg!("assets/icons/notepad.svg");
-    /// WindowConfig::new("Notepad", 520, 340).icon(ICON);
+    /// WindowConfig::new("Notepad").with_size(520, 340).with_icon(ICON);
     /// ```
     ///
     /// Vectors rather than a bitmap because every one of those consumers picks
@@ -122,16 +150,16 @@ impl WindowConfig {
     /// Comes from [`include_svg!`](crate::include_svg) like any other saudade
     /// icon, so it costs nothing at run time beyond the rasterization, and the
     /// SVG parser stays out of the binary.
-    pub fn icon(mut self, icon: SvgImage) -> Self {
+    pub fn with_icon(mut self, icon: SvgImage) -> Self {
         self.icon = Some(icon);
         self
     }
 
     /// Open the window filling its display, as if a widget had called
     /// [`EventCtx::set_fullscreen`](crate::event::EventCtx::set_fullscreen)
-    /// straight away — for kiosks, slideshows and the like. [`size`](Self::size)
-    /// is still the size the window takes when it leaves fullscreen.
-    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+    /// straight away — for kiosks, slideshows and the like. The size it would
+    /// have opened at is still the size it takes when it leaves fullscreen.
+    pub fn with_fullscreen(mut self, fullscreen: bool) -> Self {
         self.fullscreen = fullscreen;
         self
     }
@@ -145,14 +173,14 @@ impl WindowConfig {
     /// ```no_run
     /// # use saudade::*;
     /// // Installed as share/applications/notepad.desktop
-    /// WindowConfig::new("Notepad", 520, 340).app_id("notepad");
+    /// WindowConfig::new("Notepad").with_size(520, 340).with_app_id("notepad");
     /// ```
     ///
     /// Without one, both take the file name the executable was started by
     /// (`argv[0]`), which is often the right name already. The window's title
     /// stands in should that be missing. It has no effect on Windows or macOS,
     /// which identify a program by other means.
-    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+    pub fn with_app_id(mut self, app_id: impl Into<String>) -> Self {
         self.app_id = Some(app_id.into());
         self
     }
@@ -165,16 +193,30 @@ impl WindowConfig {
     /// ```no_run
     /// # use saudade::*;
     /// # fn saved() -> Option<(Point, Size)> { None }
-    /// let mut config = WindowConfig::new("Notes", 400, 600).resizable(true);
+    /// let mut config = WindowConfig::new("Notes").with_size(400, 600).with_resizable(true);
     /// if let Some((pos, size)) = saved() {
-    ///     config = WindowConfig { size, ..config }.position(pos.x, pos.y);
+    ///     config = config.with_size(size.w, size.h).with_position(pos.x, pos.y);
     /// }
     /// ```
     ///
     /// Wayland gives a window no say in where it goes, so it is ignored there.
-    pub fn position(mut self, x: i32, y: i32) -> Self {
+    pub fn with_position(mut self, x: i32, y: i32) -> Self {
         self.position = Some(Point::new(x, y));
         self
+    }
+
+    /// The size the window opens at around `root`: [`size`](Self::size), or
+    /// else the root's.
+    pub(crate) fn size_for(&self, root: &dyn Widget) -> Size {
+        self.size.unwrap_or_else(|| {
+            let bounds = root.bounds();
+            Size::new(bounds.w, bounds.h)
+        })
+    }
+
+    /// The size the window opens at, once [`App::run`] has settled it.
+    pub(crate) fn inner_size(&self) -> Size {
+        self.size.unwrap_or(Size::new(0, 0))
     }
 }
 
@@ -211,7 +253,7 @@ impl App {
     ///
     /// ```no_run
     /// # use saudade::*;
-    /// # let (config, root) = (WindowConfig::new("Notes", 400, 300), Container::new(400, 300));
+    /// # let (config, root) = (WindowConfig::new("Notes"), Container::new(400, 300));
     /// let bar = MenuBar::new(Rect::new(0, 0, 400, 20)).add_menu(Menu::new(
     ///     "&File",
     ///     vec![MenuItem::action("E&xit", |cx| cx.close()).with_role(MenuRole::Quit)],
@@ -342,7 +384,8 @@ impl App {
     }
 
     pub fn run(self) {
-        let app = self.bar_in_window();
+        let mut app = self.bar_in_window();
+        app.window.size = Some(app.window.size_for(app.root.as_ref()));
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             if is_wayland_session() {
@@ -761,7 +804,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(16);
 
 impl AppHandler {
     fn new(app: App) -> Self {
-        let design_size = app.window.size;
+        let design_size = app.window.inner_size();
         let [font, serif_font, mono_font] =
             [FontFamily::Sans, FontFamily::Serif, FontFamily::Mono].map(Font::system);
         Self {
@@ -845,7 +888,7 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         }
         let mut attrs = WindowAttributes::default()
             .with_title(&self.window_config.title)
-            .with_inner_size(self.to_platform(self.window_config.size))
+            .with_inner_size(self.to_platform(self.window_config.inner_size()))
             .with_resizable(self.window_config.resizable)
             .with_theme(self.window_theme());
         if let Some(min) = self.window_config.min_size {

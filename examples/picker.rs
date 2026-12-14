@@ -106,5 +106,8 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // window via PopupRequest.
     let root = Column::new().add_fill(content).add_overlay(dialog.clone());
 
-    (WindowConfig::new("Picker", WINDOW_W, WINDOW_H), root)
+    (
+        WindowConfig::new("Picker").with_size(WINDOW_W, WINDOW_H),
+        root,
+    )
 }

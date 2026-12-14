@@ -78,9 +78,10 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     (
-        WindowConfig::new("Fonts", W, H)
-            .resizable(true)
-            .min_size(320, 200),
+        WindowConfig::new("Fonts")
+            .with_size(W, H)
+            .with_resizable(true)
+            .with_min_size(320, 200),
         Specimen::new(),
     )
 }

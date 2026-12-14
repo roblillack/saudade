@@ -35,7 +35,9 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     (
-        WindowConfig::new("Background Patterns", W, H).resizable(true),
+        WindowConfig::new("Background Patterns")
+            .with_size(W, H)
+            .with_resizable(true),
         Workspace::new(),
     )
 }
