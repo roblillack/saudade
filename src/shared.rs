@@ -1,9 +1,9 @@
 //! Values shared between the widget tree and the handlers that change them.
 
 use std::any::type_name;
-use std::cell::RefCell;
+use std::cell::{self, RefCell};
 use std::fmt;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::event::{Event, EventCtx};
 use crate::geometry::Rect;
@@ -30,12 +30,21 @@ use crate::widget::{PopupRequest, Widget};
 /// outlives the call that made it. A change that finds the value busy (the
 /// runtime is dispatching an event to the widget, or a handler further up is
 /// reading it) waits, and is made the moment the value is free again.
-pub struct Shared<T>(Rc<Cell<T>>);
+pub struct Shared<T>(Rc<Slot<T>>);
 
-struct Cell<T> {
+struct Slot<T> {
     value: RefCell<T>,
     /// Changes made while the value was busy, in the order they were made.
     pending: RefCell<Vec<Change<T>>>,
+    /// How often the value has changed: by [`Shared::update`], or by an event
+    /// the runtime handed to the widget inside.
+    version: cell::Cell<u64>,
+}
+
+impl<T> Slot<T> {
+    fn changed(&self) {
+        self.version.set(self.version.get().wrapping_add(1));
+    }
 }
 
 type Change<T> = Box<dyn FnOnce(&mut T)>;
@@ -43,9 +52,10 @@ type Change<T> = Box<dyn FnOnce(&mut T)>;
 impl<T: 'static> Shared<T> {
     /// Share `value`. [`shared`] says the same.
     pub fn new(value: T) -> Self {
-        Self(Rc::new(Cell {
+        Self(Rc::new(Slot {
             value: RefCell::new(value),
             pending: RefCell::new(Vec::new()),
+            version: cell::Cell::new(0),
         }))
     }
 
@@ -57,6 +67,7 @@ impl<T: 'static> Shared<T> {
     /// event, or a value read from inside its own [`update`](Self::update). A
     /// handler is handed its own widget as its first argument for that.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        note_read(&self.0);
         let result = {
             let value = self.0.value.try_borrow().unwrap_or_else(|_| {
                 panic!(
@@ -113,12 +124,17 @@ impl<T: 'static> Shared<T> {
             for change in changes {
                 change(&mut value);
             }
+            self.0.changed();
         }
     }
 
-    /// Hand the value to the runtime to change, then make the changes that
-    /// waited for it.
-    fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    /// Hand the value to the runtime, then make the changes that waited for
+    /// it. `changes` says whether what the runtime does with it counts as a
+    /// change: an event does, a paint doesn't.
+    fn with_mut<R>(&self, changes: bool, f: impl FnOnce(&mut T) -> R) -> R {
+        if changes {
+            self.0.changed();
+        }
         let result = {
             let mut value = self.0.value.try_borrow_mut().unwrap_or_else(|_| {
                 panic!(
@@ -160,9 +176,79 @@ impl<T: fmt::Debug> fmt::Debug for Shared<T> {
     }
 }
 
+/// What a [`Shared`] value says about how often it changed, for [`Reads`].
+trait Versioned {
+    fn version(&self) -> u64;
+}
+
+impl<T> Versioned for Slot<T> {
+    fn version(&self) -> u64 {
+        self.version.get()
+    }
+}
+
+thread_local! {
+    /// The values [`Shared::with`] read while [`track`] runs, if it does.
+    static READS: RefCell<Option<Vec<Weak<dyn Versioned>>>> = const { RefCell::new(None) };
+}
+
+fn note_read<T: 'static>(slot: &Rc<Slot<T>>) {
+    READS.with_borrow_mut(|reads| {
+        let Some(reads) = reads else { return };
+        let ptr = Rc::as_ptr(slot).cast::<()>();
+        if !reads.iter().any(|r| r.as_ptr().cast::<()>() == ptr) {
+            let weak: Weak<Slot<T>> = Rc::downgrade(slot);
+            reads.push(weak);
+        }
+    });
+}
+
+/// The [`Shared`] values a closure read, and how often each had changed once
+/// it was done: see [`track`].
+pub(crate) struct Reads(Vec<(Weak<dyn Versioned>, u64)>);
+
+impl Reads {
+    /// Whether running the closure again could come out differently: one of
+    /// the values it read has changed since, or is gone, or it read none, so
+    /// that what it depends on can't be told.
+    pub(crate) fn changed(&self) -> bool {
+        self.0.is_empty()
+            || self
+                .0
+                .iter()
+                .any(|(value, seen)| value.upgrade().is_none_or(|value| value.version() != *seen))
+    }
+}
+
+/// Run `f`, noting the [`Shared`] values it reads.
+pub(crate) fn track<R>(f: impl FnOnce() -> R) -> (R, Reads) {
+    /// Puts back whatever an outer `track` was noting, even if `f` panics.
+    struct Restore(Option<Vec<Weak<dyn Versioned>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            READS.set(self.0.take());
+        }
+    }
+
+    let restore = Restore(READS.replace(Some(Vec::new())));
+    let result = f();
+    let read = READS.replace(None).unwrap_or_default();
+    drop(restore);
+    // The versions as `f` left them, so that a value it changed itself
+    // doesn't count as changed the next time round.
+    let reads = read
+        .into_iter()
+        .filter_map(|weak| {
+            let version = weak.upgrade()?.version();
+            Some((weak, version))
+        })
+        .collect();
+    (result, Reads(reads))
+}
+
 /// Put `value` behind a [`Shared`] handle — a model the handlers share, or a
-/// widget (for which [`WidgetExt::shared`] reads better at the end of a
-/// builder chain).
+/// widget (for which [`WidgetExt::shared`](crate::WidgetExt::shared) reads
+/// better at the end of a builder chain).
 pub fn shared<T: 'static>(value: T) -> Shared<T> {
     Shared::new(value)
 }
@@ -179,22 +265,25 @@ impl<W: Widget + 'static> Widget for Shared<W> {
         self.read(|w| w.bounds())
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.with_mut(|w| w.paint(painter, theme));
+        self.with_mut(false, |w| w.paint(painter, theme));
     }
     fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.with_mut(|w| w.paint_overlay(painter, theme));
+        self.with_mut(false, |w| w.paint_overlay(painter, theme));
     }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.with_mut(|w| w.event(event, ctx));
+        // A tick reaches every widget while anything animates; what one changes
+        // in a widget (a caret blinking) is no change anyone reads.
+        let changes = !matches!(event, Event::Tick);
+        self.with_mut(changes, |w| w.event(event, ctx));
     }
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        self.with_mut(|w| f(w));
+        self.with_mut(false, |w| f(w));
     }
     fn paint_bounds(&self) -> Rect {
         self.read(|w| w.paint_bounds())
     }
     fn on_cancel(&mut self, ctx: &mut EventCtx) {
-        self.with_mut(|w| w.on_cancel(ctx));
+        self.with_mut(true, |w| w.on_cancel(ctx));
     }
     fn captures_pointer(&self) -> bool {
         self.read(|w| w.captures_pointer())
@@ -203,13 +292,13 @@ impl<W: Widget + 'static> Widget for Shared<W> {
         self.read(|w| w.focusable())
     }
     fn set_focused(&mut self, focused: bool) {
-        self.with_mut(|w| w.set_focused(focused));
+        self.with_mut(true, |w| w.set_focused(focused));
     }
     fn accepts_accelerators(&self) -> bool {
         self.read(|w| w.accepts_accelerators())
     }
     fn layout(&mut self, bounds: Rect) {
-        self.with_mut(|w| w.layout(bounds));
+        self.with_mut(true, |w| w.layout(bounds));
     }
     fn popup_request(&self) -> Option<PopupRequest> {
         self.read(|w| w.popup_request())
@@ -218,7 +307,7 @@ impl<W: Widget + 'static> Widget for Shared<W> {
         self.read(|w| w.collect_popups(out));
     }
     fn focus_first(&mut self) -> bool {
-        self.with_mut(|w| w.focus_first())
+        self.with_mut(true, |w| w.focus_first())
     }
     fn paints_own_background(&self) -> bool {
         self.read(|w| w.paints_own_background())
@@ -227,17 +316,6 @@ impl<W: Widget + 'static> Widget for Shared<W> {
         self.read(|w| w.wants_ticks())
     }
 }
-
-/// Methods every widget has, on top of [`Widget`]'s hooks.
-pub trait WidgetExt: Widget + Sized + 'static {
-    /// Put the widget behind a [`Shared`] handle, for the handlers that change
-    /// it: add one clone to the tree and move the others into the handlers.
-    fn shared(self) -> Shared<Self> {
-        shared(self)
-    }
-}
-
-impl<W: Widget + 'static> WidgetExt for W {}
 
 /// Clone each of the named handles, then evaluate the last argument — usually a
 /// `move` closure — with the clones in scope under the same names.
@@ -288,7 +366,7 @@ macro_rules! clone {
 mod tests {
     use super::*;
     use crate::mock::MockBackend;
-    use crate::{Container, Label, Modifiers, MouseButton, Point, TextInput};
+    use crate::{Container, Label, Modifiers, MouseButton, Point, TextInput, WidgetExt};
 
     #[test]
     fn a_shared_widget_is_one_widget_under_every_clone() {

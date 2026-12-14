@@ -94,17 +94,14 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
         }))
         .shared();
 
-    let undo = ToolButton::new(
-        Button::new(Rect::new(12, 12, 84, 26), "Undo")
-            .on_click(clone!(doc, move |_, _| doc.update(Doc::undo))),
-        clone!(doc, move || doc.with(Doc::can_undo)),
-    );
+    // The buttons pull their enabled flags from the history whenever it changes.
+    let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")
+        .on_click(clone!(doc, move |_, _| doc.update(Doc::undo)))
+        .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
 
-    let redo = ToolButton::new(
-        Button::new(Rect::new(104, 12, 84, 26), "Redo")
-            .on_click(clone!(doc, move |_, _| doc.update(Doc::redo))),
-        clone!(doc, move || doc.with(Doc::can_redo)),
-    );
+    let redo = Button::new(Rect::new(104, 12, 84, 26), "Redo")
+        .on_click(clone!(doc, move |_, _| doc.update(Doc::redo)))
+        .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_redo))));
 
     let toolbar = Container::new(W, CANVAS_RECT.y).add(undo).add(redo);
     let canvas = Canvas::new(doc.clone(), adjust.clone(), modal.clone());
@@ -532,53 +529,6 @@ fn fill_disk(painter: &mut Painter, cx: i32, cy: i32, r: i32, color: Color) {
         let dy2 = (dy as i64) * (dy as i64);
         let half = ((r2 - dy2) as f64).sqrt() as i32;
         painter.h_line(cx - half, cy + dy, half * 2 + 1, color);
-    }
-}
-
-// ============================================================================
-// ToolButton — a Button that pulls its enabled flag from a predicate (here,
-// `Doc::can_undo` / `can_redo`) in its `on_update`. Same pattern as the crud
-// example: the buttons reflect the live history state without anyone pushing
-// into them, and they never mutate themselves from inside their own click
-// handler.
-// ============================================================================
-
-struct ToolButton {
-    button: Button,
-    enabled: Box<dyn Fn() -> bool>,
-    /// Polls: `on_update` runs after every event.
-    redraw: Redraw,
-}
-
-impl ToolButton {
-    fn new(button: Button, enabled: impl Fn() -> bool + 'static) -> Self {
-        Self {
-            redraw: Redraw::polling(),
-            button,
-            enabled: Box::new(enabled),
-        }
-    }
-}
-
-impl saudade::decorator::Decorator for ToolButton {
-    type Inner = Button;
-    fn inner(&self) -> &Button {
-        &self.button
-    }
-    fn inner_mut(&mut self) -> &mut Button {
-        &mut self.button
-    }
-
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-    /// Enable or disable the button as the history says now. The button
-    /// repaints itself if that changed it.
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
-        self.button.set_enabled((self.enabled)());
-    }
-    fn focusable(&self) -> bool {
-        (self.enabled)()
     }
 }
 

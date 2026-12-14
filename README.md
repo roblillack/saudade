@@ -817,6 +817,19 @@ read can still find it busy: a widget read from inside its own event panics,
 and says so. The widget a handler belongs to is handed to it as its first
 argument, so it never needs a handle on itself.
 
+State that changes in many places — a selection, an undo history — is easier
+pulled than pushed. `update_with` runs a closure on the widget after an event,
+wherever in the tree the event went, and the built-in setters repaint only
+what they change. The closure runs again only once a `Shared` value it read
+has changed, or the widget itself got an event; a closure that reads no
+`Shared` value runs after every event:
+
+```rust
+let undo = Button::new(Rect::new(12, 12, 84, 26), "Undo")
+    .on_click(clone!(doc, move |_, _| doc.update(Doc::undo)))
+    .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
+```
+
 ### `Container`
 
 A flat collection of widgets at absolute positions. The container handles:
@@ -1767,9 +1780,10 @@ let label: Option<&str> = flight_type.selected_text();
 `with_items` accepts anything that iterates into strings (`["a", "b"]` or a
 `Vec<String>`); the first item becomes the initial selection. Use
 `set_on_change` to install the handler after construction when the dropdown is
-held behind a `Shared<…>` and needs to talk to widgets built later — the
-pattern the flight booker uses. `set_selected` updates the value _without_
-firing `on_change`, mirroring the other widgets' setters.
+held behind a `Shared<…>` and needs to talk to widgets built later. A widget
+that only shows what the dropdown says can pull it with `update_with` instead,
+as the flight booker's return field does. `set_selected` updates the value
+_without_ firing `on_change`, mirroring the other widgets' setters.
 
 Interaction:
 
@@ -2112,6 +2126,9 @@ impl saudade::decorator::Decorator for SaveButton {
 
 Implement it by its path, as here, rather than importing it: in scope, its
 hooks make a call like `save.bounds()` ambiguous with `Widget`'s.
+
+(This one only brings the button up to date after every event, which
+`update_with` does in one line; a decorator is for more than that.)
 
 ## Painter API
 

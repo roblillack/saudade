@@ -49,6 +49,9 @@ use crate::widget::{PopupRequest, Widget};
 /// let root = Container::new(96, 40).add(save);
 /// ```
 ///
+/// (A widget that only needs bringing up to date after every event, like this
+/// one, is shorter with [`WidgetExt::update_with`](crate::WidgetExt::update_with).)
+///
 /// The inner widget is the decorator's one child (see
 /// [`Widget::for_each_child`]), so its setters repaint it, and the widget
 /// lays out, paints, takes the focus and opens popups as it would on its own.

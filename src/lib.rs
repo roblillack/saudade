@@ -74,6 +74,7 @@ mod waker;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;
 mod widget;
+mod widget_ext;
 mod widgets;
 #[cfg(windows)]
 mod win32_dpi;
@@ -104,7 +105,7 @@ pub use font::{Font, FontFamily, FontMetrics, FontSet, FontStyle};
 pub use geometry::{Color, Point, Rect, Size};
 pub use painter::{Frame, Merged, Painter, Ring, RoundedBand, SavedClip};
 pub use redraw::Redraw;
-pub use shared::{Shared, WidgetExt, shared};
+pub use shared::{Shared, shared};
 // `include_svg!` reads an SVG at compile time and expands to a const
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these
@@ -114,6 +115,7 @@ pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use theme::Theme;
 pub use waker::Waker;
 pub use widget::{PopupKind, PopupRequest, Widget};
+pub use widget_ext::{Updating, WidgetExt};
 pub use widgets::{
     Bevel, Button, ButtonGroup, Checkbox, Column, Container, ContextMenu, Dialog, DialogIcon,
     Dropdown, FileDialog, FileFilter, FocusLabel, GroupButton, Image, Label, List, ListIcon,
