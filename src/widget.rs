@@ -262,8 +262,12 @@ pub trait Widget {
     ///
     /// On Wayland each pane is a surface of its own (a subsurface of the
     /// window's), so moving one is the compositor's business and costs no
-    /// drawing, and a pane is drawn again only when what it shows changes.
-    /// Elsewhere the panes are painted into the window like everything else.
+    /// drawing, and of a pane only the part a repaint asks for is drawn again
+    /// (see [`EventCtx::request_paint_rect`]), and handed to the compositor
+    /// only if it came out different. Elsewhere the panes are painted into the
+    /// window like everything else. Either way a pane that moves, comes, goes
+    /// or changes places with another needs no repaint asked for: the runtime
+    /// looks at the panes after every event and puts that right itself.
     /// An [overlay](crate::WindowConfig::with_overlay) with panes shows *only* its
     /// panes on Wayland — its own surface is left bare, so that changing one
     /// part of it doesn't mean drawing the whole display again — so an overlay
@@ -480,12 +484,16 @@ pub(crate) fn fit_with_system_fonts(widget: &mut dyn Widget) {
 }
 
 /// Paint `root` the way a window that has no surfaces to give its panes shows
-/// it: [`Widget::paint`], then each pane on top in turn, clipped to its rect.
+/// it: [`Widget::paint`], then each pane on top in turn, clipped to its rect —
+/// those that lie in the part of the window being repainted.
 pub(crate) fn paint_with_panes(root: &mut dyn Widget, painter: &mut Painter, theme: &Theme) {
     root.paint(painter, theme);
     let mut panes = Vec::new();
     root.collect_panes(&mut panes);
     for pane in panes {
+        if !painter.visible(pane.rect) {
+            continue;
+        }
         let clip = painter.push_clip(pane.rect);
         root.paint_pane(pane.id, painter, theme);
         painter.restore_clip(clip);

@@ -34,6 +34,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
   over again only when its pixels change; an overlay with panes leaves its own
   display-sized surface bare. Elsewhere they are painted into the window.
   (#123)
+- Panes repaint only what changed: on Wayland a repaint draws again just the
+  part of each pane its damage covers, leaving the panes it misses alone, and
+  elsewhere the panes it misses aren't painted at all. A pane that moves,
+  comes, goes or changes places needs no repaint asked for: the runtime sees
+  it after the event, and on Wayland only moves its surface.
+  `SAUDADE_CHECK_DAMAGE` checks the panes repainted in part too.
 - `TextEditor` options for an editor that is all text, like a sticky note:
   `with_word_wrap` wraps lines at the field's width, with the arrows,
   Home / End, Page Up / Down, the wheel and the scrollbar going by the lines
