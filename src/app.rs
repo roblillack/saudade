@@ -553,6 +553,11 @@ struct AppHandler {
     buttons: PointerButtons,
     /// The release of a click too quick to have shown — see [`QuickRelease`].
     quick_release: QuickRelease,
+    /// Whether the main window has the keyboard, by its last `Focused` event.
+    main_focused: bool,
+    /// Whether one of the app's windows had the keyboard when the widgets
+    /// were last told: see [`Event::WindowFocus`].
+    window_focused: bool,
     modifiers: Modifiers,
     /// The whole main window is to be repainted.
     needs_redraw: bool,
@@ -869,6 +874,8 @@ impl AppHandler {
             drop_waker: None,
             swallow: KeySwallow::default(),
             quick_release: QuickRelease::default(),
+            main_focused: false,
+            window_focused: false,
             #[cfg(target_os = "macos")]
             menu_bar: app.menu_bar,
             #[cfg(target_os = "macos")]
@@ -1046,6 +1053,15 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         self.flush_file_drag(event_loop);
         #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
         self.flush_os_drags(event_loop);
+        // Once the whole burst is in: the keyboard passing between our own
+        // windows — the main one to a menu — loses it from one and gives it
+        // to the other in separate events.
+        let focused = self.main_focused || self.popups.iter().any(|p| p.focused);
+        if focused != self.window_focused {
+            self.window_focused = focused;
+            self.dispatch(&Event::WindowFocus { focused }, event_loop);
+            self.mark_popups_dirty();
+        }
         // Once the moves and resizes of this burst have all landed — a
         // Win+Shift+Arrow move between displays is several of them.
         #[cfg(windows)]
@@ -1158,6 +1174,7 @@ impl AppHandler {
             // survive that. (On Windows and macOS a menu never takes the
             // keyboard in the first place: see the arm below.)
             WindowEvent::Focused(true) => {
+                self.main_focused = true;
                 self.dismiss_transient_popup(event_loop);
                 // A display's resolution or scaling changed in another app —
                 // "Larger Text" in System Settings — tells the window nothing
@@ -1166,12 +1183,16 @@ impl AppHandler {
                 self.refresh_screen();
                 self.probe_ime(event_loop);
             }
-            // Windows and macOS: a menu leaves the keyboard with the window it
-            // drops from (see `win32_popup`, `macos_popup`), so this losing it
-            // is the user going elsewhere — another app, or a dialog of this
-            // one.
-            #[cfg(any(windows, target_os = "macos"))]
-            WindowEvent::Focused(false) => self.keyboard_left(None, event_loop),
+            // On Windows and macOS a menu leaves the keyboard with the window
+            // it drops from (see `win32_popup`, `macos_popup`), so this losing
+            // it is the user going elsewhere — another app, or a dialog of
+            // this one. (Whether the app as a whole has lost it is worked out
+            // in `about_to_wait`.)
+            WindowEvent::Focused(false) => {
+                self.main_focused = false;
+                #[cfg(any(windows, target_os = "macos"))]
+                self.keyboard_left(None, event_loop);
+            }
             WindowEvent::Resized(new_size) => {
                 self.physical = new_size;
                 if let Some(s) = self.main_surface.as_mut() {
@@ -1353,6 +1374,7 @@ impl AppHandler {
                 let Some(p) = self.popups.get_mut(idx) else {
                     return;
                 };
+                p.focused = focused;
                 if focused {
                     p.was_focused = true;
                     if p.kind == PopupKind::Dialog {
@@ -3183,6 +3205,7 @@ impl AppHandler {
             last_pointer: None,
             cursor_icon: Cursor::Default,
             was_focused: false,
+            focused: false,
             needs_redraw: true,
         })
     }
@@ -3225,6 +3248,8 @@ struct PopupWindow {
     /// read as the user clicking away — see the `Focused` arm in
     /// [`AppHandler::handle_popup_event`].
     was_focused: bool,
+    /// Whether it has the keyboard, by its last `Focused` event.
+    focused: bool,
     needs_redraw: bool,
 }
 

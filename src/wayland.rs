@@ -310,6 +310,7 @@ pub(crate) fn run(app: App) {
 
         keyboard: None,
         keyboard_surface: None,
+        window_focused: false,
         pointer: None,
         seat: None,
         chrome_grab: false,
@@ -493,6 +494,10 @@ struct State {
     /// typed, so this is what tells one typed into the window beneath a dialog
     /// — see [`Self::keyboard_under_dialog`].
     keyboard_surface: Option<wl_surface::WlSurface>,
+    /// Whether one of our surfaces had the keyboard at the last
+    /// [`Self::tick`]: what the widgets were last told with
+    /// [`Event::WindowFocus`].
+    window_focused: bool,
     pointer: Option<wl_pointer::WlPointer>,
     /// The seat the pointer belongs to: what a move, a resize, or the window
     /// menu begun from the decorations we draw is asked for on.
@@ -1127,6 +1132,14 @@ impl State {
     /// gating on these flags we'd attach one buffer per loop tick and
     /// drown the compositor.
     fn tick(&mut self) {
+        // Looked at once all the events read with it are in, so the keyboard
+        // passing from one of our surfaces to another — the main window to a
+        // menu — isn't taken for it leaving.
+        let focused = self.keyboard_surface.is_some();
+        if focused != self.window_focused {
+            self.window_focused = focused;
+            self.dispatch(Event::WindowFocus { focused });
+        }
         self.sync_popup();
         // The text input's surface may have changed hands with a dialog's.
         self.apply_ime();
