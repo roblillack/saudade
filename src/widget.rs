@@ -1,6 +1,10 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::event::{Event, EventCtx};
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 
 /// What kind of subordinate top-level a widget is asking the runtime to
@@ -54,13 +58,13 @@ pub trait Widget {
     ///
     /// Paint what the widget's state is, and leave the state alone: a window
     /// repainted in part (see
-    /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect))
-    /// is painted clipped to the damage, up to a few times a frame, and
-    /// containers skip the children that lie outside it. A model brought up
-    /// to date here, or anything else changed, shows only inside the damage;
-    /// the rest of the window keeps showing what was there. Bring state up to
-    /// date in `event` (an [`Event::Tick`](crate::Event::Tick) for polling)
-    /// and ask for the repaint it needs.
+    /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect)
+    /// and [`Redraw`]) is painted clipped to the damage, up to a few times a
+    /// frame, and containers skip the children that lie outside it. A model
+    /// brought up to date here, or anything else changed, shows only inside
+    /// the damage; the rest of the window keeps showing what was there. Bring
+    /// state up to date in `event` (an [`Event::Tick`](crate::Event::Tick) for
+    /// polling) and ask for the repaint it needs.
     ///
     /// A widget that holds children should paint only those
     /// [`Painter::should_paint`] says yes to, as the built-in containers do:
@@ -75,9 +79,41 @@ pub trait Widget {
     /// Handle a typed input event. Default: ignore.
     fn event(&mut self, _event: &Event, _ctx: &mut EventCtx) {}
 
+    /// Hand each widget this one holds to `f`: every child it owns and
+    /// paints, open or closed, shown or not.
+    ///
+    /// The runtime walks the tree through this to find the widgets'
+    /// [`Redraw`] handles — what lets a widget ask for its own repaint from a
+    /// setter, see [`redraw_handle`](Self::redraw_handle) — and the widgets
+    /// that want [`on_update`](Self::on_update). Every container implements
+    /// it, and so does a shared `Rc<RefCell<W>>`, handing over the widget
+    /// inside.
+    ///
+    /// A widget of the app's own that holds others needn't: the built-in
+    /// widgets inside it still repaint just where they were painted. Only
+    /// what can't say where it shows repaints the whole window — a widget
+    /// that moved, a [`Redraw::request`] of a widget of the app's own — and
+    /// the widgets that poll aren't polled.
+    ///
+    /// Default: no children.
+    fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn Widget)) {}
+
+    /// The handle this widget asks for its repaints with, outside its own
+    /// [`event`](Self::event) — see [`Redraw`].
+    ///
+    /// A widget whose look changes only in its own `event`, through
+    /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect),
+    /// needs none, nor does one that only passes things on to its children,
+    /// nor one that only asks with [`Redraw::request_rect`], which says where.
+    /// Default: none.
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        None
+    }
+
     /// Everything the widget paints, in the same coordinates as
-    /// [`bounds`](Self::bounds): what a container checks against the part of
-    /// the window being repainted before painting the widget at all.
+    /// [`bounds`](Self::bounds): where a [`Redraw::request`] repaints, and
+    /// what a container checks against the part of the window being repainted
+    /// before painting the widget at all.
     ///
     /// Widgets paint inside their bounds, as the default says; one that paints
     /// a little outside them — a focus ring, a shadow — says how far here, or
@@ -87,6 +123,28 @@ pub trait Widget {
     fn paint_bounds(&self) -> Rect {
         self.bounds()
     }
+
+    /// Bring what the widget shows up to date with state it can't hear change
+    /// — a model other widgets share and change — and ask for the repaint
+    /// that needs.
+    ///
+    /// Called after every event, but only on widgets whose
+    /// [`redraw_handle`](Self::redraw_handle) was made with
+    /// [`Redraw::polling`]; the runtime reaches them through
+    /// [`for_each_child`](Self::for_each_child). Note what was last shown,
+    /// compare here, and ask [`Redraw::request`] (or
+    /// [`EventCtx::request_paint_rect`](crate::EventCtx::request_paint_rect))
+    /// for what differs. Runs after every event, pointer moves included, so
+    /// keep it cheap.
+    ///
+    /// Usually the better way round is for whatever changes the state to ask
+    /// for the repaint, with a clone of the widget's [`Redraw`]; this is for
+    /// state that changes in too many places to keep track of.
+    ///
+    /// Requests that steer the dispatch — [`EventCtx::request_dismiss`],
+    /// [`EventCtx::consume_event`], focus — come too late here; make them in
+    /// `event`. Default: nothing.
+    fn on_update(&mut self, _ctx: &mut EventCtx) {}
 
     /// Called when the widget is *cancelled* — closed by Escape or a window's
     /// close button (which the runtime maps to Escape), with no child consuming
@@ -213,5 +271,76 @@ pub trait Widget {
     /// children. Default: no animation.
     fn wants_ticks(&self) -> bool {
         false
+    }
+}
+
+/// A widget shared with the handlers that change it: the tree holds one clone
+/// of the `Rc`, a callback another, and either can reach the widget.
+///
+/// ```ignore
+/// let button = Rc::new(RefCell::new(Button::new(rect, "Launch")));
+/// let check = Checkbox::new(rect, "Armed").on_toggle({
+///     let button = button.clone();
+///     move |_, _, on| button.borrow_mut().set_enabled(on)
+/// });
+/// let root = Container::new(w, h).add(check).add(button);
+/// ```
+///
+/// Every hook is passed on to the widget inside, which the runtime also finds
+/// through [`for_each_child`](Widget::for_each_child) — so its setters repaint
+/// just it, and [`on_update`](Widget::on_update) reaches it there. A callback
+/// mustn't hold a borrow of it while the runtime dispatches, paints or lays
+/// out; `RefCell` panics if one does.
+impl<W: Widget> Widget for Rc<RefCell<W>> {
+    fn bounds(&self) -> Rect {
+        self.borrow().bounds()
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.borrow_mut().paint(painter, theme);
+    }
+    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.borrow_mut().paint_overlay(painter, theme);
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        self.borrow_mut().event(event, ctx);
+    }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut *self.borrow_mut());
+    }
+    fn paint_bounds(&self) -> Rect {
+        self.borrow().paint_bounds()
+    }
+    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        self.borrow_mut().on_cancel(ctx);
+    }
+    fn captures_pointer(&self) -> bool {
+        self.borrow().captures_pointer()
+    }
+    fn focusable(&self) -> bool {
+        self.borrow().focusable()
+    }
+    fn set_focused(&mut self, focused: bool) {
+        self.borrow_mut().set_focused(focused);
+    }
+    fn accepts_accelerators(&self) -> bool {
+        self.borrow().accepts_accelerators()
+    }
+    fn layout(&mut self, bounds: Rect) {
+        self.borrow_mut().layout(bounds);
+    }
+    fn popup_request(&self) -> Option<PopupRequest> {
+        self.borrow().popup_request()
+    }
+    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
+        self.borrow().collect_popups(out);
+    }
+    fn focus_first(&mut self) -> bool {
+        self.borrow_mut().focus_first()
+    }
+    fn paints_own_background(&self) -> bool {
+        self.borrow().paints_own_background()
+    }
+    fn wants_ticks(&self) -> bool {
+        self.borrow().wants_ticks()
     }
 }

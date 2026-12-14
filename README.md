@@ -94,7 +94,7 @@ fn main() {
         .add(
             Button::new(Rect::new(70, 60, 80, 24), "OK")
                 .default(true)
-                .on_click(|cx| cx.close()),
+                .on_click(|_, cx| cx.close()),
         );
 
     App::new(WindowConfig::new("Hello", 220, 100), root).run();
@@ -471,6 +471,8 @@ pub struct EventCtx { /* opaque */ }
 
 impl EventCtx {
     pub fn request_paint(&mut self);             // mark window dirty
+    pub fn request_paint_rect(&mut self, rect: Rect); // repaint just this part
+    pub fn note_handler_ran(&mut self);          // see App::repaint_after_handlers
     pub fn close(&mut self);                     // close the window after dispatch
     pub fn request_focus(&mut self);             // become the keyboard target
     pub fn release_focus(&mut self);             // drop keyboard focus
@@ -893,7 +895,7 @@ action.
 ```rust
 Button::new(Rect::new(317, 16, 60, 22), "OK")
     .default(true)
-    .on_click(|cx| cx.close());
+    .on_click(|_, cx| cx.close());
 ```
 
 Press behavior matches Windows: pressing inside arms the button,
@@ -939,7 +941,7 @@ let orientation = ButtonGroup::horizontal(Rect::new(104, 48, 184, 24))
         GroupButton::new("Portrait").with_icon(PORTRAIT), // icon and label
         GroupButton::new("Landscape").with_icon(LANDSCAPE),
     ])
-    .on_change(|cx, index| {
+    .on_change(|_, cx, index| {
         // fires when the user selects a different button
         cx.request_paint();
     });
@@ -975,7 +977,7 @@ label to the right.
 ```rust
 Checkbox::new(Rect::new(16, 200, 200, 16), "Add to favorites")
     .checked(true)
-    .on_toggle(|cx, checked| {
+    .on_toggle(|_, cx, checked| {
         // fires with the new state
         cx.request_paint();
     });
@@ -1323,7 +1325,7 @@ control — use it to dial a number.
 let slider = Slider::new(Rect::new(16, 16, 200, 24), 0, 100)
     .with_value(40)
     .with_step(5)                       // arrow-key increment (default 1)
-    .on_change(|cx, value| {
+    .on_change(|_, cx, value| {
         // fires on every change, including continuously during a drag
         cx.request_paint();
     });
@@ -1357,7 +1359,7 @@ in already.
 
 ```rust
 let paper = SpinButton::vertical(Rect::new(272, 16, 16, 24))
-    .on_step(|cx, steps| {
+    .on_step(|_, cx, steps| {
         // +1 for the up / right arrow, -1 for the down / left one
         cx.request_paint();
     });
@@ -1404,7 +1406,7 @@ anywhere one line is enough.
 ```rust
 let celsius = TextInput::new(Rect::new(16, 16, 120, 22))
     .with_text("0")
-    .on_change(|cx, text| {
+    .on_change(|_, cx, text| {
         // fires on every edit made in the field, with the new text
         cx.request_paint();
     });
@@ -1464,7 +1466,7 @@ let margin = NumberInput::new(Rect::new(72, 120, 72, 24))
     .with_precision(1)                  // decimals shown (default 0) — set it
     .with_value(25.0)                   // before the value, which it rounds
     .with_unit("mm")                    // grey, next to the arrows (default none)
-    .on_change(|cx, mm| {
+    .on_change(|_, cx, mm| {
         // fires whenever the user changes the value
         cx.request_paint();
     });
@@ -1722,7 +1724,7 @@ edge.
 let flight_type = Dropdown::new(Rect::new(16, 16, 200, 24))
     .with_items(["one-way flight", "return flight"])
     .with_selected(0)
-    .on_change(|cx, index| {
+    .on_change(|_, cx, index| {
         // fires whenever the selection changes
         cx.request_paint();
     });
@@ -1775,9 +1777,8 @@ the way a native dialog does (see "Backends").
 
 A `Modal` sits in the widget tree as an overlay of the root `Column`,
 painting nothing until it is shown. Whatever opens it — a button, a menu
-item — needs a handle on it too, so hold it in an `Rc<RefCell<Modal>>` and
-put a small adapter in the tree that forwards every `Widget` method to it
-(`SharedModal` in `examples/dialogs.rs` is one to copy):
+item — needs a handle on it too, so hold it in an `Rc<RefCell<Modal>>` and add a
+clone of that to the tree — an `Rc<RefCell<W>>` of any widget is a widget:
 
 ```rust
 let modal = Rc::new(RefCell::new(Modal::new().on_dismiss(|cx| {
@@ -1787,7 +1788,7 @@ let modal = Rc::new(RefCell::new(Modal::new().on_dismiss(|cx| {
 
 let root = Column::new()
     .add_fill(content)
-    .add_overlay(SharedModal(modal.clone()));
+    .add_overlay(modal.clone());
 
 // From a button or menu item:
 modal.borrow_mut().show("Set value", Size::new(280, 160), Box::new(body));
@@ -1821,8 +1822,8 @@ its diameter slider in a `Modal` too.
 
 The ready-made message box, built on `Modal`: an icon, the message, and an
 OK button, in a window with the title given. It is owned the same way — an
-`Rc<RefCell<Dialog>>` behind an adapter added with `Column::add_overlay`
-(`SharedDialog` in `examples/dialogs.rs`) — and one `Dialog` can show any
+`Rc<RefCell<Dialog>>`, a clone of which is added with
+`Column::add_overlay` — and one `Dialog` can show any
 number of messages in turn.
 
 ```rust
@@ -1949,7 +1950,10 @@ pub trait Widget {
     fn paint(&mut self, painter: &mut Painter, theme: &Theme);
     fn paint_overlay(&mut self, _painter: &mut Painter, _theme: &Theme) {}
     fn event(&mut self, _event: &Event, _ctx: &mut EventCtx) {}
+    fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn Widget)) {}
+    fn redraw_handle(&self) -> Option<&Redraw> { None }
     fn paint_bounds(&self) -> Rect { self.bounds() }
+    fn on_update(&mut self, _ctx: &mut EventCtx) {}
     fn on_cancel(&mut self, _ctx: &mut EventCtx) {}
     fn captures_pointer(&self) -> bool { false }
     fn focusable(&self) -> bool { false }
@@ -1969,10 +1973,30 @@ pub trait Widget {
 - `paint_overlay` runs after every sibling's `paint` — for popups,
   tooltips, drag previews. Default: no-op.
 - `event` reacts to typed input; default is no-op.
+- `for_each_child` hands every widget this one holds to `f`. The runtime
+  walks the tree through it to find the widgets' repaint handles; every
+  container implements it. A widget of the app's own that holds others
+  needn't: the built-in widgets inside still repaint just where they were
+  painted, and only one that moved repaints the whole window.
+- An `Rc<RefCell<W>>` of a widget is a widget too, passing every hook on to
+  the one inside: add one clone of it to the tree and keep another in the
+  handlers that change it, with no wrapper to write.
+- `redraw_handle` returns the widget's `Redraw`, if it has one: what it asks
+  for its own repaint with from a setter, or from anywhere else outside its
+  own `event`. The built-in widgets' setters do, so a handler can call
+  `button.set_enabled(false)` or `list.set_items(…)` and ask for no repaint.
+  A request repaints the widget's `paint_bounds`, where it is and where it
+  last was. A widget of the app's own that asks with
+  `request_rect(self.bounds())` needn't hand out its handle at all: keeping
+  one is all the wiring it needs. Clones share the handle, so a handler can
+  hold the handle of a widget it changes and ask for its repaint.
 - `paint_bounds` is everything the widget paints — its bounds unless it
   paints a focus ring or shadow outside them. Containers skip a child whose
   paint bounds lie outside the part of the window being repainted
   (`Painter::should_paint`).
+- `on_update` runs after every event, but only for a widget whose handle is
+  `Redraw::polling()`: for one that shows state it can't hear change — a
+  model other widgets share — and compares there.
 - `on_cancel` is called when the widget is closed by Escape or a
   window's close button rather than by its own request — a `Modal`
   calls it on its content, the runtime on the root widget. A dialog
@@ -2675,10 +2699,7 @@ zoom toggle.
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use saudade::{
-    App, Column, Event, EventCtx, Menu, MenuBar, MenuItem, MenuRole, Painter,
-    Rect, TextEditor, Theme, Widget, WindowConfig,
-};
+use saudade::{App, Column, Menu, MenuBar, MenuItem, MenuRole, Rect, TextEditor, WindowConfig};
 
 const W: i32 = 520;
 const H: i32 = 340;
@@ -2695,10 +2716,7 @@ fn main() {
             vec![
                 MenuItem::action("&New", {
                     let editor = editor.clone();
-                    move |cx| {
-                        editor.borrow_mut().set_text("");
-                        cx.request_paint();
-                    }
+                    move |_| editor.borrow_mut().set_text("")
                 }),
                 MenuItem::separator(),
                 MenuItem::action("E&xit", |cx| cx.close()).with_role(MenuRole::Quit),
@@ -2706,24 +2724,13 @@ fn main() {
         ));
 
     // The editor fills the window; the bar goes to the `App`, which puts it
-    // above the editor — or, on a Mac, into the system menu bar.
-    let root = Column::new().add_fill(SharedEditor(editor.clone()));
+    // above the editor — or, on a Mac, into the system menu bar. The tree
+    // holds one clone of the editor, the menu's handler another.
+    let root = Column::new().add_fill(editor.clone());
 
     App::new(WindowConfig::new("Notepad", W, H).resizable(true), root)
         .with_menu_bar(menu_bar)
         .run();
-}
-
-// Tiny adapter so the menu callbacks can mutate the shared editor.
-struct SharedEditor(Rc<RefCell<TextEditor>>);
-
-impl Widget for SharedEditor {
-    fn bounds(&self) -> Rect { self.0.borrow().bounds() }
-    fn layout(&mut self, r: Rect) { self.0.borrow_mut().layout(r) }
-    fn paint(&mut self, p: &mut Painter, t: &Theme) { self.0.borrow_mut().paint(p, t) }
-    fn event(&mut self, e: &Event, c: &mut EventCtx) { self.0.borrow_mut().event(e, c) }
-    fn focusable(&self) -> bool { self.0.borrow().focusable() }
-    fn set_focused(&mut self, f: bool) { self.0.borrow_mut().set_focused(f) }
 }
 ```
 

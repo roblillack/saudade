@@ -46,21 +46,94 @@ While pre-1.0, the minor version is bumped for breaking changes.
   they no longer get. (#128)
 - `Rect::intersects`, `Rect::intersection`, `Rect::union` and
   `Damage::intersects`. (#128)
+- `Redraw`, a widget's handle to ask for its own repaint from anywhere — a
+  setter, another widget's handler, a menu item, a timer: `request` repaints
+  the widget where it is and where it last was, `request_rect` part of it,
+  `request_full` the whole window. A request marks the widget and its
+  ancestors; after the event the runtime walks down only the marked branches
+  and repaints what they asked for. Every built-in widget has one and its
+  setters use it — `set_enabled`, `set_items`, `set_text`, `set_selected` —
+  so a handler that changes other widgets needn't ask for a repaint. Clones
+  share the handle: a handler can hold the handle of a widget of the app's
+  own and ask for its repaint. (#126)
+- `Widget::for_each_child` and `Widget::redraw_handle`. The runtime finds
+  the widgets' `Redraw` handles through `redraw_handle`, walking the tree
+  with `for_each_child`, which every container implements. A widget the
+  runtime can't reach — inside a widget of the app's own without
+  `for_each_child` — still repaints only what it asked for where that says
+  where: a `Redraw::request_rect`, or a built-in widget, which notes where
+  it was painted. One that moved, or a `Redraw::request` of a widget of the
+  app's own, repaints the whole window. So a widget of the app's own needs
+  no more than a `Redraw` it asks with `request_rect`, and one that holds
+  others needn't implement `for_each_child`. (#126)
+- `Widget::on_update`, called after every event on the widgets whose handle
+  is `Redraw::polling()`: for a widget that shows state it can't hear change
+  — a model other widgets share — to compare and ask for the repaint that
+  needs. (#126)
+- `App::repaint_after_handlers` (and `MockBackend::with_repaint_after_handlers`)
+  repaints the whole window after every handler of the app's a widget runs,
+  as saudade did before widgets could ask for less: for an app whose own
+  widgets don't ask for the repaints its handlers' changes need. The built-in
+  widgets report their handlers with `EventCtx::note_handler_ran`, which
+  widgets of an app's own can call too. (#126)
+- `Widget` for `Rc<RefCell<W>>`: a widget shared with the handlers that
+  change it goes into the tree as a clone of its `Rc`, every hook passed on
+  to the widget inside. The `Shared…` wrappers the examples spelled out for
+  each widget type are gone. (#126)
+- `Hash` for `Point`, `Size`, `Rect`, `Color` and `BevelStyle`. (#126)
+- `ScrollBar::set_content_rect`, where the host draws what the bar scrolls:
+  a scroll then repaints only the bar and that rectangle instead of the whole
+  window. `List`, `TextEditor` and `Dropdown` set it for their own bars.
+  (#126)
 
 ### Changed
 
 - **Breaking:** `TextInput`, `TextEditor` and `Button` repaint only
   themselves for changes that show nowhere else: typing, the caret blinking,
-  moving the caret, selecting, scrolling, a button sinking and rising. A click
-  that takes the focus, a `TextInput` edit that reaches its `on_change`
-  handler and a `Button` click that reaches its `on_click` handler still
-  repaint the whole window, so handlers that change other widgets keep
-  showing without asking. A blink of `TextEditor`'s caret repaints only the
-  caret's line. A widget that hands events to one of them and changes
-  something of its own on the way — moves its own focus, say — used to be
-  repainted along with it and now has to ask with `request_paint` itself.
-  A widget whose `paint` updates state (polls a model, re-places children)
-  shows the update only where the window is repainted. (#128)
+  moving the caret, selecting, scrolling, a button sinking and rising. A
+  blink of `TextEditor`'s caret repaints only the caret's line. A widget
+  that hands events to one of them and changes something of its own on the
+  way — moves its own focus, say — used to be repainted along with it and
+  now has to ask with `request_paint` itself. A widget whose `paint` updates
+  state (polls a model, re-places children) shows the update only where the
+  window is repainted. (#128)
+- **Breaking:** `List`, `Dropdown`, `Checkbox` and `ScrollBar` repaint only
+  what changed, too. A `List` repaints the rows selected, deselected or left
+  by the focus ring, or all of itself when it scrolls; a `Dropdown` its field
+  for a new selection and its popup for a new highlight or scroll, both as it
+  opens and closes; a `Checkbox` its box; a `ScrollBar` itself for an arrow
+  sinking and rising. A scroll of a `ScrollBar` without a content rectangle
+  still repaints the whole window. (#126)
+- **Breaking:** moving the focus repaints only the widget that loses it and
+  the one that takes it, not the whole window: `Container`, `Column` and
+  `Row` repaint their `paint_bounds`, so a widget that paints its focus
+  outside its bounds has to say so there (`Checkbox` now does), and the
+  built-in widgets repaint themselves when told they gained or lost it, for
+  a container of an app's own that doesn't. `Container::focus_child`,
+  `Column::focus_child` and `Row::focus_child` repaint them too. (#126)
+- **Breaking:** an event that reaches a handler — `Button::on_click`,
+  `TextInput::on_change`, `Checkbox::on_toggle`, `Dropdown::on_change`, a
+  `List` activation, a menu item — no longer repaints the whole window. What
+  the handler changed repaints itself: built-in widgets through their setters
+  (see `Redraw`), and widgets of the app's own have to ask, or the app turns
+  on `App::repaint_after_handlers`. `SAUDADE_CHECK_DAMAGE=1` reports what a
+  repaint missed. (#126)
+- **Breaking:** handlers get the widget they belong to first:
+  `Button::on_click(|button, ctx| …)`, and likewise `Checkbox::on_toggle`,
+  `Dropdown`, `TextInput`, `Slider`, `NumberInput` and `ButtonGroup`'s
+  `on_change`, and `SpinButton::on_step`, the value they had as their last
+  argument. A handler can change its own widget there, which it couldn't
+  through the `Rc` the tree holds it in: that is borrowed while the handler
+  runs. (#126)
+- **Breaking:** the fields that change what a widget shows are private, so
+  that changing them repaints it; use the setters: `Label` (`set_text`,
+  `set_size`, `set_color`, `set_background`, `set_rect`), `Button`
+  (`set_label`, `set_icon`, `set_default`, `set_rect`), `Bevel`
+  (`set_style`, `set_rect`), `Image` (`pixels_mut`, `set_position`),
+  `TextInput` and `TextEditor` (`set_rect`, `TextEditor::set_font_size`),
+  `Container` (`set_size`, `set_background`, `set_border`), `Column` and
+  `Row` (`set_background`). None of them can be built with a struct
+  expression any more; use their constructors. (#126)
 - `Painter::fill_pattern` and `fill_pattern_around` honour the clip. (#128)
 
 ### Performance

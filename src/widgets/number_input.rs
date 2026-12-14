@@ -1,13 +1,14 @@
 use crate::event::{Event, EventCtx, Ime, Key, MouseButton, NamedKey};
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widgets::scrollbar::SCROLLBAR_THICKNESS;
 use crate::widgets::spin_button::SpinButton;
 use crate::widgets::text_input::TextInput;
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, f64)>;
+type ChangeHandler = Box<dyn FnMut(&mut NumberInput, &mut EventCtx, f64)>;
 
 /// Width of the spin buttons along the field's right edge: a scrollbar's
 /// breadth, which is what the arrows on them are drawn for.
@@ -58,6 +59,7 @@ pub struct NumberInput {
     /// Shown after the number, inside the field; empty for none.
     unit: String,
     on_change: Option<ChangeHandler>,
+    redraw: Redraw,
 }
 
 impl NumberInput {
@@ -77,6 +79,7 @@ impl NumberInput {
             precision: 0,
             unit: String::new(),
             on_change: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -94,7 +97,11 @@ impl NumberInput {
     /// default) shows none. It is only shown, not part of the text: it can't
     /// be typed over or selected, and the value doesn't include it.
     pub fn set_unit(&mut self, unit: impl Into<String>) {
-        self.unit = unit.into();
+        let unit = unit.into();
+        if unit != self.unit {
+            self.redraw.request();
+        }
+        self.unit = unit;
     }
 
     pub fn with_value(mut self, value: f64) -> Self {
@@ -126,9 +133,13 @@ impl NumberInput {
     /// typing, with the arrows or keys, or with the wheel. Never for
     /// [`set_value`](Self::set_value) or the other setters, so two inputs
     /// that update each other don't loop.
+    ///
+    /// The handler gets the input itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, f64) + 'static,
+        F: FnMut(&mut NumberInput, &mut EventCtx, f64) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -138,7 +149,7 @@ impl NumberInput {
     /// that wire it up once the widgets it talks to exist.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, f64) + 'static,
+        F: FnMut(&mut NumberInput, &mut EventCtx, f64) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -286,8 +297,11 @@ impl NumberInput {
             return;
         }
         self.value = value;
-        if let Some(handler) = self.on_change.as_mut() {
-            handler(ctx, value);
+        if let Some(mut handler) = self.on_change.take() {
+            handler(self, ctx, value);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
+            ctx.note_handler_ran();
         }
     }
 
@@ -377,7 +391,17 @@ impl Widget for NumberInput {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.field);
+        f(&mut self.spin);
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let size = theme.font_size;
         let unit_w = if self.unit.is_empty() {
             0
@@ -529,6 +553,9 @@ impl Widget for NumberInput {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
         self.place_parts();
     }
@@ -550,7 +577,7 @@ mod tests {
     fn editing(input: NumberInput) -> (NumberInput, Rc<RefCell<Vec<f64>>>) {
         let changes = Rc::new(RefCell::new(Vec::new()));
         let sink = changes.clone();
-        let mut input = input.on_change(move |_cx, value| sink.borrow_mut().push(value));
+        let mut input = input.on_change(move |_, _cx, value| sink.borrow_mut().push(value));
         input.set_focused(true);
         input.select_all();
         (input, changes)

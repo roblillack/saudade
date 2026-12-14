@@ -20,8 +20,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Button, Color, Column, Container, Dialog, Dropdown, Event, EventCtx, Label, Painter,
-    PopupRequest, Rect, TextInput, Theme, Widget, WindowConfig,
+    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, TextInput, Theme, Widget,
+    WindowConfig,
 };
 
 const W: i32 = 300;
@@ -72,7 +72,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 let start = start.clone();
                 let back = back.clone();
                 let dialog = dialog.clone();
-                move |cx| {
+                move |_, _| {
                     let is_return = flight_type.borrow().selected_index() == Some(RETURN);
                     let start_date = start.borrow().text();
                     let message = if is_return {
@@ -85,7 +85,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                         format!("You have booked a one-way flight on {}.", start_date)
                     };
                     dialog.borrow_mut().show_info("Flight booked", message);
-                    cx.request_paint();
                 }
             }),
     ));
@@ -97,7 +96,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |cx, idx| {
+        move |_, _, idx| {
             let is_return = idx == RETURN;
             // Safe to mutate `back` here: this runs from the dropdown's event,
             // not the return field's.
@@ -112,7 +111,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 &start_err,
                 &back_err,
             );
-            cx.request_paint();
         }
     });
 
@@ -122,11 +120,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |cx, text| {
+        move |_, _, text| {
             let is_return = flight_type.borrow().selected_index() == Some(RETURN);
             let back_text = back.borrow().text();
             revalidate(text, &back_text, is_return, &book, &start_err, &back_err);
-            cx.request_paint();
         }
     });
 
@@ -136,30 +133,27 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let book = book.clone();
         let start_err = start_err.clone();
         let back_err = back_err.clone();
-        move |cx, text| {
+        move |_, _, text| {
             let is_return = flight_type.borrow().selected_index() == Some(RETURN);
             let start_text = start.borrow().text();
             revalidate(&start_text, text, is_return, &book, &start_err, &back_err);
-            cx.request_paint();
         }
     });
 
     let content = Container::new(W, H)
-        .add(SharedTextInput(start.clone()))
-        .add(SharedTextInput(back.clone()))
-        .add(SharedLabel(start_err.clone()))
-        .add(SharedLabel(back_err.clone()))
-        .add(SharedButton(book.clone()))
+        .add(start.clone())
+        .add(back.clone())
+        .add(start_err.clone())
+        .add(back_err.clone())
+        .add(book.clone())
         // The dropdown is added last so its popup paints above its siblings in
         // the overlay pass.
-        .add(SharedDropdown(flight_type.clone()));
+        .add(flight_type.clone());
 
     // Like the picker example: wrap the fixed-size form as the fill child and
     // float the dialog as an overlay so the runtime can host it in its own
     // top-level window.
-    let root = Column::new()
-        .add_fill(content)
-        .add_overlay(SharedDialog(dialog.clone()));
+    let root = Column::new().add_fill(content).add_overlay(dialog.clone());
 
     (WindowConfig::new("Flight Booker", W, H), root)
 }
@@ -203,8 +197,8 @@ fn revalidate(
 
     book.borrow_mut()
         .set_enabled(!start_bad && !back_bad && !out_of_order);
-    start_err.borrow_mut().text = invalid_text(start_bad);
-    back_err.borrow_mut().text = invalid_text(back_bad);
+    start_err.borrow_mut().set_text(invalid_text(start_bad));
+    back_err.borrow_mut().set_text(invalid_text(back_bad));
 }
 
 fn invalid_text(bad: bool) -> String {
@@ -212,143 +206,5 @@ fn invalid_text(bad: bool) -> String {
         "invalid date".to_string()
     } else {
         String::new()
-    }
-}
-
-// ============================================================================
-// Shared adapters — the same pattern as the picker / timer examples, letting
-// the callbacks and the widget tree both hold the live widget. See the README.
-// ============================================================================
-
-struct SharedDropdown(Rc<RefCell<Dropdown>>);
-
-impl Widget for SharedDropdown {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-}
-
-struct SharedTextInput(Rc<RefCell<TextInput>>);
-
-impl Widget for SharedTextInput {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-}
-
-struct SharedButton(Rc<RefCell<Button>>);
-
-impl Widget for SharedButton {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedLabel(Rc<RefCell<Label>>);
-
-impl Widget for SharedLabel {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedDialog(Rc<RefCell<Dialog>>);
-
-impl Widget for SharedDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
     }
 }

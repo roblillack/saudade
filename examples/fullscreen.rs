@@ -40,6 +40,12 @@ impl Widget for Demo {
         self.rect
     }
 
+    /// What it shows follows the fullscreen state, which only its own
+    /// `event` sees change, and repaints for; the button repaints itself.
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.button);
+    }
+
     fn layout(&mut self, bounds: Rect) {
         self.rect = bounds;
         let card = self.card();
@@ -73,11 +79,6 @@ impl Widget for Demo {
             theme.font_size,
             theme.disabled_text,
         );
-        self.button.label = if self.fullscreen {
-            "Leave Full Screen".into()
-        } else {
-            "Full Screen".into()
-        };
         self.button.paint(painter, theme);
     }
 
@@ -103,6 +104,7 @@ impl Widget for Demo {
         }
         if ctx.is_fullscreen() != self.fullscreen {
             self.fullscreen = ctx.is_fullscreen();
+            self.button.set_label(button_label(self.fullscreen));
             ctx.request_paint();
         }
     }
@@ -113,6 +115,14 @@ impl Widget for Demo {
 
     fn focusable(&self) -> bool {
         true
+    }
+}
+
+fn button_label(fullscreen: bool) -> &'static str {
+    if fullscreen {
+        "Leave Full Screen"
+    } else {
+        "Full Screen"
     }
 }
 
@@ -128,8 +138,8 @@ fn main() {
 pub fn window(start_fullscreen: bool) -> (WindowConfig, impl Widget) {
     let demo = Demo {
         rect: Rect::new(0, 0, 0, 0),
-        button: Button::new(Rect::new(0, 0, 0, 0), "Full Screen")
-            .on_click(|cx| cx.toggle_fullscreen()),
+        button: Button::new(Rect::new(0, 0, 0, 0), button_label(start_fullscreen))
+            .on_click(|_, cx| cx.toggle_fullscreen()),
         fullscreen: start_fullscreen,
     };
     (

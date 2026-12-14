@@ -4,6 +4,7 @@ use crate::event::{Event, EventCtx, MouseButton};
 use crate::geometry::{Color, Point, Rect};
 use crate::include_svg;
 use crate::painter::{Merged, Painter};
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
@@ -89,6 +90,10 @@ pub struct ScrollBar {
     /// scroll smoothly instead of snapping a whole step at a time — including
     /// on a bar whose unit is a pixel, where one line is `line_step` of them.
     wheel_accum: f32,
+    /// Where the host draws what `value` scrolls — see
+    /// [`set_content_rect`](ScrollBar::set_content_rect).
+    content: Option<Rect>,
+    redraw: Redraw,
 }
 
 impl ScrollBar {
@@ -103,6 +108,8 @@ impl ScrollBar {
             drag_offset: None,
             held: None,
             wheel_accum: 0.0,
+            content: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -119,6 +126,9 @@ impl ScrollBar {
     }
 
     pub fn set_rect(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.redraw.request_moved();
+        }
         self.rect = rect;
     }
 
@@ -127,7 +137,11 @@ impl ScrollBar {
     }
 
     pub fn set_value(&mut self, value: i32) {
-        self.value = value.clamp(0, self.max);
+        let value = value.clamp(0, self.max);
+        if value != self.value {
+            self.value = value;
+            self.redraw.request();
+        }
     }
 
     pub fn max(&self) -> i32 {
@@ -141,8 +155,12 @@ impl ScrollBar {
     /// Tell the bar how large the visible window is and how far it can
     /// scroll. `value` is re-clamped to the new range.
     pub fn set_range(&mut self, viewport: i32, max: i32) {
-        self.viewport = viewport.max(0);
-        self.max = max.max(0);
+        let (viewport, max) = (viewport.max(0), max.max(0));
+        if (viewport, max) != (self.viewport, self.max) {
+            self.redraw.request();
+        }
+        self.viewport = viewport;
+        self.max = max;
         if self.value > self.max {
             self.value = self.max;
         }
@@ -157,6 +175,18 @@ impl ScrollBar {
         self.line_step = step.max(1);
     }
 
+    /// Tell the bar where its host draws what `value` scrolls, so a scroll
+    /// repaints only the bar and `rect`; `None`, the default, repaints the
+    /// whole window, as the bar can't know what else shows its value.
+    ///
+    /// Whatever the host paints from `value` has to lie inside `rect`: a
+    /// pane's rows, a document's text. Changes that show only on the bar — an
+    /// arrow button sinking and rising, a drag that doesn't move the thumb —
+    /// repaint just the bar either way.
+    pub fn set_content_rect(&mut self, rect: Option<Rect>) {
+        self.content = rect;
+    }
+
     /// Abandon any in-progress thumb drag or held arrow button. A host that can
     /// be torn down mid-gesture (e.g. a dropdown popup that closes on focus
     /// loss) calls this so a stale `drag_offset` can't grab the thumb on the
@@ -164,6 +194,9 @@ impl ScrollBar {
     /// the pointer or requesting ticks.
     pub fn end_drag(&mut self) {
         self.drag_offset = None;
+        if self.sunk_arrow().is_some() {
+            self.redraw.request();
+        }
         self.held = None;
     }
 
@@ -254,15 +287,14 @@ impl ScrollBar {
     /// document units, the same distance an arrow button covers, so a gesture
     /// travels the same way on screen whether `value` counts rows or pixels.
     /// Sub-unit movement is banked in `wheel_accum` until it adds up to a whole
-    /// unit. Returns `true` if `value` actually moved, so callers can decide
-    /// whether to repaint.
-    fn scroll_lines(&mut self, lines: f32) -> bool {
+    /// unit.
+    fn scroll_lines(&mut self, lines: f32) {
         self.wheel_accum += lines * self.line_step as f32;
         let whole = self.wheel_accum.trunc();
         self.wheel_accum -= whole;
         let step = whole as i32;
         if step == 0 {
-            return false;
+            return;
         }
         let before = self.value;
         self.scroll_by(step);
@@ -270,14 +302,31 @@ impl ScrollBar {
             // Saturated at an end — drop the leftover so reversing direction
             // responds on the very next notch instead of unwinding the bank.
             self.wheel_accum = 0.0;
-            false
-        } else {
-            true
         }
     }
 
     fn page_step(&self) -> i32 {
         self.viewport.max(1)
+    }
+
+    /// The arrow painted sunk in: the held one, while the pointer is over it.
+    fn sunk_arrow(&self) -> Option<ArrowDir> {
+        self.held.filter(|h| h.armed).map(|h| h.dir)
+    }
+
+    /// Ask for the repaint a change since `value` and `sunk` calls for: the
+    /// bar and its content after a scroll, the bar alone when only an arrow
+    /// sank or rose.
+    fn repaint_since(&self, value: i32, sunk: Option<ArrowDir>, ctx: &mut EventCtx) {
+        if self.value != value {
+            ctx.request_paint_rect(self.rect);
+            match self.content {
+                Some(content) => ctx.request_paint_rect(content),
+                None => ctx.request_paint(),
+            }
+        } else if self.sunk_arrow() != sunk {
+            ctx.request_paint_rect(self.rect);
+        }
     }
 
     /// Rect of the arrow button currently held, if any.
@@ -290,14 +339,13 @@ impl ScrollBar {
 
     /// Drive the held-button auto-repeat from an [`Event::Tick`]. After the
     /// initial [`REPEAT_DELAY`] from the press, scrolls one line-step every
-    /// [`REPEAT_INTERVAL`] for as long as the button stays armed. Returns `true`
-    /// if `value` actually moved, so the caller can decide whether to repaint.
-    fn tick_repeat(&mut self) -> bool {
+    /// [`REPEAT_INTERVAL`] for as long as the button stays armed.
+    fn tick_repeat(&mut self) {
         let Some(held) = self.held else {
-            return false;
+            return;
         };
         if !held.armed {
-            return false;
+            return;
         }
         let now = Instant::now();
         // Wait out the initial delay (timed from the press) before the first
@@ -306,7 +354,7 @@ impl ScrollBar {
         if now.duration_since(held.pressed_at) < REPEAT_DELAY
             || now.duration_since(held.last_repeat) < REPEAT_INTERVAL
         {
-            return false;
+            return;
         }
         if let Some(h) = self.held.as_mut() {
             h.last_repeat = now;
@@ -315,9 +363,7 @@ impl ScrollBar {
             ArrowDir::Negative => -self.line_step,
             ArrowDir::Positive => self.line_step,
         };
-        let before = self.value;
         self.scroll_by(step);
-        self.value != before
     }
 
     fn handle_press(&mut self, pos: Point) {
@@ -378,26 +424,23 @@ impl Widget for ScrollBar {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let up = self.neg_arrow_rect();
         let down = self.pos_arrow_rect();
         let thumb_opt = (self.max > 0).then(|| self.thumb_rect());
 
         // A held arrow paints depressed — but only while the pointer is still
         // over it (armed), so dragging off a held button pops it back out.
-        let (neg_pressed, pos_pressed) = match self.held {
-            Some(HeldButton {
-                dir: ArrowDir::Negative,
-                armed: true,
-                ..
-            }) => (true, false),
-            Some(HeldButton {
-                dir: ArrowDir::Positive,
-                armed: true,
-                ..
-            }) => (false, true),
-            _ => (false, false),
-        };
+        let sunk = self.sunk_arrow();
+        let (neg_pressed, pos_pressed) = (
+            sunk == Some(ArrowDir::Negative),
+            sunk == Some(ArrowDir::Positive),
+        );
 
         // Track: the Win 3.1 "newsprint" checkerboard (black on gray, unless
         // the theme inks it otherwise) that shows in the gap between the
@@ -482,6 +525,10 @@ impl Widget for ScrollBar {
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        // Whatever the event, what it changed is repainted at the end: the bar
+        // alone for an arrow sinking or rising, the bar and what it scrolls
+        // for a new value.
+        let (value, sunk) = (self.value, self.sunk_arrow());
         match event {
             Event::PointerDown {
                 pos,
@@ -489,11 +536,9 @@ impl Widget for ScrollBar {
                 ..
             } => {
                 self.handle_press(*pos);
-                ctx.request_paint();
             }
             Event::PointerMove { pos } if self.drag_offset.is_some() => {
                 self.handle_drag(*pos);
-                ctx.request_paint();
             }
             // While an arrow button is held, track whether the pointer is still
             // over it: sliding off pauses the depressed look and the repeat,
@@ -501,11 +546,8 @@ impl Widget for ScrollBar {
             // out when you drag away from it.
             Event::PointerMove { pos } if self.held.is_some() => {
                 let over = self.held_button_rect().is_some_and(|r| r.contains(*pos));
-                if let Some(h) = self.held.as_mut()
-                    && h.armed != over
-                {
+                if let Some(h) = self.held.as_mut() {
                     h.armed = over;
-                    ctx.request_paint();
                 }
             }
             Event::PointerUp {
@@ -514,7 +556,6 @@ impl Widget for ScrollBar {
             } if self.drag_offset.is_some() || self.held.is_some() => {
                 self.drag_offset = None;
                 self.held = None;
-                ctx.request_paint();
             }
             // The pointer left the window mid-gesture — most often because an
             // outbound drag-and-drop (or a popup teardown) revoked our pointer
@@ -525,14 +566,11 @@ impl Widget for ScrollBar {
             Event::PointerLeave if self.drag_offset.is_some() || self.held.is_some() => {
                 self.drag_offset = None;
                 self.held = None;
-                ctx.request_paint();
             }
             // Auto-repeat the held arrow's line-step scroll at the key-repeat
             // cadence for as long as the button stays armed.
             Event::Tick if self.held.is_some() => {
-                if self.tick_repeat() {
-                    ctx.request_paint();
-                }
+                self.tick_repeat();
             }
             Event::Scroll {
                 delta_x, delta_y, ..
@@ -541,12 +579,11 @@ impl Widget for ScrollBar {
                     Orientation::Vertical => *delta_y,
                     Orientation::Horizontal => *delta_x,
                 };
-                if self.scroll_lines(lines) {
-                    ctx.request_paint();
-                }
+                self.scroll_lines(lines);
             }
             _ => {}
         }
+        self.repaint_since(value, sunk, ctx);
         // While a button is held, keep the animation clock alive by pushing a
         // one-shot tick request on every event we handle (the press that grabs
         // the button, each repeat tick, the re-arming moves). This rides the
@@ -567,11 +604,14 @@ impl Widget for ScrollBar {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ArrowDir {
     Negative,
     Positive,

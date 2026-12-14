@@ -1,13 +1,14 @@
 use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::{Point, Rect};
 use crate::painter::{Merged, Painter};
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widgets::button::paint_face;
 use crate::widgets::scrollbar::Orientation;
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, usize)>;
+type ChangeHandler = Box<dyn FnMut(&mut ButtonGroup, &mut EventCtx, usize)>;
 
 /// One button of a [`ButtonGroup`]: a label, an icon, or both, drawn the way a
 /// [`Button`](crate::widgets::Button) draws its own.
@@ -81,6 +82,7 @@ pub struct ButtonGroup {
     focused: bool,
     enabled: bool,
     on_change: Option<ChangeHandler>,
+    redraw: Redraw,
 }
 
 impl ButtonGroup {
@@ -95,6 +97,7 @@ impl ButtonGroup {
             focused: false,
             enabled: true,
             on_change: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -125,6 +128,7 @@ impl ButtonGroup {
     /// are no buttons left).
     pub fn set_buttons(&mut self, buttons: Vec<GroupButton>) {
         self.buttons = buttons;
+        self.redraw.request();
         self.selected = match self.selected {
             Some(i) if i < self.buttons.len() => Some(i),
             _ if self.buttons.is_empty() => None,
@@ -150,14 +154,22 @@ impl ButtonGroup {
     /// button selects none. Doesn't call `on_change`, so programmatic updates
     /// can't loop back through it.
     pub fn set_selected(&mut self, index: Option<usize>) {
-        self.selected = index.filter(|&i| i < self.buttons.len());
+        let index = index.filter(|&i| i < self.buttons.len());
+        if index != self.selected {
+            self.selected = index;
+            self.redraw.request();
+        }
     }
 
     /// Call `handler` with the index of the button the user selected, whenever
     /// that is a different one than before.
+    ///
+    /// The handler gets the group itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut ButtonGroup, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -167,7 +179,7 @@ impl ButtonGroup {
     /// that wire it up once the widgets it talks to exist.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut ButtonGroup, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -185,6 +197,9 @@ impl ButtonGroup {
     /// engraved like a disabled `Button`'s, the selected one still shows, and
     /// the group takes no focus or input.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.pressed = None;
@@ -229,8 +244,11 @@ impl ButtonGroup {
             return;
         }
         self.selected = Some(index);
-        if let Some(handler) = self.on_change.as_mut() {
-            handler(ctx, index);
+        if let Some(mut handler) = self.on_change.take() {
+            handler(self, ctx, index);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
+            ctx.note_handler_ran();
         }
     }
 
@@ -247,7 +265,7 @@ impl ButtonGroup {
             _ => return,
         };
         self.select(target, ctx);
-        ctx.request_paint();
+        ctx.request_paint_rect(self.rect);
         ctx.consume_event();
     }
 }
@@ -257,7 +275,12 @@ impl Widget for ButtonGroup {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         for (i, button) in self.buttons.iter().enumerate() {
             let rect = self.button_rect(i);
             let merged = self.merged(i);
@@ -317,7 +340,7 @@ impl Widget for ButtonGroup {
                     self.pressed = Some(i);
                     self.armed = true;
                     ctx.request_focus();
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             // Sliding off the pressed button pops it back out; sliding back on
@@ -327,7 +350,7 @@ impl Widget for ButtonGroup {
                     let armed = self.hit(*pos) == Some(i);
                     if armed != self.armed {
                         self.armed = armed;
-                        ctx.request_paint();
+                        ctx.request_paint_rect(self.rect);
                     }
                 }
             }
@@ -341,12 +364,12 @@ impl Widget for ButtonGroup {
                         self.select(i, ctx);
                     }
                     self.armed = false;
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.rect);
                 }
             }
             Event::PointerLeave if self.pressed.is_some() && self.armed => {
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::KeyDown { key, modifiers } if self.focused && !modifiers.has_command() => {
                 self.handle_key(key, ctx);
@@ -364,10 +387,16 @@ impl Widget for ButtonGroup {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
     }
 }
@@ -388,7 +417,7 @@ mod tests {
         let sink = changes.clone();
         let group = ButtonGroup::horizontal(Rect::new(0, 0, 151, 24))
             .with_buttons(["Left", "Center", "Right"])
-            .on_change(move |_cx, i| sink.borrow_mut().push(i));
+            .on_change(move |_, _cx, i| sink.borrow_mut().push(i));
         (group, changes)
     }
 

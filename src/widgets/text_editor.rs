@@ -8,6 +8,7 @@ use crate::event::{Cursor, Event, EventCtx, Ime, Key, MouseButton, NamedKey};
 use crate::font::{FontFamily, FontStyle};
 use crate::geometry::{Color, Point, Rect};
 use crate::painter::{Merged, Painter};
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
 use crate::widgets::context_menu::ContextMenu;
@@ -95,8 +96,8 @@ struct Edit {
 /// the render loop. The scrollbars own the canonical scroll position;
 /// `TextEditor` reads it via `scrollbar.value()`.
 pub struct TextEditor {
-    pub rect: Rect,
-    pub font_size: f32,
+    rect: Rect,
+    font_size: f32,
     lines: Vec<String>,
     cursor: Pos,
     selection_anchor: Option<Pos>,
@@ -160,6 +161,13 @@ pub struct TextEditor {
     /// How wide `preedit` was drawn, in logical pixels, at the last paint:
     /// the input method's area spans it.
     preedit_w: i32,
+    redraw: Redraw,
+}
+
+/// `bar`, scrolling the text of an editor at `rect`.
+fn scrolling(mut bar: ScrollBar, rect: Rect) -> ScrollBar {
+    bar.set_content_rect(Some(rect));
+    bar
 }
 
 impl TextEditor {
@@ -184,8 +192,8 @@ impl TextEditor {
             last_click: None,
             click_count: 0,
             clipboard: None,
-            v_scrollbar: ScrollBar::vertical(Rect::new(0, 0, 0, 0)),
-            h_scrollbar: ScrollBar::horizontal(Rect::new(0, 0, 0, 0)),
+            v_scrollbar: scrolling(ScrollBar::vertical(Rect::new(0, 0, 0, 0)), rect),
+            h_scrollbar: scrolling(ScrollBar::horizontal(Rect::new(0, 0, 0, 0)), rect),
             show_h_scrollbar: false,
             line_widths: vec![None],
             widest_line: None,
@@ -199,6 +207,7 @@ impl TextEditor {
             preedit: String::new(),
             preedit_cursor: None,
             preedit_w: 0,
+            redraw: Redraw::new(),
         }
     }
 
@@ -210,6 +219,22 @@ impl TextEditor {
     pub fn with_font_size(mut self, size: f32) -> Self {
         self.font_size = size;
         self
+    }
+
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    /// Show the text at `size`, repainting the editor.
+    pub fn set_font_size(&mut self, size: f32) {
+        if size != self.font_size {
+            self.font_size = size;
+            self.redraw.request();
+        }
+    }
+
+    pub fn rect(&self) -> Rect {
+        self.rect
     }
 
     /// Pin the [`ModifierScheme`] the editing shortcuts (Copy, Cut, Paste,
@@ -229,6 +254,7 @@ impl TextEditor {
     }
 
     pub fn set_context_menu(&mut self, enabled: bool) {
+        self.redraw.request();
         self.context_menu = enabled;
         if !enabled {
             self.menu.close();
@@ -244,6 +270,7 @@ impl TextEditor {
     }
 
     pub fn set_unfocused_caret(&mut self, shown: bool) {
+        self.redraw.request();
         self.unfocused_caret = shown;
     }
 
@@ -257,6 +284,7 @@ impl TextEditor {
     }
 
     pub fn set_unfocused_selection(&mut self, shown: bool) {
+        self.redraw.request();
         self.unfocused_selection = shown;
     }
 
@@ -273,6 +301,7 @@ impl TextEditor {
     /// button face with greyed text, hides its caret, can't take focus, and
     /// ignores all input.
     pub fn set_enabled(&mut self, enabled: bool) {
+        self.redraw.request();
         self.enabled = enabled;
         if !enabled {
             self.drag_active = false;
@@ -290,6 +319,7 @@ impl TextEditor {
     }
 
     pub fn set_horizontal_scrollbar(&mut self, show: bool) {
+        self.redraw.request();
         self.show_h_scrollbar = show;
         self.layout(self.rect);
     }
@@ -313,6 +343,7 @@ impl TextEditor {
     /// tell it from an editable box beside it; the text stays as legible as
     /// ever, unlike in a [disabled](Self::set_enabled) editor.
     pub fn set_read_only(&mut self, read_only: bool) {
+        self.redraw.request();
         self.read_only = read_only;
     }
 
@@ -329,6 +360,7 @@ impl TextEditor {
     /// Replace the whole text, putting the caret at the start. The undo
     /// history goes with the old text: this is a new document, not an edit.
     pub fn set_text(&mut self, text: &str) {
+        self.redraw.request();
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.lines = if text.is_empty() {
@@ -444,6 +476,7 @@ impl TextEditor {
     // ---------------------------------------------------------------- selection
 
     pub fn select_all(&mut self) {
+        self.redraw.request();
         if self.lines.is_empty() {
             return;
         }
@@ -525,6 +558,7 @@ impl TextEditor {
     }
 
     pub fn cut(&mut self) {
+        self.redraw.request();
         if self.read_only {
             return;
         }
@@ -539,6 +573,7 @@ impl TextEditor {
     /// menu's Delete item does. With nothing selected nothing happens: unlike
     /// the Delete key, this never takes the character after the caret.
     pub fn delete(&mut self) {
+        self.redraw.request();
         if self.read_only {
             return;
         }
@@ -548,6 +583,7 @@ impl TextEditor {
     }
 
     pub fn paste(&mut self) {
+        self.redraw.request();
         if self.read_only {
             return;
         }
@@ -785,6 +821,7 @@ impl TextEditor {
     /// back where they were before it. A run of typing counts as one edit, as
     /// does a run of Backspaces or Deletes.
     pub fn undo(&mut self) {
+        self.redraw.request();
         if self.read_only {
             return;
         }
@@ -801,6 +838,7 @@ impl TextEditor {
     /// Restore the edit the last [`undo`](Self::undo) took back. Editing the
     /// text after an undo drops what could have been redone.
     pub fn redo(&mut self) {
+        self.redraw.request();
         if self.read_only {
             return;
         }
@@ -1160,7 +1198,12 @@ impl Widget for TextEditor {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.sync_scrollbar();
         let text = self.text_area();
 
@@ -1341,12 +1384,21 @@ impl Widget for TextEditor {
         self.menu.collect_popups(out);
     }
 
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.v_scrollbar);
+        f(&mut self.h_scrollbar);
+        f(&mut self.menu);
+    }
+
     fn focusable(&self) -> bool {
         self.enabled
     }
 
     fn set_focused(&mut self, focused: bool) {
         let was_focused = self.focused;
+        if was_focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
         if focused {
             if !was_focused {
@@ -1373,6 +1425,9 @@ impl Widget for TextEditor {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
         // Carve the rightmost column for the vertical scrollbar and, if it is
         // shown, the bottom row for the horizontal one; the rest is the text
@@ -1399,6 +1454,10 @@ impl Widget for TextEditor {
         } else {
             Rect::new(0, 0, 0, 0)
         });
+        // Scrolling either way moves only the text: the editor repaints, and
+        // nothing else.
+        self.v_scrollbar.set_content_rect(Some(bounds));
+        self.h_scrollbar.set_content_rect(Some(bounds));
         // Re-sync the scrollbar's range to the new viewport height and clamp the
         // current scroll into it — but DON'T snap the view to the caret. A
         // layout pass fires for reasons unrelated to editing: on Wayland the
@@ -1460,9 +1519,9 @@ impl TextEditor {
             ctx.set_cursor(Cursor::Text);
         }
 
-        // A click repaints the whole window: it takes the focus from whatever
-        // had it. Everything after only changes the editor itself — the text,
-        // the caret, the selection, the view of it — and repaints just that.
+        // Everything only changes the editor itself — the text, the caret,
+        // the selection, the view of it — and repaints just that. Where a
+        // click takes the focus, the container repaints whatever had it.
         match event {
             // A press in the corner between the scrollbars is nobody's.
             Event::PointerDown {
@@ -1490,7 +1549,7 @@ impl TextEditor {
                     }
                 }
                 self.reset_blink();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::PointerDown {
                 pos,

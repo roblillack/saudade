@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use saudade::{
     App, Button, Column, Container, Dialog, DialogIcon, Event, EventCtx, Label, Modal, Painter,
-    PopupRequest, Rect, Size, Slider, Theme, Widget, WindowConfig,
+    Rect, Redraw, Size, Slider, Theme, Widget, WindowConfig,
 };
 
 const W: i32 = 320;
@@ -77,13 +77,12 @@ fn build_app() -> (
     let confirm = Rc::new(RefCell::new(Dialog::new().on_dismiss({
         let status = status.clone();
         let confirmed = confirmed.clone();
-        move |cx| {
+        move |_| {
             *status.borrow_mut() = if confirmed.take() {
                 "Confirmed — the file was deleted.".to_string()
             } else {
                 "Cancelled — nothing was deleted.".to_string()
             };
-            cx.request_paint();
         }
     })));
 
@@ -100,51 +99,47 @@ fn build_app() -> (
     let info = Button::new(next_row(), "Information message").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |cx| {
+        move |_, _| {
             msg.borrow_mut()
                 .show_info("Information", "Your changes have been saved.");
             *status.borrow_mut() = "Showed an information box.".to_string();
-            cx.request_paint();
         }
     });
     let warning = Button::new(next_row(), "Warning message").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |cx| {
+        move |_, _| {
             msg.borrow_mut()
                 .show_warning("Warning", "This may overwrite existing data.");
             *status.borrow_mut() = "Showed a warning box.".to_string();
-            cx.request_paint();
         }
     });
     let error = Button::new(next_row(), "Error message").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |cx| {
+        move |_, _| {
             msg.borrow_mut()
                 .show_error("Error", "The file could not be opened.");
             *status.borrow_mut() = "Showed an error box.".to_string();
-            cx.request_paint();
         }
     });
     let plain = Button::new(next_row(), "Plain message (no icon)").on_click({
         let msg = msg.clone();
         let status = status.clone();
-        move |cx| {
+        move |_, _| {
             msg.borrow_mut().show(
                 "Notice",
                 "A plain message with no icon decoration.",
                 DialogIcon::None,
             );
             *status.borrow_mut() = "Showed a plain box.".to_string();
-            cx.request_paint();
         }
     });
     let confirm_btn = Button::new(next_row(), "Confirmation\u{2026}").on_click({
         let confirm = confirm.clone();
         let confirmed = confirmed.clone();
         let status = status.clone();
-        move |cx| {
+        move |_, _| {
             confirmed.set(false);
             let confirmed = confirmed.clone();
             confirm.borrow_mut().show_confirm(
@@ -154,20 +149,18 @@ fn build_app() -> (
                 move |_| confirmed.set(true),
             );
             *status.borrow_mut() = "Confirm or cancel the deletion\u{2026}".to_string();
-            cx.request_paint();
         }
     });
     let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click({
         let custom = custom.clone();
         let value = value.clone();
         let status = status.clone();
-        move |cx| {
+        move |_, _| {
             custom.borrow_mut().show(
                 "Set value",
                 Size::new(CUSTOM_W, CUSTOM_H),
                 Box::new(NumberDialog::new(value.clone(), status.clone())),
             );
-            cx.request_paint();
         }
     });
 
@@ -184,15 +177,17 @@ fn build_app() -> (
         status: status.clone(),
         buttons,
         rect: Rect::new(0, 0, 0, 0),
+        shown: (value.get(), status.borrow().clone()),
+        redraw: Redraw::polling(),
     };
 
     // The dialogs float as overlays so the runtime can host each in its own
     // top-level window; only one is ever open at a time.
     let root = Column::new()
         .add_fill(launcher)
-        .add_overlay(SharedDialog(msg.clone()))
-        .add_overlay(SharedDialog(confirm.clone()))
-        .add_overlay(SharedModal(custom.clone()));
+        .add_overlay(msg.clone())
+        .add_overlay(confirm.clone())
+        .add_overlay(custom.clone());
 
     (msg, confirm, custom, value, status, root)
 }
@@ -200,7 +195,8 @@ fn build_app() -> (
 // ============================================================================
 // Launcher — the main window: a heading, the live value, the launcher buttons,
 // and a status line. A custom widget so the value / status text can be read
-// straight from the shared state at paint time.
+// straight from the shared state at paint time — and repainted, in
+// `on_update`, when the dialogs change it.
 // ============================================================================
 
 struct Launcher {
@@ -208,9 +204,31 @@ struct Launcher {
     status: SharedStatus,
     buttons: Container,
     rect: Rect,
+    /// The value and the status as the last `on_update` saw them.
+    shown: (i32, String),
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
+}
+
+impl Launcher {
+    fn value_rect(&self) -> Rect {
+        Rect::new(self.rect.x, self.rect.y + 40, self.rect.w, 20)
+    }
+
+    fn status_rect(&self) -> Rect {
+        Rect::new(self.rect.x, self.rect.bottom() - 26, self.rect.w, 20)
+    }
 }
 
 impl Widget for Launcher {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.buttons);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -249,6 +267,19 @@ impl Widget for Launcher {
         self.buttons.event(event, ctx);
     }
 
+    /// The value and the status change in the buttons' and the dialogs'
+    /// handlers: repaint their lines when they did.
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        if self.value.get() != self.shown.0 {
+            self.shown.0 = self.value.get();
+            ctx.request_paint_rect(self.value_rect());
+        }
+        if *self.status.borrow() != self.shown.1 {
+            self.shown.1 = self.status.borrow().clone();
+            ctx.request_paint_rect(self.status_rect());
+        }
+    }
+
     fn focusable(&self) -> bool {
         self.buttons.focusable()
     }
@@ -275,6 +306,10 @@ struct NumberDialog {
     status: SharedStatus,
     body: Container,
     rect: Rect,
+    /// The value its readout showed at the last `on_update`.
+    shown: i32,
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
 }
 
 impl NumberDialog {
@@ -288,17 +323,14 @@ impl NumberDialog {
             .with_value(original)
             .on_change({
                 let value = value.clone();
-                move |cx, v| {
-                    value.set(v);
-                    cx.request_paint();
-                }
+                move |_, _, v| value.set(v)
             });
         let ok = Button::new(Self::ok_rect(local), "OK")
             .default(true)
             .on_click({
                 let value = value.clone();
                 let status = status.clone();
-                move |cx| {
+                move |_, cx| {
                     *status.borrow_mut() = format!("Kept the value at {}.", value.get());
                     cx.request_dismiss();
                 }
@@ -306,9 +338,8 @@ impl NumberDialog {
         let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click({
             let value = value.clone();
             let status = status.clone();
-            move |cx| {
+            move |_, cx| {
                 revert(&value, original, &status);
-                cx.request_paint();
                 cx.request_dismiss();
             }
         });
@@ -323,12 +354,19 @@ impl NumberDialog {
             .add(cancel);
 
         Self {
+            redraw: Redraw::polling(),
             value,
             original,
             status,
             body,
             rect: Rect::new(0, 0, 0, 0),
+            shown: original,
         }
+    }
+
+    /// Where the value shows, big, above the slider.
+    fn readout_rect(base: Rect) -> Rect {
+        Rect::new(base.x, base.y + 36, base.w, 32)
     }
 
     fn slider_rect(base: Rect) -> Rect {
@@ -356,6 +394,14 @@ fn revert(value: &SharedValue, original: i32, status: &SharedStatus) {
 }
 
 impl Widget for NumberDialog {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.body);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -367,7 +413,7 @@ impl Widget for NumberDialog {
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         painter.text_centered(
-            Rect::new(self.rect.x, self.rect.y + 36, self.rect.w, 32),
+            Self::readout_rect(self.rect),
             &self.value.get().to_string(),
             28.0,
             theme.text,
@@ -379,12 +425,19 @@ impl Widget for NumberDialog {
         self.body.event(event, ctx);
     }
 
+    /// The slider's handler sets the value: repaint the readout when it did.
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        if self.value.get() != self.shown {
+            self.shown = self.value.get();
+            ctx.request_paint_rect(Self::readout_rect(self.rect));
+        }
+    }
+
     /// Cancelling — Escape, or the window's close button — reverts the live
     /// preview, exactly like the Cancel button. OK doesn't go through here, so
     /// the kept value survives.
-    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+    fn on_cancel(&mut self, _ctx: &mut EventCtx) {
         revert(&self.value, self.original, &self.status);
-        ctx.request_paint();
     }
 
     fn focusable(&self) -> bool {
@@ -397,81 +450,6 @@ impl Widget for NumberDialog {
 
     fn captures_pointer(&self) -> bool {
         self.body.captures_pointer()
-    }
-}
-
-// ============================================================================
-// Adapters that let the button callbacks and the widget tree share one Dialog /
-// Modal — the same Rc<RefCell<…>> trick the other examples use.
-// ============================================================================
-
-struct SharedDialog(Rc<RefCell<Dialog>>);
-
-impl Widget for SharedDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-}
-
-struct SharedModal(Rc<RefCell<Modal>>);
-
-impl Widget for SharedModal {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }
 
@@ -564,5 +542,64 @@ mod tests {
 
         assert_eq!(value.get(), 80, "OK keeps the previewed value");
         assert!(!custom.borrow().is_open(), "OK closes the dialog");
+    }
+    /// Runs `poke` on a tick before handing it on, as a handler changing the
+    /// shared state in the middle of an event would.
+    struct Poke<W> {
+        inner: W,
+        poke: Box<dyn FnMut()>,
+    }
+
+    impl<W: Widget> Widget for Poke<W> {
+        fn bounds(&self) -> Rect {
+            self.inner.bounds()
+        }
+        fn layout(&mut self, bounds: Rect) {
+            self.inner.layout(bounds);
+        }
+        fn paint(&mut self, painter: &mut saudade::Painter, theme: &Theme) {
+            self.inner.paint(painter, theme);
+        }
+        fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+            if matches!(event, Event::Tick) {
+                (self.poke)();
+            }
+            self.inner.event(event, ctx);
+        }
+        fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+            f(&mut self.inner);
+        }
+    }
+
+    /// What the dialogs set on the shared value and status, the launcher
+    /// repaints by itself — just those lines, as the damage check confirms.
+    #[test]
+    fn the_launcher_repaints_the_lines_the_dialogs_change() {
+        let (.., value, status, root) = build_app();
+        let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(W, H)
+            .with_sans_font(saudade::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
+            .with_damage_check(true);
+        let step = Rc::new(Cell::new(0));
+        let mut root = Poke {
+            inner: root,
+            poke: Box::new({
+                let step = step.clone();
+                move || match step.get() {
+                    1 => *status.borrow_mut() = "Something else.".to_string(),
+                    2 => value.set(7),
+                    _ => {}
+                }
+            }),
+        };
+        backend.render(&mut root);
+
+        step.set(1);
+        let damage = backend.dispatch(&mut root, &Event::Tick).damage;
+        assert_eq!(damage.rects().len(), 1, "the status line: {damage:?}");
+
+        step.set(2);
+        let damage = backend.dispatch(&mut root, &Event::Tick).damage;
+        assert_eq!(damage.rects().len(), 1, "the value line: {damage:?}");
     }
 }

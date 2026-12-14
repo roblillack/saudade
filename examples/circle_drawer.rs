@@ -34,7 +34,8 @@ use std::rc::Rc;
 
 use saudade::{
     App, Button, Color, Column, Container, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
-    MouseButton, Painter, Point, PopupRequest, Rect, Size, Slider, Theme, Widget, WindowConfig,
+    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Size, Slider, Theme, Widget,
+    WindowConfig,
 };
 
 const W: i32 = 480;
@@ -87,24 +88,20 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let modal = Rc::new(RefCell::new(Modal::new().on_dismiss({
         let doc = doc.clone();
         let adjust = adjust.clone();
-        move |cx| {
+        move |_| {
             if let Some(a) = adjust.borrow_mut().take() {
                 let current = doc.borrow().circles().get(a.target).map(|c| c.d);
                 if current != Some(a.diameter) {
                     doc.borrow_mut().set_diameter(a.target, a.diameter);
                 }
             }
-            cx.request_paint();
         }
     })));
 
     let undo = ToolButton::new(
         Button::new(Rect::new(12, 12, 84, 26), "Undo").on_click({
             let doc = doc.clone();
-            move |cx| {
-                doc.borrow_mut().undo();
-                cx.request_paint();
-            }
+            move |_, _| doc.borrow_mut().undo()
         }),
         {
             let doc = doc.clone();
@@ -115,10 +112,7 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let redo = ToolButton::new(
         Button::new(Rect::new(104, 12, 84, 26), "Redo").on_click({
             let doc = doc.clone();
-            move |cx| {
-                doc.borrow_mut().redo();
-                cx.request_paint();
-            }
+            move |_, _| doc.borrow_mut().redo()
         }),
         {
             let doc = doc.clone();
@@ -138,7 +132,7 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let root = Column::new()
         .add_fixed(toolbar, CANVAS_RECT.y)
         .add_fill(canvas)
-        .add_overlay(SharedModal(modal.clone()));
+        .add_overlay(modal.clone());
 
     (doc, adjust, modal, root)
 }
@@ -287,17 +281,24 @@ struct Canvas {
     menu: ContextMenu,
     /// Circle the open menu acts on — the one drawn gray while it is up.
     menu_target: Option<usize>,
+    /// The circles and the working diameter as `on_update` last saw them:
+    /// the undo and redo buttons and the dialog change them, not the canvas.
+    shown: (Vec<Circle>, Option<(usize, i32)>),
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
 }
 
 impl Canvas {
     fn new(doc: SharedDoc, adjust: SharedAdjust, modal: SharedModalHandle) -> Self {
         Self {
+            redraw: Redraw::polling(),
             doc,
             adjust,
             modal,
             pointer: None,
             menu: ContextMenu::new(),
             menu_target: None,
+            shown: (Vec::new(), None),
         }
     }
 
@@ -343,18 +344,17 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
             MAX_DIAMETER,
         )
         .with_value(current)
-        .on_change(move |cx, value| {
+        .on_change(move |_, _, value| {
             if let Some(a) = adjust.borrow_mut().as_mut() {
                 a.diameter = value;
             }
-            cx.request_paint();
         });
         let ok = Button::new(
             Rect::new((DIALOG_W - 64) / 2, DIALOG_H - 12 - 26, 64, 26),
             "OK",
         )
         .default(true)
-        .on_click(|cx| cx.request_dismiss());
+        .on_click(|_, cx| cx.request_dismiss());
         let body = Container::new(DIALOG_W, DIALOG_H)
             .add(Label::new(
                 Rect::new(16, 14, DIALOG_W - 32, 20),
@@ -425,6 +425,14 @@ impl Canvas {
 }
 
 impl Widget for Canvas {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.menu);
+    }
+
     fn bounds(&self) -> Rect {
         CANVAS_RECT
     }
@@ -471,6 +479,22 @@ impl Widget for Canvas {
             }
         }
         self.event_canvas(event, ctx);
+    }
+
+    /// Repaint the canvas when the history or the dialog changed what it
+    /// shows; what the canvas changes itself, it repaints in `event`.
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        let adjust = self
+            .adjust
+            .borrow()
+            .as_ref()
+            .map(|a| (a.target, a.diameter));
+        let doc = self.doc.borrow();
+        if doc.circles() != self.shown.0.as_slice() || adjust != self.shown.1 {
+            self.shown = (doc.circles().to_vec(), adjust);
+            ctx.request_paint_rect(CANVAS_RECT);
+        }
+        drop(doc);
     }
 
     fn captures_pointer(&self) -> bool {
@@ -537,41 +561,51 @@ fn fill_disk(painter: &mut Painter, cx: i32, cy: i32, r: i32, color: Color) {
 
 // ============================================================================
 // ToolButton — a Button that pulls its enabled flag from a predicate (here,
-// `Doc::can_undo` / `can_redo`). Same pattern as the crud example: the buttons
-// reflect the live history state without anyone pushing into them, and they
-// never mutate themselves from inside their own click handler.
+// `Doc::can_undo` / `can_redo`) in its `on_update`. Same pattern as the crud
+// example: the buttons reflect the live history state without anyone pushing
+// into them, and they never mutate themselves from inside their own click
+// handler.
 // ============================================================================
 
 struct ToolButton {
     button: Button,
     enabled: Box<dyn Fn() -> bool>,
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
 }
 
 impl ToolButton {
     fn new(button: Button, enabled: impl Fn() -> bool + 'static) -> Self {
         Self {
+            redraw: Redraw::polling(),
             button,
             enabled: Box::new(enabled),
         }
     }
-
-    fn sync(&mut self) {
-        let enabled = (self.enabled)();
-        self.button.set_enabled(enabled);
-    }
 }
 
 impl Widget for ToolButton {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.button);
+    }
+
     fn bounds(&self) -> Rect {
         self.button.bounds()
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.sync();
         self.button.paint(painter, theme);
     }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.sync();
         self.button.event(event, ctx);
+    }
+    /// Enable or disable the button as the history says now. The button
+    /// repaints itself if that changed it.
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        self.button.set_enabled((self.enabled)());
     }
     fn captures_pointer(&self) -> bool {
         self.button.captures_pointer()
@@ -584,43 +618,6 @@ impl Widget for ToolButton {
     }
     fn layout(&mut self, bounds: Rect) {
         self.button.layout(bounds);
-    }
-}
-
-// ============================================================================
-// SharedModal — lets the canvas's callbacks and the widget tree hold the same
-// live `Modal`. Mirrors the SharedDialog adapter in the picker example.
-// ============================================================================
-
-struct SharedModal(SharedModalHandle);
-
-impl Widget for SharedModal {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }
 

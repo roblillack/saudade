@@ -1,6 +1,7 @@
 use crate::event::{Event, EventCtx};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
 use crate::widgets::{TabAction, tab_action};
@@ -20,8 +21,9 @@ use crate::widgets::{TabAction, tab_action};
 /// routing, and the overlay paint pass.
 pub struct Column {
     bounds: Rect,
-    pub background: Option<Color>,
+    background: Option<Color>,
     children: Vec<Child>,
+    redraw: Redraw,
     /// Widgets that live on top of the column's normal layout. They
     /// receive the column's full bounds via `layout`, paint last (so they
     /// appear above siblings), and pre-empt event dispatch whenever they
@@ -58,6 +60,7 @@ impl Column {
             // redundant. Set one only to override what shows behind the column.
             background: None,
             children: Vec::new(),
+            redraw: Redraw::new(),
             overlays: Vec::new(),
             captured: None,
             focused: None,
@@ -70,6 +73,19 @@ impl Column {
         self
     }
 
+    pub fn background(&self) -> Option<Color> {
+        self.background
+    }
+
+    /// Fill the column with `background` behind its children, or with nothing,
+    /// repainting it.
+    pub fn set_background(&mut self, background: Option<Color>) {
+        if background != self.background {
+            self.background = background;
+            self.redraw.request();
+        }
+    }
+
     /// Add a child with a *fixed* logical-pixel height. Width is always the
     /// full column width.
     pub fn add_fixed(mut self, widget: impl Widget + 'static, height: i32) -> Self {
@@ -78,6 +94,8 @@ impl Column {
     }
 
     pub fn push_fixed(&mut self, widget: impl Widget + 'static, height: i32) {
+        // Laid out again, every child may move.
+        self.redraw.request();
         self.children.push(Child {
             widget: Box::new(widget),
             mode: SizeMode::Fixed(height),
@@ -98,6 +116,8 @@ impl Column {
     /// [`push_fill`](Self::push_fill) for a widget that is boxed already — an
     /// [`App`](crate::App)'s root, which it puts beneath its menu bar.
     pub(crate) fn push_fill_boxed(&mut self, widget: Box<dyn Widget>) {
+        // Laid out again, every child may move.
+        self.redraw.request();
         self.children.push(Child {
             widget,
             mode: SizeMode::Fill,
@@ -113,6 +133,7 @@ impl Column {
     }
 
     pub fn push_overlay(&mut self, widget: impl Widget + 'static) {
+        self.redraw.request();
         self.overlays.push(Box::new(widget));
     }
 
@@ -131,10 +152,13 @@ impl Column {
             && let Some(c) = self.children.get_mut(old)
         {
             c.widget.set_focused(false);
+            self.redraw.request_rect(c.widget.paint_bounds());
         }
         let focused = self.children[index].widget.focus_first();
         if focused {
             self.focused = Some(index);
+            self.redraw
+                .request_rect(self.children[index].widget.paint_bounds());
         }
         focused
     }
@@ -212,6 +236,7 @@ impl Column {
             && let Some(child) = self.children.get_mut(idx)
         {
             child.widget.set_focused(!suspended);
+            self.redraw.request_rect(child.widget.paint_bounds());
         }
     }
 
@@ -225,10 +250,14 @@ impl Column {
         if new_focus == self.focused {
             return;
         }
+        // Only the widget losing the focus and the one taking it change, so
+        // only they are repainted — however they show it, whether or not they
+        // can ask for a repaint of their own.
         if let Some(old) = self.focused
             && let Some(c) = self.children.get_mut(old)
         {
             c.widget.set_focused(false);
+            ctx.request_paint_rect(c.widget.paint_bounds());
         }
         if let Some(new) = new_focus
             && let Some(c) = self.children.get_mut(new)
@@ -236,9 +265,9 @@ impl Column {
             // Use `focus_first` so wrapper widgets that delegate focus to a
             // nested target get a chance to set up the right leaf.
             c.widget.focus_first();
+            ctx.request_paint_rect(c.widget.paint_bounds());
         }
         self.focused = new_focus;
-        ctx.request_paint();
     }
 
     fn focusable_count(&self) -> usize {
@@ -303,7 +332,23 @@ impl Widget for Column {
         self.bounds
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        for child in &mut self.children {
+            f(child.widget.as_mut());
+        }
+        for overlay in &mut self.overlays {
+            f(overlay.as_mut());
+        }
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        if bounds != self.bounds {
+            self.redraw.request_moved();
+        }
         self.bounds = bounds;
 
         let total_fixed: i32 = self
@@ -360,6 +405,7 @@ impl Widget for Column {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // Reconcile the focus visual with menu / overlay state just before
         // drawing, so an open menu or modal's keyboard ownership is reflected
         // (suspended content focus) regardless of which event-dispatch path

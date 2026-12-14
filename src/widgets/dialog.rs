@@ -3,6 +3,7 @@ use crate::font::FontFamily;
 use crate::geometry::{Rect, Size};
 use crate::include_svg;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
@@ -122,6 +123,9 @@ pub struct Dialog {
     size: Option<Size>,
     /// The box last asked for, until a paint has measured and opened it.
     pending: Option<Pending>,
+    /// Showing a box repaints the whole window through it, for the paint
+    /// that measures and opens it.
+    redraw: Redraw,
 }
 
 /// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, waiting for
@@ -141,6 +145,7 @@ impl Dialog {
             modal: Modal::new(),
             size: None,
             pending: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -165,6 +170,7 @@ impl Dialog {
             message: message.into(),
             confirm: None,
         });
+        self.redraw.request_full();
     }
 
     pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) {
@@ -197,6 +203,7 @@ impl Dialog {
             message: message.into(),
             confirm: Some((affirm.into(), Box::new(on_confirm))),
         });
+        self.redraw.request_full();
     }
 
     pub fn dismiss(&mut self) {
@@ -262,6 +269,7 @@ impl Widget for Dialog {
         self.modal.layout(bounds);
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.open_pending(painter, theme);
         self.modal.paint(painter, theme);
     }
@@ -281,6 +289,12 @@ impl Widget for Dialog {
             return;
         }
         self.modal.event(event, ctx);
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.modal);
     }
     fn captures_pointer(&self) -> bool {
         self.pending.is_some() || self.modal.captures_pointer()
@@ -319,7 +333,7 @@ impl MessageBody {
         // confirm key; dismissing the modal is all OK needs to do.
         let ok = Button::new(Rect::new(0, 0, BUTTON_W, BUTTON_H), "OK")
             .default(true)
-            .on_click(|ctx| ctx.request_dismiss());
+            .on_click(|_, ctx| ctx.request_dismiss());
         Self {
             icon,
             message,
@@ -344,7 +358,7 @@ impl Widget for MessageBody {
     fn layout(&mut self, bounds: Rect) {
         self.rect = bounds;
         self.message.layout(message_rect(bounds, self.icon));
-        self.ok.rect = Self::button_rect(bounds);
+        self.ok.set_rect(Self::button_rect(bounds));
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -355,6 +369,11 @@ impl Widget for MessageBody {
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         self.ok.event(event, ctx);
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.message);
+        f(&mut self.ok);
     }
 
     fn focusable(&self) -> bool {
@@ -405,7 +424,7 @@ impl ConfirmBody {
         let by = size.h - BUTTON_H - PADDING;
 
         let affirm_btn =
-            Button::new(Rect::new(bx, by, aw, BUTTON_H), affirm).on_click(move |ctx| {
+            Button::new(Rect::new(bx, by, aw, BUTTON_H), affirm).on_click(move |_, ctx| {
                 on_confirm(ctx);
                 ctx.request_dismiss();
             });
@@ -416,7 +435,7 @@ impl ConfirmBody {
             CANCEL_LABEL,
         )
         .default(true)
-        .on_click(|ctx| ctx.request_dismiss());
+        .on_click(|_, ctx| ctx.request_dismiss());
 
         let mut body = Container::new(size.w, size.h);
         body.push(affirm_btn);
@@ -450,6 +469,11 @@ impl Widget for ConfirmBody {
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         self.body.event(event, ctx);
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.message);
+        f(&mut self.body);
     }
 
     fn focusable(&self) -> bool {

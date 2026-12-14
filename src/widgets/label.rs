@@ -1,5 +1,6 @@
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
@@ -17,15 +18,19 @@ use crate::widget::Widget;
 /// A label is transparent by default — handy now that windows can carry a
 /// background pattern — but [`with_background`](Label::with_background) fills
 /// its rectangle first, giving the text a clean opaque slab to sit on.
+///
+/// Its setters repaint it, from wherever they are called — another widget's
+/// handler, say.
 pub struct Label {
-    pub rect: Rect,
-    pub text: String,
-    pub size: Option<f32>,
-    pub color: Option<Color>,
+    rect: Rect,
+    text: String,
+    size: Option<f32>,
+    color: Option<Color>,
     /// Optional fill painted across `rect` before the text. `None` leaves the
     /// label transparent, so whatever is behind it (a sibling, the window
     /// background pattern) shows through.
-    pub background: Option<Color>,
+    background: Option<Color>,
+    redraw: Redraw,
 }
 
 impl Label {
@@ -36,6 +41,7 @@ impl Label {
             size: None,
             color: None,
             background: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -55,6 +61,64 @@ impl Label {
     pub fn with_background(mut self, color: Color) -> Self {
         self.background = Some(color);
         self
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Show `text` instead, repainting the label if it differs.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        if text != self.text {
+            self.text = text;
+            self.redraw.request();
+        }
+    }
+
+    /// The text size, or `None` for the theme's.
+    pub fn size(&self) -> Option<f32> {
+        self.size
+    }
+
+    pub fn set_size(&mut self, size: Option<f32>) {
+        if size != self.size {
+            self.size = size;
+            self.redraw.request();
+        }
+    }
+
+    /// The text color, or `None` for the theme's.
+    pub fn color(&self) -> Option<Color> {
+        self.color
+    }
+
+    pub fn set_color(&mut self, color: Option<Color>) {
+        if color != self.color {
+            self.color = color;
+            self.redraw.request();
+        }
+    }
+
+    /// The fill behind the text, or `None` for none — see
+    /// [`with_background`](Self::with_background).
+    pub fn background(&self) -> Option<Color> {
+        self.background
+    }
+
+    pub fn set_background(&mut self, background: Option<Color>) {
+        if background != self.background {
+            self.background = background;
+            self.redraw.request();
+        }
+    }
+
+    /// Move the label to `rect`, repainting where it was and where it is.
+    pub fn set_rect(&mut self, rect: Rect) {
+        if rect != self.rect {
+            self.rect = rect;
+            self.redraw.request_moved();
+        }
     }
 
     /// How tall the text comes out wrapped to `width`: the height the label
@@ -77,15 +141,20 @@ impl Widget for Label {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     /// Adopt the slot a layout container (`Column`, `Row`) hands us, so the
     /// text wraps to and is clipped against that slot. Labels placed at
     /// absolute positions in a `Container` are never laid out and keep the
     /// rectangle they were constructed with.
     fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
+        self.set_rect(bounds);
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         if let Some(bg) = self.background {
             painter.fill_rect(self.rect, bg);
         }

@@ -2,11 +2,12 @@ use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::Rect;
 use crate::include_svg;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
-type ToggleHandler = Box<dyn FnMut(&mut EventCtx, bool)>;
+type ToggleHandler = Box<dyn FnMut(&mut Checkbox, &mut EventCtx, bool)>;
 
 const BOX_SIZE: i32 = 13;
 const LABEL_GAP: i32 = 4;
@@ -34,6 +35,7 @@ pub struct Checkbox {
     focused: bool,
     enabled: bool,
     on_toggle: Option<ToggleHandler>,
+    redraw: Redraw,
 }
 
 impl Checkbox {
@@ -47,6 +49,7 @@ impl Checkbox {
             focused: false,
             enabled: true,
             on_toggle: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -67,6 +70,9 @@ impl Checkbox {
     /// Enable or disable the checkbox. A disabled checkbox paints greyed, can't
     /// take focus, and ignores clicks and Space.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.pressed = false;
@@ -74,9 +80,14 @@ impl Checkbox {
         }
     }
 
+    /// Call `handler` with the new value whenever the user toggles the box.
+    ///
+    /// The handler gets the checkbox itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_toggle<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, bool) + 'static,
+        F: FnMut(&mut Checkbox, &mut EventCtx, bool) + 'static,
     {
         self.on_toggle = Some(Box::new(handler));
         self
@@ -87,20 +98,29 @@ impl Checkbox {
     }
 
     pub fn set_checked(&mut self, checked: bool) {
+        if self.checked != checked {
+            self.redraw.request();
+        }
         self.checked = checked;
     }
 
     /// Move the checkbox to `rect` — for a layout that reflows, e.g. a control
     /// anchored to the bottom of a resizable window.
     pub fn set_rect(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.redraw.request_moved();
+        }
         self.rect = rect;
     }
 
     fn toggle(&mut self, ctx: &mut EventCtx) {
         self.checked = !self.checked;
-        ctx.request_paint();
-        if let Some(handler) = self.on_toggle.as_mut() {
-            handler(ctx, self.checked);
+        ctx.request_paint_rect(self.box_rect());
+        if let Some(mut handler) = self.on_toggle.take() {
+            handler(self, ctx, self.checked);
+            // A handler that set another one in its place keeps that.
+            self.on_toggle.get_or_insert(handler);
+            ctx.note_handler_ran();
         }
     }
 
@@ -115,6 +135,10 @@ impl Widget for Checkbox {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     /// The focus rectangle around the label, lifted with it, reaches a little
     /// past the bounds.
     fn paint_bounds(&self) -> Rect {
@@ -123,6 +147,7 @@ impl Widget for Checkbox {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let box_rect = self.box_rect();
         let pressed_visual = self.pressed && self.armed;
 
@@ -176,6 +201,9 @@ impl Widget for Checkbox {
         if !self.enabled {
             return;
         }
+        // Everything shows only in the box — its fill sinking and rising, the
+        // check coming and going — and repaints just that. A press that takes
+        // the focus repaints the rest when the focus moves.
         match event {
             Event::PointerDown {
                 pos,
@@ -185,13 +213,13 @@ impl Widget for Checkbox {
                 self.pressed = true;
                 self.armed = true;
                 ctx.request_focus();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.box_rect());
             }
             Event::PointerMove { pos } if self.pressed => {
                 let armed_now = self.rect.contains(*pos);
                 if armed_now != self.armed {
                     self.armed = armed_now;
-                    ctx.request_paint();
+                    ctx.request_paint_rect(self.box_rect());
                 }
             }
             Event::PointerUp {
@@ -202,14 +230,14 @@ impl Widget for Checkbox {
                 let fire = self.armed && self.rect.contains(*pos);
                 self.pressed = false;
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.box_rect());
                 if fire {
                     self.toggle(ctx);
                 }
             }
             Event::PointerLeave if self.armed => {
                 self.armed = false;
-                ctx.request_paint();
+                ctx.request_paint_rect(self.box_rect());
             }
             Event::KeyDown { key, modifiers }
                 if self.focused
@@ -232,10 +260,16 @@ impl Widget for Checkbox {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
     }
 }

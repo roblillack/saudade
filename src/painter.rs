@@ -439,6 +439,9 @@ pub struct Painter<'a> {
     /// How many device pixels the display fits to the inch — see
     /// [`Self::display_dpi`].
     display_dpi: Option<f32>,
+    /// The root of the window whose main pass this is, for the widgets' repaint
+    /// handles to note where they were painted — see [`Self::track`].
+    redraw_root: Option<crate::Redraw>,
 }
 
 impl<'a> Painter<'a> {
@@ -488,6 +491,27 @@ impl<'a> Painter<'a> {
             clip: None,
             screen: None,
             display_dpi: None,
+            redraw_root: None,
+        }
+    }
+
+    /// Paint the main pass of the window whose repaint handles hang off
+    /// `root`: see [`Self::track`].
+    pub(crate) fn with_redraw_root(mut self, root: crate::Redraw) -> Self {
+        self.redraw_root = Some(root);
+        self
+    }
+
+    /// Note that the widget whose handle is `redraw` was painted at `bounds`
+    /// (its [`paint_bounds`](crate::Widget::paint_bounds)). A widget the
+    /// runtime can't reach through the tree — one inside a widget of the app's
+    /// own that has no [`for_each_child`](crate::Widget::for_each_child) — then
+    /// still repaints just there when it asks with
+    /// [`Redraw::request`](crate::Redraw::request). Only a window's main pass
+    /// notes anything; popups and offscreen renders paint elsewhere.
+    pub(crate) fn track(&self, redraw: &crate::Redraw, bounds: Rect) {
+        if let Some(root) = &self.redraw_root {
+            redraw.painted_in(root, bounds);
         }
     }
 

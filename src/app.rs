@@ -42,6 +42,7 @@ use crate::geometry::{Color, Point, Rect, Size};
 use crate::ime::ImeTracker;
 use crate::painter::Painter;
 use crate::present::{Alpha, Surface};
+use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::waker::Waker;
@@ -188,6 +189,7 @@ pub struct App {
     ui_scale: Option<f32>,
     waker: Waker,
     menu_bar: Option<MenuBar>,
+    repaint_after_handlers: bool,
 }
 
 impl App {
@@ -200,6 +202,7 @@ impl App {
             ui_scale: None,
             waker: Waker::default(),
             menu_bar: None,
+            repaint_after_handlers: false,
         }
     }
 
@@ -322,6 +325,22 @@ impl App {
         self
     }
 
+    /// Repaint the whole window after every handler of the app's a widget
+    /// runs — `Button::on_click`, `TextInput::on_change`, a menu item, a
+    /// `List` activation — as saudade did before widgets could ask for less.
+    ///
+    /// Without it a handler's changes show only where something asks for a
+    /// repaint: the built-in widgets' setters do, through their
+    /// [`Redraw`](crate::Redraw) handles, and so must widgets of the app's
+    /// own whose look a handler changes. An app written before that, whose
+    /// widgets don't, turns this on to keep showing everything its handlers
+    /// change. `SAUDADE_CHECK_DAMAGE=1` reports the repaints it would miss
+    /// without. Default: off.
+    pub fn repaint_after_handlers(mut self, on: bool) -> Self {
+        self.repaint_after_handlers = on;
+        self
+    }
+
     pub fn run(self) {
         let app = self.bar_in_window();
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -392,9 +411,25 @@ impl App {
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
-    pub(crate) fn into_parts(self) -> (WindowConfig, Themes, Box<dyn Widget>, Option<f32>, Waker) {
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        WindowConfig,
+        Themes,
+        Box<dyn Widget>,
+        Option<f32>,
+        Waker,
+        bool,
+    ) {
         let themes = Themes::new(self.theme, self.dark_theme);
-        (self.window, themes, self.root, self.ui_scale, self.waker)
+        (
+            self.window,
+            themes,
+            self.root,
+            self.ui_scale,
+            self.waker,
+            self.repaint_after_handlers,
+        )
     }
 }
 
@@ -490,6 +525,9 @@ struct AppHandler {
     /// The main window's last frame, for `SAUDADE_CHECK_DAMAGE` (see
     /// [`DamageCheck`]).
     damage_check: DamageCheck,
+    /// Where the widgets' [`Redraw`](crate::Redraw) handles take their
+    /// requests.
+    redraw: WindowRedraw,
     /// Background pattern + color for the main window, toggled with the
     /// `p` / `c` debug keys. Popups/dialogs ignore it and stay plain.
     bg: BackgroundState,
@@ -754,6 +792,7 @@ impl AppHandler {
             surface_keeps_frames: false,
             retain_for: 0,
             damage_check: DamageCheck::default(),
+            redraw: WindowRedraw::new(app.repaint_after_handlers),
             bg: BackgroundState::from_env(),
             screen: None,
             display_dpi: None,
@@ -883,6 +922,10 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         // default so apps with a clear "primary" target (a text editor, a
         // list) accept typing / arrow keys without manual setup.
         self.root.focus_first();
+        // Link the widgets' repaint handles; whatever they asked for is in the
+        // first frame, which is painted whole.
+        let mut ctx = self.event_ctx();
+        self.redraw.update(&mut *self.root, &mut ctx);
 
         self.main_win = Some(win);
         self.main_id = Some(id);
@@ -1727,6 +1770,7 @@ impl AppHandler {
     /// Carry out what the widgets asked for while handling an event — or a
     /// menu item's callback, on macOS — through `ctx`.
     fn apply_ctx(&mut self, ctx: &mut EventCtx, event_loop: &ActiveEventLoop) {
+        self.redraw.update(&mut *self.root, ctx);
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
         if ctx.paint_requested {
@@ -2244,6 +2288,9 @@ impl AppHandler {
         let clips = ((direct || retained) && !damage.is_full()).then(|| {
             crate::damage::to_physical(damage, self.scale, (origin_x, origin_y), width, height)
         });
+        if clips.is_none() {
+            self.redraw.painting_whole(&mut *self.root);
+        }
         let fonts = FontSet {
             sans: self.font.as_deref(),
             serif: self.serif_font.as_deref(),
@@ -2252,12 +2299,14 @@ impl AppHandler {
         let theme = self.themes.current();
         let (screen, display_dpi, bg) = (self.screen, self.display_dpi, &self.bg);
         let root = &mut self.root;
+        let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], clip: Option<crate::damage::PhysRect>| {
             let mut painter = Painter::with_popup_anchor(
                 pixels, width, height, self.scale, origin_x, origin_y, fonts, None,
             )
             .with_screen(screen)
-            .with_display_dpi(display_dpi);
+            .with_display_dpi(display_dpi)
+            .with_redraw_root(redraw_root.clone());
             // `scale` above is saudade's logical→physical factor, which a UI
             // scale lifts above the display's own; widgets asking what the
             // *display* is set to want that one.

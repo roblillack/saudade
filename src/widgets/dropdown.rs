@@ -2,12 +2,13 @@ use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::{Point, Rect};
 use crate::include_svg;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 use crate::widgets::scrollbar::{SCROLLBAR_THICKNESS, ScrollBar};
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, usize)>;
+type ChangeHandler = Box<dyn FnMut(&mut Dropdown, &mut EventCtx, usize)>;
 
 /// Height of one row inside the open popup list.
 const ITEM_HEIGHT: i32 = 18;
@@ -57,6 +58,17 @@ pub struct Dropdown {
     /// once the list is longer than [`MAX_POPUP_ITEMS`]; its `value` is the
     /// index of the first visible row.
     scrollbar: ScrollBar,
+    redraw: Redraw,
+}
+
+/// The part of a [`Dropdown`]'s state the field and the popup show, kept from
+/// before an event to repaint only what the event changed.
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    open: bool,
+    selected: Option<usize>,
+    highlighted: Option<usize>,
+    top: usize,
 }
 
 impl Dropdown {
@@ -71,6 +83,7 @@ impl Dropdown {
             enabled: true,
             on_change: None,
             scrollbar: ScrollBar::vertical(Rect::new(0, 0, 0, 0)),
+            redraw: Redraw::new(),
         }
     }
 
@@ -90,7 +103,9 @@ impl Dropdown {
     /// a valid row; otherwise it falls back to the first item (or `None` when
     /// the list is now empty). Closes the popup.
     pub fn set_items(&mut self, items: Vec<String>) {
+        let before = self.view();
         self.items = items;
+        self.redraw.request();
         self.selected = match self.selected {
             Some(i) if i < self.items.len() => Some(i),
             _ if self.items.is_empty() => None,
@@ -99,6 +114,7 @@ impl Dropdown {
         self.highlighted = None;
         self.open = false;
         self.scrollbar.set_value(0);
+        self.redraw_since(&before);
     }
 
     pub fn with_selected(mut self, idx: usize) -> Self {
@@ -111,9 +127,15 @@ impl Dropdown {
         self
     }
 
+    /// Call `handler` with the index of the item the user picked, whenever
+    /// that is a different one than before.
+    ///
+    /// The handler gets the dropdown itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut Dropdown, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -125,7 +147,7 @@ impl Dropdown {
     /// exist.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, usize) + 'static,
+        F: FnMut(&mut Dropdown, &mut EventCtx, usize) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -149,7 +171,9 @@ impl Dropdown {
     /// the other widgets' setters so programmatic updates can't loop back
     /// through a handler.
     pub fn set_selected(&mut self, idx: Option<usize>) {
+        let before = self.view();
         self.selected = idx.filter(|&i| i < self.items.len());
+        self.redraw_since(&before);
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -159,10 +183,15 @@ impl Dropdown {
     /// Enable or disable the control. A disabled dropdown paints greyed, drops
     /// keyboard focus eligibility, ignores input, and closes any open popup.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.redraw.request();
+        }
+        let before = self.view();
         self.enabled = enabled;
         if !enabled {
             self.close();
         }
+        self.redraw_since(&before);
     }
 
     pub fn is_open(&self) -> bool {
@@ -172,7 +201,9 @@ impl Dropdown {
     /// Programmatically drop the list open — handy for tests and for wiring
     /// custom application-level keybindings. No-op when the list is empty.
     pub fn open(&mut self) {
+        let before = self.view();
         self.open_list();
+        self.redraw_since(&before);
     }
 
     pub fn rect(&self) -> Rect {
@@ -180,6 +211,9 @@ impl Dropdown {
     }
 
     pub fn set_rect(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.redraw.request_moved();
+        }
         self.rect = rect;
     }
 
@@ -267,7 +301,56 @@ impl Dropdown {
     /// Position the scrollbar and refresh its range for the current popup.
     fn layout_popup(&mut self) {
         self.scrollbar.set_rect(self.popup_scrollbar_rect());
+        // A scroll moves every row of the popup, and shows nowhere else.
+        self.scrollbar.set_content_rect(Some(self.popup_rect()));
         self.sync_scrollbar();
+    }
+
+    /// The popup with its shadow — what its window covers, open or not.
+    fn popup_area(&self) -> Rect {
+        let popup = self.popup_rect();
+        Rect::new(
+            popup.x,
+            popup.y,
+            popup.w + SHADOW_SIZE,
+            popup.h + SHADOW_SIZE,
+        )
+    }
+
+    /// What the field and the popup show, to tell afterwards which changed.
+    fn view(&self) -> View {
+        View {
+            open: self.open,
+            selected: self.selected,
+            highlighted: self.highlighted,
+            top: self.scroll_top(),
+        }
+    }
+
+    /// Repaint what changed since `before`: the field for a new selection, the
+    /// popup for a new highlight or scroll, and both when the list opened or
+    /// closed — the field's button sinks or rises with it.
+    fn repaint_since(&self, before: &View, ctx: &mut EventCtx) {
+        for rect in self.changed_since(before).into_iter().flatten() {
+            ctx.request_paint_rect(rect);
+        }
+    }
+
+    /// [`Self::repaint_since`], for a change made outside the dropdown's own
+    /// events: by a setter.
+    fn redraw_since(&self, before: &View) {
+        for rect in self.changed_since(before).into_iter().flatten() {
+            self.redraw.request_rect(rect);
+        }
+    }
+
+    /// The field, if it shows differently since `before`, and the popup.
+    fn changed_since(&self, before: &View) -> [Option<Rect>; 2] {
+        let now = self.view();
+        let field = now.open != before.open || now.selected != before.selected;
+        let popup_changed = now.highlighted != before.highlighted || now.top != before.top;
+        let popup = now.open != before.open || (now.open && popup_changed);
+        [field.then_some(self.rect), popup.then(|| self.popup_area())]
     }
 
     /// Scroll so row `idx` is within the visible window.
@@ -332,8 +415,12 @@ impl Dropdown {
         }
         let changed = self.selected != Some(idx);
         self.selected = Some(idx);
-        if changed && let Some(handler) = self.on_change.as_mut() {
-            handler(ctx, idx);
+        if changed && let Some(mut handler) = self.on_change.take() {
+            handler(self, ctx, idx);
+            // A handler that set another one in its place keeps that.
+            self.on_change.get_or_insert(handler);
+            ctx.note_handler_ran();
+            ctx.request_paint_rect(self.rect);
         }
     }
 
@@ -351,6 +438,7 @@ impl Dropdown {
     }
 
     fn handle_key(&mut self, key: &Key, ctx: &mut EventCtx) {
+        let before = self.view();
         if self.open {
             // One keyboard page steps a near-full window (mirrors List).
             let page = (self.visible_items() as i32 - 1).max(1);
@@ -401,7 +489,7 @@ impl Dropdown {
                 _ => return,
             }
         }
-        ctx.request_paint();
+        self.repaint_since(&before, ctx);
         ctx.consume_event();
     }
 }
@@ -411,7 +499,17 @@ impl Widget for Dropdown {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    /// The popup's scrollbar, which shows only while the list is open.
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.scrollbar);
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // Sunken field — the background when live, the face when disabled
         // (white and light gray on the light theme) — with a 1-px outer
         // border, matching TextInput's chrome.
@@ -540,12 +638,15 @@ impl Widget for Dropdown {
                     ..
                 } if self.scrollable() && self.popup_scrollbar_rect().contains(*pos) => {
                     self.scrollbar.event(event, ctx);
-                    ctx.request_paint();
                     return;
                 }
                 _ => {}
             }
         }
+        // Anything repaints the field, the popup, or both (see
+        // `repaint_since`). Where a press takes the focus, the container
+        // repaints whatever had it.
+        let before = self.view();
         match event {
             Event::PointerDown {
                 pos,
@@ -561,11 +662,11 @@ impl Widget for Dropdown {
                         self.commit(idx, ctx);
                     }
                     self.close();
-                    ctx.request_paint();
+                    self.repaint_since(&before, ctx);
                 } else if self.rect.contains(*pos) {
                     self.open_list();
                     ctx.request_focus();
-                    ctx.request_paint();
+                    self.repaint_since(&before, ctx);
                 }
             }
             Event::PointerMove { pos } if self.open => {
@@ -576,7 +677,7 @@ impl Widget for Dropdown {
                     && self.highlighted != Some(hit)
                 {
                     self.highlighted = Some(hit);
-                    ctx.request_paint();
+                    self.repaint_since(&before, ctx);
                 }
             }
             Event::KeyDown { key, modifiers } if self.focused && !modifiers.has_command() => {
@@ -597,6 +698,9 @@ impl Widget for Dropdown {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
         if !focused {
             // Losing focus (Tab away, click elsewhere) folds the list up.
@@ -605,6 +709,9 @@ impl Widget for Dropdown {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
     }
 
@@ -612,16 +719,10 @@ impl Widget for Dropdown {
         if !self.open || self.items.is_empty() {
             return None;
         }
-        let popup = self.popup_rect();
-        // Pad the request by the shadow size so it isn't clipped at the
-        // right / bottom edges of the popup window.
+        // Padded by the shadow size so it isn't clipped at the right / bottom
+        // edges of the popup window.
         Some(PopupRequest {
-            rect: Rect::new(
-                popup.x,
-                popup.y,
-                popup.w + SHADOW_SIZE,
-                popup.h + SHADOW_SIZE,
-            ),
+            rect: self.popup_area(),
             kind: PopupKind::Popup,
             title: None,
         })

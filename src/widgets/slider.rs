@@ -1,10 +1,11 @@
 use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
-type ChangeHandler = Box<dyn FnMut(&mut EventCtx, i32)>;
+type ChangeHandler = Box<dyn FnMut(&mut Slider, &mut EventCtx, i32)>;
 
 /// Logical width of the draggable thumb and the thickness of the groove it
 /// rides in. The thumb's left edge travels across `rect.w - THUMB_W` pixels,
@@ -32,6 +33,7 @@ pub struct Slider {
     dragging: bool,
     enabled: bool,
     on_change: Option<ChangeHandler>,
+    redraw: Redraw,
 }
 
 impl Slider {
@@ -47,6 +49,7 @@ impl Slider {
             dragging: false,
             enabled: true,
             on_change: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -67,6 +70,9 @@ impl Slider {
     /// Enable or disable the slider. A disabled slider can't take focus and
     /// ignores clicks, drags, and arrow keys.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.dragging = false;
@@ -80,9 +86,15 @@ impl Slider {
         self
     }
 
+    /// Call `handler` with the new value whenever the user moves the thumb,
+    /// live during a drag.
+    ///
+    /// The handler gets the slider itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_change<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx, i32) + 'static,
+        F: FnMut(&mut Slider, &mut EventCtx, i32) + 'static,
     {
         self.on_change = Some(Box::new(handler));
         self
@@ -94,7 +106,7 @@ impl Slider {
     /// widgets it talks to exist.
     pub fn set_on_change<F>(&mut self, handler: F)
     where
-        F: FnMut(&mut EventCtx, i32) + 'static,
+        F: FnMut(&mut Slider, &mut EventCtx, i32) + 'static,
     {
         self.on_change = Some(Box::new(handler));
     }
@@ -104,7 +116,11 @@ impl Slider {
     }
 
     pub fn set_value(&mut self, value: i32) {
-        self.value = value.clamp(self.min, self.max);
+        let value = value.clamp(self.min, self.max);
+        if value != self.value {
+            self.value = value;
+            self.redraw.request();
+        }
     }
 
     pub fn min(&self) -> i32 {
@@ -117,6 +133,9 @@ impl Slider {
 
     pub fn set_range(&mut self, min: i32, max: i32) {
         let (min, max) = if min <= max { (min, max) } else { (max, min) };
+        if (min, max) != (self.min, self.max) {
+            self.redraw.request();
+        }
         self.min = min;
         self.max = max;
         self.value = self.value.clamp(min, max);
@@ -127,6 +146,9 @@ impl Slider {
     }
 
     pub fn set_rect(&mut self, rect: Rect) {
+        if self.rect != rect {
+            self.redraw.request_moved();
+        }
         self.rect = rect;
     }
 
@@ -167,11 +189,15 @@ impl Slider {
         let nv = value.clamp(self.min, self.max);
         if nv != self.value {
             self.value = nv;
-            if let Some(handler) = self.on_change.as_mut() {
-                handler(ctx, nv);
+            if let Some(mut handler) = self.on_change.take() {
+                handler(self, ctx, nv);
+                // A handler that set another one in its place keeps that.
+                self.on_change.get_or_insert(handler);
+                ctx.note_handler_ran();
             }
         }
-        ctx.request_paint();
+        // The thumb moves within the slider, and nothing else shows it.
+        ctx.request_paint_rect(self.rect);
     }
 }
 
@@ -180,7 +206,12 @@ impl Widget for Slider {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         // Sunken groove running through the vertical center, inset by half a
         // thumb at each end so the thumb's full travel stays over the track.
         let gy = self.rect.y + (self.rect.h - GROOVE_H) / 2;
@@ -213,6 +244,7 @@ impl Widget for Slider {
                 ..
             } if self.rect.contains(*pos) => {
                 ctx.request_focus();
+                ctx.request_paint_rect(self.rect);
                 self.dragging = true;
                 let v = self.value_at_x(pos.x);
                 self.set_value_notify(v, ctx);
@@ -271,10 +303,16 @@ impl Widget for Slider {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
     }
 }

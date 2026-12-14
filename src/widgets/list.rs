@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use crate::event::{Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::geometry::{Color, Point, Rect};
 use crate::painter::{Merged, Painter};
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
@@ -170,10 +171,22 @@ pub struct List {
     /// (or the pointer leaving) abandons it, keeping the group. While it is set
     /// the list captures the pointer so the follow-up move/release reach it.
     pending_collapse: Option<(usize, Point)>,
+    redraw: Redraw,
+}
+
+/// The part of a [`List`]'s state its rows show, kept from before an event
+/// to repaint only what the event changed.
+struct View {
+    top: usize,
+    selection: Vec<usize>,
+    lead: Option<usize>,
 }
 
 impl List {
     pub fn new(rect: Rect) -> Self {
+        let mut v_scrollbar = ScrollBar::vertical(Rect::new(0, 0, 0, 0));
+        // A scroll moves every row: the whole list repaints, and nothing else.
+        v_scrollbar.set_content_rect(Some(rect));
         Self {
             rect,
             items: Vec::new(),
@@ -183,10 +196,11 @@ impl List {
             anchor: None,
             focused: false,
             enabled: true,
-            v_scrollbar: ScrollBar::vertical(Rect::new(0, 0, 0, 0)),
+            v_scrollbar,
             activated: None,
             last_click: None,
             pending_collapse: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -242,6 +256,9 @@ impl List {
     /// no selection band, can't take focus, and ignores mouse and keyboard
     /// input (including its scrollbar).
     pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
     }
 
@@ -250,6 +267,7 @@ impl List {
     /// it is cleared (otherwise it is preserved by index).
     pub fn set_items(&mut self, items: Vec<ListItem>) {
         self.items = items;
+        self.redraw.request();
         let len = self.items.len();
         self.selection.retain(|&i| i < len);
         if self.lead.is_some_and(|i| i >= len) {
@@ -287,11 +305,13 @@ impl List {
     /// the selection with `None`. The lead and range anchor both move to `idx`.
     /// Out-of-range indices clear the selection.
     pub fn set_selected(&mut self, idx: Option<usize>) {
+        let before = self.view();
         match idx.filter(|&i| i < self.items.len()) {
             Some(i) => self.select_single(i),
             None => self.clear_selection(),
         }
         self.ensure_selection_visible();
+        self.redraw_since(&before);
     }
 
     /// Replace the entire selection with `indices`: out-of-range entries are
@@ -303,17 +323,21 @@ impl List {
         let mut sel: Vec<usize> = indices.into_iter().filter(|&i| i < len).collect();
         sel.sort_unstable();
         sel.dedup();
+        let before = self.view();
         self.lead = sel.first().copied();
         self.anchor = self.lead;
         self.selection = sel;
         self.ensure_selection_visible();
+        self.redraw_since(&before);
     }
 
     /// Clear the selection entirely: no selected rows, no lead, no anchor.
     pub fn clear_selection(&mut self) {
+        let before = self.view();
         self.selection.clear();
         self.lead = None;
         self.anchor = None;
+        self.redraw_since(&before);
     }
 
     /// Whether `pos` lands on the built-in scrollbar gutter rather than the row
@@ -351,14 +375,6 @@ impl List {
             (self.rect.w - sb_w + overlap).max(0),
             self.rect.h,
         )
-    }
-
-    /// Where the row `row_offset` rows below the top of the view is painted,
-    /// its selection band included.
-    fn row_rect(&self, row_offset: usize) -> Rect {
-        let text = self.text_area();
-        let y = text.y + TEXT_PAD_Y + row_offset as i32 * ROW_HEIGHT;
-        Rect::new(text.x, y - TEXT_PAD_Y, text.w, ROW_HEIGHT + 2 * TEXT_PAD_Y)
     }
 
     fn visible_rows(&self) -> i32 {
@@ -493,7 +509,61 @@ impl List {
         }
     }
 
-    fn handle_click(&mut self, idx: usize, pos: Point, modifiers: Modifiers) {
+    /// What the rows show, to tell afterwards which of them changed.
+    fn view(&self) -> View {
+        View {
+            top: self.scroll_top(),
+            selection: self.selection.clone(),
+            lead: self.lead,
+        }
+    }
+
+    /// Where row `row_offset` of the view is drawn: the full width of the
+    /// field, a little taller than the row, for a label whose glyphs lean
+    /// past it.
+    fn row_rect(&self, row_offset: usize) -> Rect {
+        let text = self.text_area();
+        let y = text.y + TEXT_PAD_Y + row_offset as i32 * ROW_HEIGHT;
+        Rect::new(text.x, y - TEXT_PAD_Y, text.w, ROW_HEIGHT + 2 * TEXT_PAD_Y)
+    }
+
+    /// Repaint what changed since `before`: the whole list once it scrolled,
+    /// else the rows that were selected or deselected and those the focus
+    /// ring left and reached.
+    fn repaint_since(&self, before: &View, ctx: &mut EventCtx) {
+        if let Some(rect) = self.changed_since(before) {
+            ctx.request_paint_rect(rect);
+        }
+    }
+
+    /// [`Self::repaint_since`], for a change made outside the list's own
+    /// events: by a setter.
+    fn redraw_since(&self, before: &View) {
+        if let Some(rect) = self.changed_since(before) {
+            self.redraw.request_rect(rect);
+        }
+    }
+
+    /// What shows differently since `before`, if anything.
+    fn changed_since(&self, before: &View) -> Option<Rect> {
+        if self.scroll_top() != before.top {
+            return Some(self.rect);
+        }
+        let top = before.top;
+        let changed = |row: usize| {
+            self.is_selected(row) != before.selection.binary_search(&row).is_ok()
+                || (self.lead == Some(row)) != (before.lead == Some(row))
+        };
+        let visible = self.visible_rows() as usize;
+        let mut rows = (0..visible).filter(|&off| changed(top + off));
+        let first = rows.next()?;
+        let last = rows.next_back().unwrap_or(first);
+        Some(self.row_rect(first).union(self.row_rect(last)))
+    }
+
+    /// Select for a click on row `idx`; `true` if it was the second of a
+    /// double-click, which activates the row.
+    fn handle_click(&mut self, idx: usize, pos: Point, modifiers: Modifiers) -> bool {
         // Ctrl/Cmd toggles a row; Shift range-selects. Both only apply with
         // multi-selection on, and neither counts as an activation gesture — only
         // a plain click feeds the double-click detector below.
@@ -501,14 +571,14 @@ impl List {
             self.extend_and_show(idx);
             self.last_click = None;
             self.pending_collapse = None;
-            return;
+            return false;
         }
         if self.multi_select && (modifiers.control || modifiers.logo) {
             self.toggle_at(idx);
             self.ensure_selection_visible();
             self.last_click = None;
             self.pending_collapse = None;
-            return;
+            return false;
         }
 
         let now = Instant::now();
@@ -541,6 +611,118 @@ impl List {
             self.pending_collapse = None;
             self.last_click = Some((idx, now));
         }
+        double
+    }
+}
+
+impl List {
+    fn handle_event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        if !self.enabled {
+            return;
+        }
+        if self.v_scrollbar.captures_pointer() {
+            self.v_scrollbar.event(event, ctx);
+            return;
+        }
+        // Deferred-collapse lifecycle. While a press on a member of a
+        // multi-selection is pending the list captures the pointer, so the
+        // follow-up move/release land here. Resolve them up front — before the
+        // scrollbar routing below — so a pending collapse can never be stranded
+        // (a stuck one would keep the list capturing the pointer for good).
+        if self.pending_collapse.is_some() {
+            match event {
+                Event::PointerMove { pos } => {
+                    if let Some((_, start)) = self.pending_collapse {
+                        let (dx, dy) = ((pos.x - start.x) as i64, (pos.y - start.y) as i64);
+                        if dx * dx + dy * dy > COLLAPSE_SLOP * COLLAPSE_SLOP {
+                            // Travelled far enough to read as a drag: keep the
+                            // whole group selected and stop awaiting a collapse.
+                            self.pending_collapse = None;
+                        }
+                    }
+                }
+                Event::PointerUp {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    if let Some((row, _)) = self.pending_collapse.take() {
+                        let before = self.view();
+                        self.select_and_show(row);
+                        self.repaint_since(&before, ctx);
+                    }
+                    return;
+                }
+                Event::PointerLeave => {
+                    self.pending_collapse = None;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        // The wheel scrolls the field whenever the pointer is anywhere over
+        // it — not just over the scrollbar gutter — without disturbing the
+        // selection, matching native list boxes.
+        if let Event::Scroll { pos, .. } = event {
+            if self.rect.contains(*pos) {
+                self.v_scrollbar.event(event, ctx);
+            }
+            return;
+        }
+        if let Some(pos) = event.position()
+            && self.v_scrollbar.rect().contains(pos)
+        {
+            self.v_scrollbar.event(event, ctx);
+            return;
+        }
+
+        // Only the rows that changed are repainted, or the whole list when it
+        // scrolled; where a press takes the focus, the container repaints the
+        // list and whatever had it. Whatever the app changes in answer to an activation, which
+        // it picks up with `take_activated`, asks for its own repaint.
+        match event {
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers,
+            } => {
+                ctx.request_focus();
+                let before = self.view();
+                let activated = self
+                    .row_at(*pos)
+                    .is_some_and(|row| self.handle_click(row, *pos, *modifiers));
+                self.repaint_since(&before, ctx);
+                if activated {
+                    ctx.request_paint_rect(self.rect);
+                }
+            }
+            Event::KeyDown { key, modifiers } if self.focused && !modifiers.has_command() => {
+                // Shift extends the range (multi-select only); a bare arrow
+                // collapses back to a single row. The `!has_command()` guard
+                // lets Shift through (it isn't a command modifier) while still
+                // passing Ctrl/Alt/Logo shortcuts up to the app.
+                let extend = modifiers.shift;
+                let target = match key {
+                    Key::Named(NamedKey::Up) => self.nav_target(-1),
+                    Key::Named(NamedKey::Down) => self.nav_target(1),
+                    Key::Named(NamedKey::Home) => (!self.items.is_empty()).then_some(0),
+                    Key::Named(NamedKey::End) => self.items.len().checked_sub(1),
+                    Key::Named(NamedKey::PageUp) => self.nav_target(-self.page_step()),
+                    Key::Named(NamedKey::PageDown) => self.nav_target(self.page_step()),
+                    Key::Named(NamedKey::Enter) => {
+                        self.activate_selected();
+                        ctx.request_paint_rect(self.rect);
+                        return;
+                    }
+                    _ => return,
+                };
+                let before = self.view();
+                if let Some(t) = target {
+                    self.apply_nav(t, extend);
+                }
+                self.repaint_since(&before, ctx);
+            }
+            _ => {}
+        }
     }
 }
 
@@ -549,7 +731,16 @@ impl Widget for List {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.v_scrollbar);
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         self.sync_scrollbar();
         let text = self.text_area();
         // The field's right edge sits on the scrollbar's own left border (see
@@ -663,101 +854,11 @@ impl Widget for List {
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        if !self.enabled {
-            return;
-        }
-        if self.v_scrollbar.captures_pointer() {
-            self.v_scrollbar.event(event, ctx);
-            return;
-        }
-        // Deferred-collapse lifecycle. While a press on a member of a
-        // multi-selection is pending the list captures the pointer, so the
-        // follow-up move/release land here. Resolve them up front — before the
-        // scrollbar routing below — so a pending collapse can never be stranded
-        // (a stuck one would keep the list capturing the pointer for good).
-        if self.pending_collapse.is_some() {
-            match event {
-                Event::PointerMove { pos } => {
-                    if let Some((_, start)) = self.pending_collapse {
-                        let (dx, dy) = ((pos.x - start.x) as i64, (pos.y - start.y) as i64);
-                        if dx * dx + dy * dy > COLLAPSE_SLOP * COLLAPSE_SLOP {
-                            // Travelled far enough to read as a drag: keep the
-                            // whole group selected and stop awaiting a collapse.
-                            self.pending_collapse = None;
-                        }
-                    }
-                }
-                Event::PointerUp {
-                    button: MouseButton::Left,
-                    ..
-                } => {
-                    if let Some((row, _)) = self.pending_collapse.take() {
-                        self.select_and_show(row);
-                        ctx.request_paint();
-                    }
-                    return;
-                }
-                Event::PointerLeave => {
-                    self.pending_collapse = None;
-                    return;
-                }
-                _ => {}
-            }
-        }
-        // The wheel scrolls the field whenever the pointer is anywhere over
-        // it — not just over the scrollbar gutter — without disturbing the
-        // selection, matching native list boxes.
-        if let Event::Scroll { pos, .. } = event {
-            if self.rect.contains(*pos) {
-                self.v_scrollbar.event(event, ctx);
-            }
-            return;
-        }
-        if let Some(pos) = event.position()
-            && self.v_scrollbar.rect().contains(pos)
-        {
-            self.v_scrollbar.event(event, ctx);
-            return;
-        }
-
-        match event {
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                modifiers,
-            } => {
-                ctx.request_focus();
-                if let Some(row) = self.row_at(*pos) {
-                    self.handle_click(row, *pos, *modifiers);
-                }
-                ctx.request_paint();
-            }
-            Event::KeyDown { key, modifiers } if self.focused && !modifiers.has_command() => {
-                // Shift extends the range (multi-select only); a bare arrow
-                // collapses back to a single row. The `!has_command()` guard
-                // lets Shift through (it isn't a command modifier) while still
-                // passing Ctrl/Alt/Logo shortcuts up to the app.
-                let extend = modifiers.shift;
-                let target = match key {
-                    Key::Named(NamedKey::Up) => self.nav_target(-1),
-                    Key::Named(NamedKey::Down) => self.nav_target(1),
-                    Key::Named(NamedKey::Home) => (!self.items.is_empty()).then_some(0),
-                    Key::Named(NamedKey::End) => self.items.len().checked_sub(1),
-                    Key::Named(NamedKey::PageUp) => self.nav_target(-self.page_step()),
-                    Key::Named(NamedKey::PageDown) => self.nav_target(self.page_step()),
-                    Key::Named(NamedKey::Enter) => {
-                        self.activate_selected();
-                        ctx.request_paint();
-                        return;
-                    }
-                    _ => return,
-                };
-                if let Some(t) = target {
-                    self.apply_nav(t, extend);
-                }
-                ctx.request_paint();
-            }
-            _ => {}
+        // An activation is the app's to answer, as a handler would.
+        let was_activated = self.activated.is_some();
+        self.handle_event(event, ctx);
+        if !was_activated && self.activated.is_some() {
+            ctx.note_handler_ran();
         }
     }
 
@@ -773,10 +874,16 @@ impl Widget for List {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
     }
 
     fn layout(&mut self, bounds: Rect) {
+        if self.rect != bounds {
+            self.redraw.request_moved();
+        }
         self.rect = bounds;
         let sb_rect = Rect::new(
             bounds.right() - SCROLLBAR_THICKNESS,
@@ -785,6 +892,7 @@ impl Widget for List {
             bounds.h,
         );
         self.v_scrollbar.set_rect(sb_rect);
+        self.v_scrollbar.set_content_rect(Some(bounds));
         // Only re-sync the scrollbar's range to the new viewport — don't snap
         // the view to the selection. A layout pass fires for reasons unrelated
         // to selection (on Wayland a window focus change triggers a `configure`

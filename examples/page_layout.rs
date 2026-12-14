@@ -21,8 +21,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Bevel, Button, ButtonGroup, Color, Container, Dropdown, FocusLabel, GroupButton, Label,
-    NumberInput, Painter, Rect, SvgImage, Theme, Widget, WindowConfig, include_svg,
+    App, Bevel, Button, ButtonGroup, Color, Container, Dropdown, EventCtx, FocusLabel, GroupButton,
+    Label, NumberInput, Painter, Rect, Redraw, SvgImage, Theme, Widget, WindowConfig, include_svg,
 };
 
 const PORTRAIT: SvgImage = include_svg!("examples/assets/icons/portrait.svg");
@@ -66,6 +66,7 @@ const ORIENTATIONS: [&str; 2] = ["Portrait", "Landscape"];
 
 /// Everything the dialog sets, shared by the widgets that change it and the
 /// ones that show it.
+#[derive(Clone, PartialEq)]
 struct PageSetup {
     /// Index into [`PAPERS`].
     paper: usize,
@@ -119,7 +120,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             .with_precision(1)
             .with_unit("mm")
             .with_value(value)
-            .on_change(move |_cx, mm| setup.borrow_mut().margins[side] = mm)
+            .on_change(move |_, _cx, mm| setup.borrow_mut().margins[side] = mm)
     };
 
     let scale = NumberInput::new(Rect::new(72, 184, 72, 24))
@@ -129,14 +130,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_value(100.0)
         .on_change({
             let setup = setup.clone();
-            move |_cx, percent| setup.borrow_mut().scale = percent
+            move |_, _cx, percent| setup.borrow_mut().scale = percent
         });
     let copies = NumberInput::new(Rect::new(216, 184, 72, 24))
         .with_range(1.0, 99.0)
         .with_value(1.0)
         .on_change({
             let setup = setup.clone();
-            move |_cx, n| setup.borrow_mut().copies = n as u32
+            move |_, _cx, n| setup.borrow_mut().copies = n as u32
         });
 
     let paper = Dropdown::new(Rect::new(104, 16, 184, 24))
@@ -144,7 +145,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_selected(setup.borrow().paper)
         .on_change({
             let setup = setup.clone();
-            move |_cx, index| setup.borrow_mut().paper = index
+            move |_, _cx, index| setup.borrow_mut().paper = index
         });
 
     // The buttons are in the order of `ORIENTATIONS`, so the index of the
@@ -157,19 +158,19 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_selected(setup.borrow().orientation)
         .on_change({
             let setup = setup.clone();
-            move |_cx, index| setup.borrow_mut().orientation = index
+            move |_, _cx, index| setup.borrow_mut().orientation = index
         });
 
     let ok = Button::new(Rect::new(320, 184, 60, 24), "OK")
         .default(true)
         .on_click({
             let setup = setup.clone();
-            move |cx| {
+            move |_, cx| {
                 print_settings(&setup.borrow());
                 cx.close();
             }
         });
-    let cancel = Button::new(Rect::new(388, 184, 60, 24), "Cancel").on_click(|cx| cx.close());
+    let cancel = Button::new(Rect::new(388, 184, 60, 24), "Cancel").on_click(|_, cx| cx.close());
 
     let caption = |x, y, w, text| FocusLabel::new(Rect::new(x, y, w, 24), text);
 
@@ -192,7 +193,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(scale)
         .add(caption(160, 184, 56, "&Copies:"))
         .add(copies)
-        .add(Preview(setup.clone()))
+        .add(Preview::new(setup.clone()))
         .add(ok)
         .add(cancel);
 
@@ -213,7 +214,24 @@ fn print_settings(setup: &PageSetup) {
 /// The page as set up, drawn to scale in [`PREVIEW`]: the sheet, a stack of
 /// sheets behind it for more than one copy, the margins as a dotted frame, and
 /// grey lines of text inside them, spaced by the scale.
-struct Preview(Shared);
+struct Preview {
+    setup: Shared,
+    /// The setup as the last `on_update` saw it.
+    shown: PageSetup,
+    /// Polls: `on_update` runs after every event.
+    redraw: Redraw,
+}
+
+impl Preview {
+    fn new(setup: Shared) -> Self {
+        let shown = setup.borrow().clone();
+        Self {
+            setup,
+            shown,
+            redraw: Redraw::polling(),
+        }
+    }
+}
 
 /// How far each sheet behind the front one peeks out, in logical pixels.
 const STACK_OFFSET: i32 = 3;
@@ -224,12 +242,25 @@ const LINE_PITCH_MM: f64 = 7.0;
 const LINES: [f64; 11] = [1.0, 0.96, 1.0, 0.62, 0.0, 1.0, 0.92, 1.0, 0.98, 0.35, 0.0];
 
 impl Widget for Preview {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn bounds(&self) -> Rect {
         PREVIEW
     }
 
+    /// The fields' handlers change the setup: repaint the preview when they
+    /// did.
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        if *self.setup.borrow() != self.shown {
+            self.shown = self.setup.borrow().clone();
+            ctx.request_paint_rect(PREVIEW);
+        }
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        let setup = self.0.borrow();
+        let setup = self.setup.borrow();
         painter.fill_rect(PREVIEW, theme.face);
         painter.sunken_bevel(PREVIEW, theme.highlight, theme.shadow);
         painter.stroke_rect(PREVIEW, theme.border);
@@ -281,5 +312,49 @@ impl Widget for Preview {
             y += pitch;
         }
         painter.focus_rect(text.inset(-1), Color::MID_GRAY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use saudade::mock::MockBackend;
+    use saudade::{Event, Font, Modifiers, MouseButton, Point};
+
+    /// Typing a margin changes the setup, which the preview repaints itself
+    /// for: the damage check finds nothing stale, though the window isn't
+    /// repainted whole.
+    #[test]
+    fn the_preview_follows_a_margin_typed() {
+        let (_, mut root) = window();
+        let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(W, H)
+            .with_sans_font(Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
+            .with_damage_check(true);
+        backend.render(&mut root);
+
+        // The top margin's field: a click gives it the focus, which selects
+        // its number, so what is typed replaces it.
+        let pos = Point::new(80, 132);
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        backend.dispatch(
+            &mut root,
+            &Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            },
+        );
+        backend.dispatch(
+            &mut root,
+            &Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            },
+        );
+        let typed = backend.dispatch(&mut root, &Event::Char { ch: '4', modifiers });
+        assert!(!typed.damage.is_full(), "{:?}", typed.damage);
+        assert!(typed.damage.intersects(PREVIEW), "{:?}", typed.damage);
     }
 }

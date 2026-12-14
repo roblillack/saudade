@@ -13,7 +13,8 @@
 //!   and advances `e` by real wall-clock time while `e < d`.
 //!
 //! Everything that more than one of those needs to touch (`e`, the gauge, the
-//! elapsed label) lives behind a shared cell.
+//! elapsed label) lives behind a shared cell. Nobody asks for a repaint: the
+//! gauge's and the labels' setters repaint them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,15 +58,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let elapsed = elapsed.clone();
             let gauge = gauge.clone();
             let duration_label = duration_label.clone();
-            move |cx, d| {
+            move |_, _, d| {
                 // The gauge must follow the duration *immediately*, even while
                 // the timer is stopped — so recompute the fill right here
                 // instead of waiting for the next tick.
                 let e = *elapsed.borrow();
                 let frac = if d > 0 { (e / d as f64).min(1.0) } else { 1.0 };
                 gauge.borrow_mut().set_fraction(frac as f32);
-                duration_label.borrow_mut().text = format!("{d} s");
-                cx.request_paint();
+                duration_label.borrow_mut().set_text(format!("{d} s"));
             }
         });
     let slider = Rc::new(RefCell::new(slider));
@@ -74,11 +74,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
         let elapsed = elapsed.clone();
         let gauge = gauge.clone();
         let elapsed_label = elapsed_label.clone();
-        move |cx| {
+        move |_, _| {
             *elapsed.borrow_mut() = 0.0;
             gauge.borrow_mut().set_fraction(0.0);
-            elapsed_label.borrow_mut().text = "0.0 s".to_string();
-            cx.request_paint();
+            elapsed_label.borrow_mut().set_text("0.0 s".to_string());
         }
     });
 
@@ -92,11 +91,11 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let root = Container::new(W, H)
         .add(Label::new(Rect::new(16, 16, 76, 16), "Elapsed:"))
-        .add(SharedProgressBar(gauge.clone()))
-        .add(SharedLabel(elapsed_label.clone()))
+        .add(gauge.clone())
+        .add(elapsed_label.clone())
         .add(Label::new(Rect::new(16, 68, 76, 16), "Duration:"))
-        .add(SharedSlider(slider.clone()))
-        .add(SharedLabel(duration_label.clone()))
+        .add(slider.clone())
+        .add(duration_label.clone())
         .add(reset)
         .add(engine);
 
@@ -125,7 +124,7 @@ impl Widget for TimerEngine {
 
     fn paint(&mut self, _painter: &mut Painter, _theme: &Theme) {}
 
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+    fn event(&mut self, event: &Event, _ctx: &mut EventCtx) {
         if !matches!(event, Event::Tick) {
             return;
         }
@@ -148,70 +147,12 @@ impl Widget for TimerEngine {
 
         let frac = if d > 0.0 { (elapsed / d).min(1.0) } else { 1.0 };
         self.gauge.borrow_mut().set_fraction(frac as f32);
-        self.elapsed_label.borrow_mut().text = format!("{elapsed:.1} s");
-        ctx.request_paint();
+        self.elapsed_label
+            .borrow_mut()
+            .set_text(format!("{elapsed:.1} s"));
     }
 
     fn wants_ticks(&self) -> bool {
         *self.elapsed.borrow() < self.slider.borrow().value() as f64
-    }
-}
-
-// ============================================================================
-// Shared adapters — the same pattern as the picker/notepad examples, letting
-// callbacks and the widget tree both hold the live widget.
-// ============================================================================
-
-struct SharedProgressBar(Rc<RefCell<ProgressBar>>);
-
-impl Widget for SharedProgressBar {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedLabel(Rc<RefCell<Label>>);
-
-impl Widget for SharedLabel {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedSlider(Rc<RefCell<Slider>>);
-
-impl Widget for SharedSlider {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
     }
 }

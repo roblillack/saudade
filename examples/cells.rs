@@ -772,6 +772,12 @@ impl Widget for Grid {
         GRID_RECT
     }
 
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.input);
+        f(&mut self.vbar);
+        f(&mut self.hbar);
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         self.sync_scroll_ranges();
         let (left, top) = (self.hbar.value(), self.vbar.value());

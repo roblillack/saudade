@@ -44,6 +44,7 @@ use crate::font::{Font, FontSet};
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::ime::ImeTracker;
 use crate::painter::Painter;
+use crate::redraw::WindowRedraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 
@@ -90,6 +91,9 @@ pub struct MockBackend {
     /// Whether [`Self::render`] or one of its kind has painted a tree yet:
     /// the damage check waits for it — see [`Self::with_damage_check`].
     rendered: std::cell::Cell<bool>,
+    /// Where the widgets' [`Redraw`](crate::Redraw) handles take their
+    /// requests, as on a live window.
+    redraw: WindowRedraw,
 }
 
 /// Which backdrop the content pass fills behind the widget tree, mirroring the
@@ -130,7 +134,16 @@ impl MockBackend {
             ime: std::cell::RefCell::new(ImeTracker::default()),
             check_damage: crate::damage::checking(),
             rendered: std::cell::Cell::new(false),
+            redraw: WindowRedraw::new(false),
         }
+    }
+
+    /// Repaint everything after any handler a widget runs, as
+    /// [`App::repaint_after_handlers`](crate::App::repaint_after_handlers)
+    /// does for a live window. Off by default.
+    pub fn with_repaint_after_handlers(mut self, on: bool) -> Self {
+        self.redraw.set_repaint_after_handlers(on);
+        self
     }
 
     /// Check, on every [`Self::dispatch`], that what the event asked to have
@@ -388,6 +401,7 @@ impl MockBackend {
         ctx.modifiers = self.modifiers.get();
         ctx.dragging_out = self.dragging_out.get();
         root.event(event, &mut ctx);
+        self.redraw.update(root, &mut ctx);
         if let Some(fullscreen) = ctx.fullscreen_request {
             self.fullscreen.set(fullscreen);
         }
@@ -442,6 +456,10 @@ impl MockBackend {
         let logical_w = (physical.w as f32 / self.scale).round().max(1.0) as i32;
         let logical_h = (physical.h as f32 / self.scale).round().max(1.0) as i32;
         root.layout(Rect::new(0, 0, logical_w, logical_h));
+        // A whole frame shows everything as it is now: whatever the widgets'
+        // repaint handles asked for is in it, as in the live runtime's first.
+        let mut ctx = EventCtx::with_fullscreen(self.fullscreen.get());
+        self.redraw.update(root, &mut ctx);
 
         let mut pixels = vec![0u32; (physical.w * physical.h) as usize];
         self.paint_pass(root, &mut pixels, physical, backdrop, dialogs, None);
@@ -521,7 +539,8 @@ impl MockBackend {
                 None,
             )
             .with_screen(self.screen)
-            .with_display_dpi(self.display_dpi);
+            .with_display_dpi(self.display_dpi)
+            .with_redraw_root(self.redraw.root_handle());
             painter.set_clip_phys(clip_x0, clip_y0, clip_x1 - clip_x0, clip_y1 - clip_y0);
             match backdrop {
                 Backdrop::Plain => painter.fill_pattern(

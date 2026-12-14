@@ -2,11 +2,12 @@ use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::font::FontFamily;
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
-type ClickHandler = Box<dyn FnMut(&mut EventCtx)>;
+type ClickHandler = Box<dyn FnMut(&mut Button, &mut EventCtx)>;
 
 /// Edge of the square box a button's [icon](Button::with_icon) is fit into.
 const ICON_SIZE: i32 = 12;
@@ -37,17 +38,21 @@ enum Press {
 ///
 /// A button can lead its label with an [icon](Self::with_icon) — or show just
 /// the icon, with an empty label.
+///
+/// Its setters repaint it, from wherever they are called — another widget's
+/// handler, say.
 pub struct Button {
-    pub rect: Rect,
-    pub label: String,
+    rect: Rect,
+    label: String,
     /// Optional glyph drawn left of the label, in the label's color.
-    pub icon: Option<SvgImage>,
-    pub default: bool,
+    icon: Option<SvgImage>,
+    default: bool,
     press: Press,
     armed: bool,
     focused: bool,
     enabled: bool,
     on_click: Option<ClickHandler>,
+    redraw: Redraw,
 }
 
 impl Button {
@@ -62,6 +67,7 @@ impl Button {
             focused: false,
             enabled: true,
             on_click: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -89,10 +95,54 @@ impl Button {
         self.enabled
     }
 
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Show `label` instead, repainting the button if it differs.
+    pub fn set_label(&mut self, label: impl Into<String>) {
+        let label = label.into();
+        if label != self.label {
+            self.label = label;
+            self.redraw.request();
+        }
+    }
+
+    /// Lead the label with `icon`, or with nothing — see
+    /// [`with_icon`](Self::with_icon).
+    pub fn set_icon(&mut self, icon: Option<SvgImage>) {
+        self.icon = icon;
+        self.redraw.request();
+    }
+
+    /// Whether this is the window's default button, which Enter presses
+    /// wherever the focus is — see [`default`](Self::default).
+    pub fn is_default(&self) -> bool {
+        self.default
+    }
+
+    pub fn set_default(&mut self, default: bool) {
+        if default != self.default {
+            self.default = default;
+            self.redraw.request();
+        }
+    }
+
+    /// Move the button to `rect`, repainting where it was and where it is.
+    pub fn set_rect(&mut self, rect: Rect) {
+        if rect != self.rect {
+            self.rect = rect;
+            self.redraw.request_moved();
+        }
+    }
+
     /// Enable or disable the button. A disabled button paints its label
     /// engraved (greyed), can't take focus, and ignores clicks and Enter / Space
     /// — including the default-button accelerator.
     pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.redraw.request();
+        }
         self.enabled = enabled;
         if !enabled {
             self.press = Press::None;
@@ -100,20 +150,26 @@ impl Button {
         }
     }
 
+    /// Call `handler` when the button is clicked, or pressed with Enter or
+    /// Space.
+    ///
+    /// The handler gets the button itself first, to change it with: a clone of
+    /// the `Rc` the tree holds it in can't be borrowed while its own handler
+    /// runs.
     pub fn on_click<F>(mut self, handler: F) -> Self
     where
-        F: FnMut(&mut EventCtx) + 'static,
+        F: FnMut(&mut Button, &mut EventCtx) + 'static,
     {
         self.on_click = Some(Box::new(handler));
         self
     }
 
     fn fire(&mut self, ctx: &mut EventCtx) {
-        if let Some(handler) = self.on_click.as_mut() {
-            handler(ctx);
-            // The click may have changed anything, and apps have always relied
-            // on the button's repaint to show it.
-            ctx.request_paint();
+        if let Some(mut handler) = self.on_click.take() {
+            handler(self, ctx);
+            // A handler that set another one in its place keeps that.
+            self.on_click.get_or_insert(handler);
+            ctx.note_handler_ran();
         }
     }
 
@@ -198,7 +254,12 @@ impl Widget for Button {
         self.rect
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         let pressed_visual = self.press != Press::None && self.armed;
         // The painter decides per-scale whether the frame needs a crisp
         // physical-pixel pass — this widget just hands it logical bounds.
@@ -233,9 +294,8 @@ impl Widget for Button {
         if !self.enabled {
             return;
         }
-        // A press repaints the whole window, as it takes the focus; sinking
-        // and raising the button after that only repaints the button, and a
-        // click repaints everything again (see `fire`).
+        // Sinking and raising the button repaints only the button. Where a
+        // press takes the focus, the container repaints whatever had it.
         match event {
             Event::PointerDown {
                 pos,
@@ -245,7 +305,7 @@ impl Widget for Button {
                 self.press = Press::Mouse;
                 self.armed = true;
                 ctx.request_focus();
-                ctx.request_paint();
+                ctx.request_paint_rect(self.rect);
             }
             Event::PointerMove { pos } if self.press == Press::Mouse => {
                 let armed_now = self.rect.contains(*pos);
@@ -334,6 +394,9 @@ impl Widget for Button {
     }
 
     fn set_focused(&mut self, focused: bool) {
+        if self.focused != focused {
+            self.redraw.request();
+        }
         self.focused = focused;
         // Losing focus mid keyboard-press (the user tabbed away while holding
         // Enter) cancels the arm — there's no way to receive the matching
@@ -345,7 +408,7 @@ impl Widget for Button {
     }
 
     fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
+        self.set_rect(bounds);
     }
 
     /// A default button doubles as an Enter accelerator for the entire

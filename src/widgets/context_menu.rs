@@ -5,6 +5,7 @@ use crate::accel::ModifierScheme;
 use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 use crate::widgets::menu::MenuItem;
@@ -119,6 +120,10 @@ pub struct ContextMenu {
     /// stream of small deltas scrolls at the same rate as a wheel's detents.
     wheel_accum: f32,
     hovered: Option<usize>,
+    /// The setters change it outside an event of its own and repaint the
+    /// whole window through this: an open menu floats over everything, in a
+    /// window of its own.
+    redraw: Redraw,
 }
 
 impl Default for ContextMenu {
@@ -139,6 +144,7 @@ impl ContextMenu {
             scroll: 0,
             wheel_accum: 0.0,
             hovered: None,
+            redraw: Redraw::new(),
         }
     }
 
@@ -163,6 +169,9 @@ impl ContextMenu {
         self.scroll = 0;
         self.hovered = None;
         self.rect = None;
+        if self.open {
+            self.redraw.request_full();
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -190,6 +199,7 @@ impl ContextMenu {
     /// behaves like [`open_at`](Self::open_at).
     pub fn open_within(&mut self, anchor: Point, region: Rect) {
         self.open = true;
+        self.redraw.request_full();
         self.anchor = anchor;
         self.region = region;
         self.rect = None;
@@ -200,6 +210,9 @@ impl ContextMenu {
 
     /// Dismiss the menu. The items stay, so a menu built once can be reopened.
     pub fn close(&mut self) {
+        if self.open {
+            self.redraw.request_full();
+        }
         self.open = false;
         self.rect = None;
         self.hovered = None;
@@ -260,6 +273,7 @@ impl ContextMenu {
         self.close();
         if let Some(MenuItem::Action { callback, .. }) = self.items.get_mut(idx) {
             callback(ctx);
+            ctx.note_handler_ran();
         }
         ctx.request_paint();
     }
@@ -370,6 +384,10 @@ impl ContextMenu {
 }
 
 impl Widget for ContextMenu {
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+
     /// The open panel, or an empty rect at the anchor while closed — a context
     /// menu occupies nothing when it isn't showing.
     fn bounds(&self) -> Rect {
@@ -382,6 +400,7 @@ impl Widget for ContextMenu {
     /// own. All the main pass does is measure the labels and settle where the
     /// panel goes, so `popup_request` has a rect to open that window at.
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        painter.track(&self.redraw, self.paint_bounds());
         if self.open && !painter.is_popup_pass() {
             self.place(painter, theme);
         }

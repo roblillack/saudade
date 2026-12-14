@@ -165,6 +165,12 @@ impl Widget for FileBrowser {
         self.bounds
     }
 
+    /// The path shown changes in its own `event`, which repaints; the list
+    /// repaints what reloading it changed.
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.list);
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         // No background fill — the window background (pattern) shows behind the
         // header strip; the list paints itself sunken-white over the top.

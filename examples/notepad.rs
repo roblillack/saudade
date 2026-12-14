@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use saudade::{
-    Accel, App, Column, Dialog, Event, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
-    MenuRole, NamedKey, Painter, PopupRequest, Rect, SvgImage, TextEditor, Theme, Widget,
-    WindowConfig, include_svg,
+    Accel, App, Column, Dialog, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
+    MenuRole, NamedKey, Rect, SvgImage, TextEditor, Theme, Widget, WindowConfig, include_svg,
 };
 
 const WINDOW_W: i32 = 520;
@@ -250,9 +249,9 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
     // top of the window, above this. The runtime auto-focuses the editor on
     // startup.
     let root = Column::new()
-        .add_fill(SharedEditor(editor.clone()))
-        .add_overlay(SharedDialog(dialog.clone()))
-        .add_overlay(SharedFileDialog(file_dialog.clone()));
+        .add_fill(editor.clone())
+        .add_overlay(dialog.clone())
+        .add_overlay(file_dialog.clone());
 
     (
         WindowConfig::new("Notepad", WINDOW_W, WINDOW_H)
@@ -298,110 +297,3 @@ fn warn(
 
 const UNIMPL: &str =
     "This action is not implemented yet in saudade's notepad demo.\n\nClick OK to dismiss.";
-
-/// Tiny adapter that lets us hold a `TextEditor` in a `Rc<RefCell>` while
-/// still satisfying the `Widget` trait. The menu callbacks clone the `Rc` so
-/// they can mutate the editor's text in response to File → New / Open / Save.
-struct SharedEditor(Rc<RefCell<TextEditor>>);
-
-impl Widget for SharedEditor {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-}
-
-/// Same Rc-wrapper trick for the shared `Dialog` so menu callbacks can
-/// mutate it while it's still installed in the widget tree as an overlay.
-struct SharedDialog(Rc<RefCell<Dialog>>);
-
-impl Widget for SharedDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-}
-
-/// And once more for the shared `FileDialog`. It forwards a couple more hooks
-/// than the message box: `collect_popups` so its "File types" dropdown can open
-/// its own popup window, and `wants_ticks` so the File name field's caret blinks.
-struct SharedFileDialog(Rc<RefCell<FileDialog>>);
-
-impl Widget for SharedFileDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-}

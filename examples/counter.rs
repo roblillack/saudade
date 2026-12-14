@@ -6,12 +6,13 @@
 //!
 //! Here T is a `Label` sitting inside a sunken `Bevel` (so it reads as a
 //! read-only field) and B is a default `Button`. The count lives in a shared
-//! cell so the button's `on_click` can bump it and rewrite the label.
+//! cell so the button's `on_click` can bump it and rewrite the label, whose
+//! `set_text` repaints it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use saudade::{App, Bevel, Button, Container, Label, Painter, Rect, Theme, Widget, WindowConfig};
+use saudade::{App, Bevel, Button, Container, Label, Rect, Theme, Widget, WindowConfig};
 
 const W: i32 = 220;
 const H: i32 = 64;
@@ -32,33 +33,16 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .on_click({
             let count = count.clone();
             let display = display.clone();
-            move |cx| {
+            move |_, _| {
                 *count.borrow_mut() += 1;
-                display.borrow_mut().text = count.borrow().to_string();
-                cx.request_paint();
+                display.borrow_mut().set_text(count.borrow().to_string());
             }
         });
 
     let root = Container::new(W, H)
         .add(Bevel::sunken(Rect::new(16, 18, 88, 28)))
-        .add(SharedLabel(display.clone()))
+        .add(display.clone())
         .add(button);
 
     (WindowConfig::new("Counter", W, H), root)
-}
-
-/// Adapter so the button callback and the widget tree can share one `Label`.
-/// A `Label` has no events or focus, so only the visual hooks need forwarding.
-struct SharedLabel(Rc<RefCell<Label>>);
-
-impl Widget for SharedLabel {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
 }

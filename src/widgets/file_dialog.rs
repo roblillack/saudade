@@ -269,6 +269,9 @@ impl Widget for FileDialog {
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         self.modal.event(event, ctx);
     }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.modal);
+    }
     fn captures_pointer(&self) -> bool {
         self.modal.captures_pointer()
     }
@@ -367,23 +370,23 @@ impl FileDialogBody {
         ));
         type_dd.borrow_mut().set_on_change({
             let signals = signals.clone();
-            move |_cx, idx| signals.filter.set(Some(idx))
+            move |_, _cx, idx| signals.filter.set(Some(idx))
         });
 
         // OK is the default action, so Enter from any field accepts. Cancel
         // just asks the modal to close.
         let ok = Button::new(geo.ok, "OK").default(true).on_click({
             let signals = signals.clone();
-            move |_cx| signals.accept.set(true)
+            move |_, _cx| signals.accept.set(true)
         });
-        let cancel = Button::new(geo.cancel, "Cancel").on_click(|cx| cx.request_dismiss());
+        let cancel = Button::new(geo.cancel, "Cancel").on_click(|_, cx| cx.request_dismiss());
 
         // Add order == Tab order: name field, list, filter, OK, Cancel. Must
         // match the IDX_LIST constant above.
         let container = Container::new(DIALOG_W, DIALOG_H)
-            .add(Shared(name.clone()))
-            .add(Shared(list.clone()))
-            .add(Shared(type_dd.clone()))
+            .add(name.clone())
+            .add(list.clone())
+            .add(type_dd.clone())
             .add(ok)
             .add(cancel);
 
@@ -675,6 +678,12 @@ impl Widget for FileDialogBody {
         // Nothing to revert — cancelling just closes the dialog.
     }
 
+    /// The directory shown above the list changes only in the body's own
+    /// events, which repaint it.
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut self.container);
+    }
+
     fn focusable(&self) -> bool {
         self.container.focusable()
     }
@@ -820,60 +829,6 @@ fn draw_label(painter: &mut Painter, x: i32, y: i32, raw: &str, theme: &Theme) {
         // One logical pixel below the baseline so it clears the glyph.
         let underline_y = y + theme.font_size as i32 + 1;
         painter.fill_rect(Rect::new(x + prefix_w, underline_y, glyph_w, 1), theme.text);
-    }
-}
-
-// ----------------------------------------------------------------------------
-// Shared — a generic adapter that lets the body keep an `Rc<RefCell<W>>` handle
-// to a widget while a clone lives inside the `Container`. Forwards every
-// `Widget` method straight through, the same pattern the examples spell out by
-// hand for each widget type.
-// ----------------------------------------------------------------------------
-
-struct Shared<W>(Rc<RefCell<W>>);
-
-impl<W: Widget> Widget for Shared<W> {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn on_cancel(&mut self, ctx: &mut EventCtx) {
-        self.0.borrow_mut().on_cancel(ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn focus_first(&mut self) -> bool {
-        self.0.borrow_mut().focus_first()
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.0.borrow().collect_popups(out);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
     }
 }
 

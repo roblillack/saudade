@@ -21,7 +21,7 @@
 //!     .add(
 //!         Button::new(Rect::new(60, 40, 80, 24), "OK")
 //!             .default(true)
-//!             .on_click(|cx| cx.close()),
+//!             .on_click(|_, cx| cx.close()),
 //!     );
 //!
 //! App::new(WindowConfig::new("Hello", 200, 80), root).run();
@@ -64,6 +64,7 @@ mod painter;
 #[cfg(unix)]
 mod portal;
 mod present;
+mod redraw;
 mod svg;
 mod theme;
 mod ui_scale;
@@ -100,6 +101,7 @@ pub use event::{
 pub use font::{Font, FontFamily, FontMetrics, FontSet, FontStyle};
 pub use geometry::{Color, Point, Rect, Size};
 pub use painter::{Frame, Merged, Painter, Ring, RoundedBand, SavedClip};
+pub use redraw::Redraw;
 // `include_svg!` reads an SVG at compile time and expands to a const
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these

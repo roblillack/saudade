@@ -12,8 +12,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Button, Checkbox, Column, Container, Dialog, Event, EventCtx, Label, List, ListItem,
-    Painter, PopupRequest, Rect, TextInput, Theme, Widget, WindowConfig,
+    App, Button, Checkbox, Column, Container, Dialog, Label, List, ListItem, Rect, TextInput,
+    Theme, Widget, WindowConfig,
 };
 
 const WINDOW_W: i32 = 280;
@@ -63,7 +63,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             let favorite = favorite.clone();
             let name = name.clone();
             let dialog = dialog.clone();
-            move |cx| {
+            move |_, cx| {
                 let picks: Vec<String> = {
                     let l = list.borrow();
                     l.selected_indices()
@@ -95,7 +95,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let cancel = Button::new(Rect::new(184, 236, 80, 24), "Cancel").on_click({
         let dialog = dialog.clone();
-        move |cx| {
+        move |_, cx| {
             dialog
                 .borrow_mut()
                 .show_info("Cancelled", "No selection was saved.");
@@ -108,10 +108,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
             Rect::new(16, 12, WINDOW_W - 32, 16),
             "Pick ingredients (Ctrl/Shift+click):",
         ))
-        .add(SharedList(list.clone()))
+        .add(list.clone())
         .add(Label::new(Rect::new(16, 172, 60, 16), "Name:"))
-        .add(SharedTextInput(name.clone()))
-        .add(SharedCheckbox(favorite.clone()))
+        .add(name.clone())
+        .add(favorite.clone())
         .add(ok)
         .add(cancel);
 
@@ -119,125 +119,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // the dialog as a floating overlay, so the dialog can sit on top of
     // everything else and the runtime can host it in its own top-level
     // window via PopupRequest.
-    let root = Column::new()
-        .add_fill(content)
-        .add_overlay(SharedDialog(dialog.clone()));
+    let root = Column::new().add_fill(content).add_overlay(dialog.clone());
 
     (WindowConfig::new("Picker", WINDOW_W, WINDOW_H), root)
-}
-
-// ============================================================================
-// Adapters that let the menu/button callbacks mutate the same List/Dialog
-// instances the widget tree owns. Identical in shape to notepad's
-// SharedEditor / SharedDialog — see saudade's README for the pattern.
-// ============================================================================
-
-struct SharedList(Rc<RefCell<List>>);
-
-impl Widget for SharedList {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedTextInput(Rc<RefCell<TextInput>>);
-
-impl Widget for SharedTextInput {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn wants_ticks(&self) -> bool {
-        self.0.borrow().wants_ticks()
-    }
-}
-
-struct SharedCheckbox(Rc<RefCell<Checkbox>>);
-
-impl Widget for SharedCheckbox {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn focusable(&self) -> bool {
-        self.0.borrow().focusable()
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.0.borrow_mut().set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-}
-
-struct SharedDialog(Rc<RefCell<Dialog>>);
-
-impl Widget for SharedDialog {
-    fn bounds(&self) -> Rect {
-        self.0.borrow().bounds()
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint(painter, theme);
-    }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.0.borrow_mut().paint_overlay(painter, theme);
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.0.borrow_mut().event(event, ctx);
-    }
-    fn captures_pointer(&self) -> bool {
-        self.0.borrow().captures_pointer()
-    }
-    fn accepts_accelerators(&self) -> bool {
-        self.0.borrow().accepts_accelerators()
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.0.borrow_mut().layout(bounds);
-    }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.0.borrow().popup_request()
-    }
 }
