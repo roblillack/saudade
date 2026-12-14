@@ -22,8 +22,8 @@
 //! [`update_with`](WidgetExt::update_with), whenever they change.
 
 use saudade::{
-    Align, App, Button, Color, Column, Dialog, Dropdown, Label, Rect, Row, Shared, TextInput,
-    Widget, WidgetExt, WindowConfig, clone,
+    Align, App, Button, Color, Column, Dialog, Dropdown, Label, Row, Shared, TextInput, Widget,
+    WidgetExt, WindowConfig, clone,
 };
 
 /// Index of the "return flight" entry in the dropdown.
@@ -54,14 +54,10 @@ pub fn window() -> (WindowConfig, impl Widget) {
         Form::check(&flight_type, &start, &back)
     });
 
-    let start_err = Label::new(Rect::sized(92, 16), "")
-        .with_color(Color::RED)
-        .update_with(clone!(form, move |l, _| {
-            l.set_text(invalid_text(form().start_bad))
-        }));
-    let back_err = Label::new(Rect::sized(92, 16), "")
-        .with_color(Color::RED)
-        .update_with(clone!(form, move |l, _| l.set_text(invalid_text(form().back_bad))));
+    let start_err =
+        Label::from(clone!(form, move || invalid_text(form().start_bad))).with_color(Color::RED);
+    let back_err =
+        Label::from(clone!(form, move || invalid_text(form().back_bad))).with_color(Color::RED);
 
     // Book button — the dialog's default action, so Enter books the flight.
     // While the dropdown's list is open it owns the keyboard (the container
@@ -105,13 +101,14 @@ pub fn window() -> (WindowConfig, impl Widget) {
     (WindowConfig::new("Flight Booker"), root)
 }
 
-/// A date field with the marker that says it's invalid beside it.
+/// A date field with the marker that says it's invalid beside it, which has
+/// room for its text even while it shows none.
 fn date_row(field: impl Widget + 'static, err: impl Widget + 'static) -> Row {
     Row::new()
         .with_spacing(6)
         .with_align(Align::Center)
         .add(field)
-        .add(err)
+        .add_fixed(err, 92)
 }
 
 fn is_return(flight_type: &Shared<Dropdown>) -> bool {

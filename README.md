@@ -975,6 +975,19 @@ Row::new()
     .add(Label::new(Rect::sized(64, 24), "0").with_sunken_frame(true));
 ```
 
+A label made from a closure shows what the closure returns, and shows it
+anew once a `Shared` value the closure read has changed — by a handler
+anywhere in the tree, a timer, a menu item. It is as big as its first text,
+like `Label::fit`:
+
+```rust
+let clock = shared(Clock::default());
+let elapsed = Label::from(clone!(clock, move || format!("{:.1} s", clock.get().elapsed)));
+```
+
+That is the short way to say `Label::fit(…).update_with(…)` (see "Widgets
+the handlers change"), and the closure runs as seldom.
+
 ### `FocusLabel`
 
 A single-line caption that carries a keyboard **mnemonic** and moves focus to
@@ -1847,6 +1860,29 @@ Rows are `ListItem`s: `with_svg_icon` gives one an `include_svg!` mark
 `set_items` replaces every row, keeping the selection by index where it
 still points at one.
 
+A list that shows a model is better filled from it: `with_items_from` takes a
+closure that makes the rows — each a key and what the row shows — and the
+list fills itself anew once a `Shared` value the closure read has changed,
+keeping the rows selected by their keys wherever they moved. `selected_key`
+says which record is selected, and `set_selected_key` selects one, even one a
+handler has only just added to the model:
+
+```rust
+let list = List::new(Rect::sized(230, 174)).with_items_from(clone!(people, prefix, move || {
+    let prefix = prefix.get();
+    people.with(|people| {
+        people
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.surname.starts_with(prefix.as_str()))
+            .map(|(i, p)| (i, p.display()))
+            .collect::<Vec<_>>()
+    })
+}));
+
+let selected: Option<usize> = list.selected_key::<usize>();
+```
+
 A click selects a row; a double-click on it, or Enter, _activates_ it —
 the "open this" gesture. `List` takes no callbacks: the widget that owns
 it calls `take_activated()` after forwarding each event to the list, and
@@ -2117,7 +2153,48 @@ beside it.
 
 ## The `Widget` trait
 
-If a built-in doesn't fit, implement `Widget` yourself:
+### Drawing on a `Canvas`
+
+Most widgets of an app's own only draw something and answer the pointer: a
+drawing surface, a chart, a swatch. Those need not be a `Widget`. A `Canvas`
+keeps the rectangle its row or column gives it, draws its frame (with
+`.with_sunken_frame(true)`) and clips to what is inside; the app's part is a
+`Drawing`, which paints into that area and handles the events that happened
+on it:
+
+```rust
+struct Dot {
+    at: Option<Point>,
+}
+
+impl Drawing for Dot {
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme, _area: Rect) {
+        if let Some(at) = self.at {
+            painter.fill_ellipse(Rect::new(at.x - 4, at.y - 4, 9, 9), theme.text);
+        }
+    }
+
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx, area: Rect) {
+        if let Event::PointerDown { pos, .. } = *event {
+            self.at = Some(pos);
+            ctx.request_paint_rect(area);
+        }
+    }
+}
+
+let root = Column::new()
+    .with_padding(12)
+    .add_fill(Canvas::new(Dot { at: None }).with_sunken_frame(true));
+```
+
+A closure that paints is a `Drawing` too, and `Canvas::with_size(w, h)` gives
+a canvas a size of its own. The canvas dereferences to its drawing, so a
+wrapper's handler — `with_context_menu`'s, say — reaches the drawing's state
+through it, and `canvas.repaint()` repaints it.
+
+### Implementing `Widget`
+
+If neither a built-in nor a canvas fits, implement `Widget` yourself:
 
 ```rust
 pub trait Widget {
