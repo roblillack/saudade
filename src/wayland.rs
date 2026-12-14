@@ -36,6 +36,10 @@ use smithay_client_toolkit::seat::pointer::{
 };
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::wlr_layer::{
+    Anchor as LayerAnchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler,
+    LayerSurface, LayerSurfaceConfigure, SurfaceKind,
+};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{
     DecorationMode, Window as XdgWindow, WindowConfigure, WindowDecorations, WindowHandler,
@@ -43,15 +47,17 @@ use smithay_client_toolkit::shell::xdg::window::{
 use smithay_client_toolkit::shell::xdg::{XdgShell, XdgSurface};
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::subcompositor::SubcompositorState;
 use smithay_client_toolkit::{
-    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_output,
-    delegate_pointer, delegate_registry, delegate_seat, delegate_shm, delegate_xdg_popup,
-    delegate_xdg_shell, delegate_xdg_window, registry_handlers,
+    delegate_compositor, delegate_data_device, delegate_keyboard, delegate_layer, delegate_output,
+    delegate_pointer, delegate_registry, delegate_seat, delegate_shm, delegate_subcompositor,
+    delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window, registry_handlers,
 };
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::wl_data_source::WlDataSource;
+use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
@@ -76,7 +82,7 @@ use wayland_protocols::xdg::toplevel_icon::v1::client::xdg_toplevel_icon_manager
 };
 use wayland_protocols::xdg::toplevel_icon::v1::client::xdg_toplevel_icon_v1::XdgToplevelIconV1;
 
-use crate::app::{App, KeySwallow};
+use crate::app::{App, KeySwallow, Stacking};
 use crate::appearance::{Appearance, Themes};
 use crate::background::BackgroundState;
 use crate::chrome::{self, Edges, Hit, TitleButton, WindowChrome, WindowFrame};
@@ -93,7 +99,7 @@ use crate::painter::Painter;
 use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
-use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widget::{Pane, PopupKind, PopupRequest, Widget};
 
 /// Icon sizes handed to the compositor before it has said which it wants —
 /// the ladder a desktop icon theme ships, from a title bar's 16 up to the
@@ -144,6 +150,10 @@ pub(crate) fn run(app: App) {
 
     let compositor =
         CompositorState::bind(&globals, &qh).expect("saudade: wl_compositor not available");
+    // Every compositor has it, but nothing breaks without it: the panes are
+    // then painted into the window like the rest (see `Widget::collect_panes`).
+    let subcompositor =
+        SubcompositorState::bind(compositor.wl_compositor().clone(), &globals, &qh).ok();
     let xdg_shell = XdgShell::bind(&globals, &qh).expect("saudade: xdg_shell not available");
     let shm = Shm::bind(&globals, &qh).expect("saudade: wl_shm not available");
     // Optional: the dialog protocol is a "staging" extension. Compositors
@@ -211,24 +221,79 @@ pub(crate) fn run(app: App) {
     // the asking and always draws our own, the way a compositor without
     // server-side decorations has us do.
     let decorations = decoration_request();
+    let app_id = window_cfg
+        .app_id
+        .clone()
+        .unwrap_or_else(|| default_app_id(&window_cfg.title));
     let surface = compositor.create_surface(&qh);
-    let window = xdg_shell.create_window(surface, decorations, &qh);
-    window.set_title(&window_cfg.title);
-    window.set_app_id(
-        window_cfg
-            .app_id
-            .clone()
-            .unwrap_or_else(|| default_app_id(&window_cfg.title)),
-    );
+    // An overlay kept under or over the windows is a layer-shell surface where
+    // the compositor has layer shell, and a borderless fullscreen toplevel
+    // where it hasn't (see `MainShell`). One that stacks like a window is a
+    // window: a maximized, see-through toplevel, which the compositor raises,
+    // lists and switches to like any other.
+    let overlay = window_cfg.overlay;
+    let layer = match overlay {
+        Some(Stacking::Below) => Some(Layer::Bottom),
+        Some(Stacking::Above) => Some(Layer::Top),
+        Some(Stacking::Normal) | None => None,
+    };
+    let layer_shell = layer.and_then(|_| LayerShell::bind(&globals, &qh).ok());
+    let main = match (layer, &layer_shell) {
+        (Some(layer), Some(shell)) => {
+            let ls = shell.create_layer_surface(&qh, surface, layer, Some(app_id.clone()), None);
+            // All four edges and no size of our own: the compositor hands us
+            // the output's usable area in the first configure.
+            ls.set_anchor(LayerAnchor::all());
+            ls.set_size(0, 0);
+            ls.set_exclusive_zone(0);
+            // `on_demand` (v4) has the surface take the keyboard when clicked
+            // and give it back when something else is; before v4 the choice
+            // is none or all of it, and all of it would lock the user out of
+            // every other window.
+            let version = match ls.kind() {
+                SurfaceKind::Wlr(wlr) => wlr.version(),
+                #[allow(unreachable_patterns)]
+                _ => 0,
+            };
+            ls.set_keyboard_interactivity(if version >= 4 {
+                KeyboardInteractivity::OnDemand
+            } else {
+                KeyboardInteractivity::None
+            });
+            MainShell::Layer(ls)
+        }
+        _ => {
+            // An overlay toplevel asks for client-side decorations — and then
+            // draws none (see `Decor::never`): a compositor that decorates
+            // every window that doesn't ask would frame it otherwise.
+            let window = xdg_shell.create_window(
+                surface,
+                if overlay.is_some() {
+                    WindowDecorations::RequestClient
+                } else {
+                    decorations
+                },
+                &qh,
+            );
+            window.set_title(&window_cfg.title);
+            window.set_app_id(app_id);
+            if overlay == Some(Stacking::Normal) {
+                // As big as the display less its panels, and otherwise a
+                // window like any other.
+                window.set_maximized();
+            }
+            MainShell::Window(window)
+        }
+    };
     // Subscribe the main surface to fractional-scale notifications, if the
     // compositor supports them. The returned object is kept alive in `State`
     // so the `preferred_scale` events keep arriving.
     let fractional_scale_obj = fractional_mgr
         .as_ref()
-        .map(|mgr| mgr.get_fractional_scale(window.wl_surface(), &qh, ()));
+        .map(|mgr| mgr.get_fractional_scale(main.wl_surface(), &qh, ()));
     let viewport = viewporter
         .as_ref()
-        .map(|vp| vp.get_viewport(window.wl_surface(), &qh, ()));
+        .map(|vp| vp.get_viewport(main.wl_surface(), &qh, ()));
 
     // How big a saudade logical pixel is, as far as it can be known before the
     // compositor has said anything about the display: the pin, else the ladder
@@ -244,7 +309,11 @@ pub(crate) fn run(app: App) {
     let initial_w = surface_units(window_cfg.inner_size().w, ui);
     let initial_h = surface_units(window_cfg.inner_size().h, ui);
 
-    if window_cfg.fullscreen {
+    // An overlay kept below or above the windows, on a compositor without
+    // layer shell, covers the display the one way a toplevel can.
+    let fullscreen = window_cfg.fullscreen
+        || (layer_shell.is_none() && matches!(overlay, Some(Stacking::Below | Stacking::Above)));
+    if fullscreen && let MainShell::Window(window) = &main {
         // Asked before the first commit, so the first configure already comes
         // at the display's size. (The size hints, sent below, leave a fixed
         // window's equal min / max out while it is fullscreen.)
@@ -265,7 +334,16 @@ pub(crate) fn run(app: App) {
         xdg_shell,
         xdg_dialog_mgr,
 
-        window,
+        main,
+        _layer_shell: layer_shell,
+        overlay: overlay.is_some(),
+        stay_maximized: overlay == Some(Stacking::Normal),
+        input_region: None,
+        subcompositor,
+        panes: Vec::new(),
+        pane_pool: None,
+        pane_input: Vec::new(),
+        bare: None,
         title: window_cfg.title.clone(),
         decor: Decor::new(if window_cfg.resizable {
             WindowFrame::Resizable
@@ -295,8 +373,8 @@ pub(crate) fn run(app: App) {
         output_dpi: None,
         output: None,
         resizable: window_cfg.resizable,
-        fullscreen: window_cfg.fullscreen,
-        windowed_size: window_cfg.fullscreen.then_some((initial_w, initial_h)),
+        fullscreen,
+        windowed_size: fullscreen.then_some((initial_w, initial_h)),
         configured: false,
         needs_redraw: true,
         damage: Damage::NONE,
@@ -344,10 +422,11 @@ pub(crate) fn run(app: App) {
     };
     drop(conn);
 
+    state.decor.never = state.overlay;
     // The size hints, then the commit the compositor answers with the first
     // configure.
     state.apply_size_hints();
-    state.window.commit();
+    state.main.commit();
 
     // Give the toplevel an icon straight away, at the sizes a desktop usually
     // wants. A compositor that has its own preferences announces them on the
@@ -376,7 +455,36 @@ struct State {
     /// SSD chrome hides minimize/maximize and the parent gets dimmed.
     xdg_dialog_mgr: Option<XdgWmDialogV1>,
 
-    window: XdgWindow,
+    /// The main window's surface and its role.
+    main: MainShell,
+    /// The layer-shell global, bound only for an overlay.
+    _layer_shell: Option<LayerShell>,
+    /// Whether the main window is an overlay (see `WindowConfig::overlay`):
+    /// see-through where nothing is painted, and clicked through there too.
+    overlay: bool,
+    /// Whether the main window is an overlay toplevel that covers the display
+    /// by being maximized: it asks to be maximized again whenever the
+    /// compositor takes that away (the user dragged it off, say), and pins
+    /// its size while maximized, so it can't be resized either. A compositor
+    /// that never maximizes it is asked once (see `remaximizes`).
+    stay_maximized: bool,
+    /// An overlay's input region as last sent, in surface units: the parts of
+    /// the surface something is painted on. `None` until first sent.
+    input_region: Option<Vec<Rect>>,
+    /// `wl_subcompositor`, which the panes' surfaces are made with. `None` on a
+    /// compositor without it, where the panes are painted into the window.
+    subcompositor: Option<SubcompositorState>,
+    /// The surfaces the root's panes are shown on, bottom to top: see
+    /// [`Widget::collect_panes`].
+    panes: Vec<PaneSurface>,
+    /// What the panes' buffers come out of, made with the first pane.
+    pane_pool: Option<SlotPool>,
+    /// The parts of the main surface the panes paint, in its units: what takes
+    /// the pointer on an overlay with panes. See [`PaneSurface`].
+    pane_input: Vec<Rect>,
+    /// The size of the see-through buffer an overlay with panes has on its own
+    /// surface, while it has one: see [`State::draw_bare_main`].
+    bare: Option<(i32, i32)>,
     /// The main window's title, as the decorations we draw show it.
     title: String,
     /// The decorations we draw around the main window, if the compositor
@@ -584,6 +692,74 @@ struct State {
     text_input_mgr: Option<ZwpTextInputManagerV3>,
     /// The seat's text input, made along with its keyboard.
     text_input: Option<TextInput>,
+}
+
+/// The surface one of the root's panes is shown on (see
+/// [`Widget::collect_panes`]): a subsurface of the main window's.
+///
+/// It takes no input of its own: the pointer goes to the main surface, where
+/// the pane paints (see [`State::pane_input`]). The main surface stays where
+/// it is, so a position is always measured from the same corner — over a
+/// pane that is being dragged about too, which compositors measure from
+/// different places: wlroots from where the pane is now, smithay's from where
+/// it was when the button went down.
+struct PaneSurface {
+    id: u64,
+    surface: wl_surface::WlSurface,
+    subsurface: WlSubsurface,
+    viewport: Option<WpViewport>,
+    /// Where it was last put, in the main surface's units; `None` before it
+    /// has been put anywhere.
+    pos: Option<(i32, i32)>,
+    /// Its size in surface units, and the (premultiplied) pixels of the
+    /// buffer last attached: a pane painted again is handed to the compositor
+    /// only when they differ. `scratch` is what it is painted into.
+    size: (u32, u32),
+    pixels: Vec<u32>,
+    scratch: Vec<u32>,
+    /// Where those pixels aren't see-through, in surface units from its
+    /// corner.
+    painted: Vec<Rect>,
+}
+
+impl Drop for PaneSurface {
+    fn drop(&mut self) {
+        if let Some(viewport) = &self.viewport {
+            viewport.destroy();
+        }
+        self.subsurface.destroy();
+        self.surface.destroy();
+    }
+}
+
+/// The main window's surface, in one of the two roles it can have: an
+/// ordinary `xdg_toplevel`, or — for an overlay on a compositor with layer
+/// shell — a `zwlr_layer_surface_v1` covering the output.
+enum MainShell {
+    Window(XdgWindow),
+    Layer(LayerSurface),
+}
+
+impl MainShell {
+    fn wl_surface(&self) -> &wl_surface::WlSurface {
+        match self {
+            Self::Window(w) => w.wl_surface(),
+            Self::Layer(l) => l.wl_surface(),
+        }
+    }
+
+    fn commit(&self) {
+        self.wl_surface().commit();
+    }
+
+    /// The toplevel, unless the main window is a layer surface, which has
+    /// none of a toplevel's title, size hints, fullscreen state or parenthood.
+    fn window(&self) -> Option<&XdgWindow> {
+        match self {
+            Self::Window(w) => Some(w),
+            Self::Layer(_) => None,
+        }
+    }
 }
 
 /// The seat's `zwp_text_input_v3`: what an input method on the compositor's
@@ -806,6 +982,8 @@ struct Decor {
     /// Whether we draw them: the compositor wants client-side decorations, and
     /// the window isn't fullscreen.
     on: bool,
+    /// Never draw them, whatever the compositor wants: an overlay has none.
+    never: bool,
     frame: WindowFrame,
     /// Whether the window has the focus, for the title bar's colors.
     active: bool,
@@ -828,12 +1006,16 @@ struct Decor {
     /// only when they change. `None` until the decorations are first drawn: a
     /// window that never has any never sends either.
     sent: Option<(Rect, Option<Rect>)>,
+    /// The window geometry last sent for a window without decorations that
+    /// has panes: see [`DecorLayout::pin_geometry`].
+    pinned: Option<Rect>,
 }
 
 impl Decor {
     fn new(frame: WindowFrame) -> Self {
         Self {
             on: false,
+            never: false,
             frame,
             active: true,
             docked: false,
@@ -844,6 +1026,7 @@ impl Decor {
             title_click: None,
             close_click: None,
             sent: None,
+            pinned: None,
         }
     }
 
@@ -851,7 +1034,9 @@ impl Decor {
     /// moves anything the size hints depend on.
     fn configure(&mut self, configure: &WindowConfigure) -> bool {
         let was = (self.on, self.docked);
-        self.on = configure.decoration_mode == DecorationMode::Client && !configure.is_fullscreen();
+        self.on = !self.never
+            && configure.decoration_mode == DecorationMode::Client
+            && !configure.is_fullscreen();
         self.active = configure.is_activated();
         self.maximized = configure.is_maximized();
         self.docked = self.maximized || configure.state.intersects(WindowState::TILED);
@@ -1003,6 +1188,30 @@ impl DecorLayout {
         }
         decor.sent = Some(want);
     }
+
+    /// Like [`Self::sync`], for a window with panes: send the window geometry
+    /// even without decorations. A window that never sends one is, to the
+    /// compositor, the bounding box of its surface and all its subsurfaces, so
+    /// a pane hanging off an edge of the window would make it bigger there —
+    /// and a maximized one would be moved over to keep that box on the
+    /// display, and everything in it with it.
+    fn pin_geometry(
+        &self,
+        decor: &mut Decor,
+        compositor: &CompositorState,
+        xdg: &XdgSurfaceObj,
+        surface: &wl_surface::WlSurface,
+    ) {
+        if decor.on || decor.sent.is_some() {
+            self.sync(decor, compositor, xdg, surface);
+            return;
+        }
+        let g = self.geometry;
+        if decor.pinned != Some(g) {
+            xdg.set_window_geometry(g.x, g.y, g.w.max(1), g.h.max(1));
+            decor.pinned = Some(g);
+        }
+    }
 }
 
 /// The xdg-shell edge a resize from `edges` moves.
@@ -1076,7 +1285,11 @@ impl State {
     fn set_toplevel_icon(&mut self, sizes: &[u32]) {
         // Both taken by value up front, so the borrow of `self` ends here and
         // the new icon can be pushed onto `self.icons` at the bottom.
-        let (Some(mgr), Some(image)) = (self.toplevel_icon_mgr.clone(), self.icon_image) else {
+        let (Some(mgr), Some(image), Some(window)) = (
+            self.toplevel_icon_mgr.clone(),
+            self.icon_image,
+            self.main.window().cloned(),
+        ) else {
             return;
         };
         let mut sizes: Vec<u32> = sizes.iter().copied().filter(|&s| s > 0).collect();
@@ -1109,7 +1322,7 @@ impl State {
             return;
         }
 
-        mgr.set_icon(self.window.xdg_toplevel(), Some(&obj));
+        mgr.set_icon(window.xdg_toplevel(), Some(&obj));
         // `set_icon` is double-buffered like any other toplevel state: it takes
         // effect on the next commit of the toplevel's surface. Before the first
         // configure that commit is the one the initial handshake is waiting on,
@@ -1117,7 +1330,7 @@ impl State {
         // made later needs a commit of its own, and gets one here rather than
         // sitting invisible until something else happens to redraw.
         if self.configured {
-            self.window.commit();
+            window.commit();
         }
         self.icons.push(ToplevelIcon {
             _obj: obj,
@@ -1162,12 +1375,21 @@ impl State {
         }
 
         if self.configured && (self.needs_redraw || !self.damage.is_empty()) {
-            let damage = if self.needs_redraw {
-                Damage::FULL
+            // The panes first: what they change shows with the commit of the
+            // main surface that follows.
+            self.sync_panes();
+            if self.overlay && !self.panes.is_empty() {
+                self.draw_bare_main();
             } else {
-                self.damage
-            };
-            self.draw_main(&damage);
+                // A main surface that was left bare has none of what was
+                // drawn since in its kept buffers.
+                let damage = if self.needs_redraw || self.bare.is_some() {
+                    Damage::FULL
+                } else {
+                    self.damage
+                };
+                self.draw_main(&damage);
+            }
             self.needs_redraw = false;
             self.damage = Damage::NONE;
         }
@@ -1315,12 +1537,23 @@ impl State {
             // decorations they count in.
             commit |= self.apply_size_hints();
             if commit {
-                self.window.commit();
+                self.main.commit();
             }
         }
         self.relayout();
         self.needs_redraw = true;
         self.mark_popups_dirty();
+    }
+
+    /// The logical size of the display the window is on (the only one there
+    /// is, before it says), in surface units.
+    fn output_size(&self) -> Option<(u32, u32)> {
+        let output = self
+            .output
+            .clone()
+            .or_else(|| self.output_state.outputs().next())?;
+        let (w, h) = self.output_state.info(&output)?.logical_size?;
+        (w > 0 && h > 0).then_some((w as u32, h as u32))
     }
 
     /// Panel pixels the display the window is on fits to the inch, worked out
@@ -1581,7 +1814,9 @@ impl State {
         if let Some(title) = ctx.title_request.take() {
             // Not double-buffered state: the compositor takes it on receipt,
             // with no commit needed. Decorations of our own show it as well.
-            self.window.set_title(title.clone());
+            if let Some(window) = self.main.window() {
+                window.set_title(title.clone());
+            }
             self.title = title;
             if self.decor.on {
                 self.needs_redraw = true;
@@ -1616,7 +1851,7 @@ impl State {
         let origin = self
             .drag_origin_surface
             .clone()
-            .unwrap_or_else(|| self.window.wl_surface().clone());
+            .unwrap_or_else(|| self.main.wl_surface().clone());
 
         // The surface that rides the cursor so the user can see what they're
         // carrying. Laid out before we borrow the device/manager (needs only
@@ -1853,6 +2088,10 @@ impl State {
     /// echoes a configure with the same size, which the configure handler
     /// treats as a no-op transition.
     fn apply_resize(&mut self, size: Size) {
+        if self.overlay {
+            // An overlay is the size of the display, whatever is asked.
+            return;
+        }
         let w = surface_units(size.w, self.ui);
         let h = surface_units(size.h, self.ui);
         if self.fullscreen {
@@ -1867,7 +2106,7 @@ impl State {
         self.surface_w = w;
         self.surface_h = h;
         self.apply_size_hints();
-        self.window.commit();
+        self.main.commit();
         self.relayout();
         self.needs_redraw = true;
         self.mark_popups_dirty();
@@ -1879,19 +2118,22 @@ impl State {
     /// the new size, which [`WindowHandler::configure`] adopts; until then the
     /// window reports the state it was asked for.
     fn apply_fullscreen(&mut self, fullscreen: bool) {
-        if fullscreen == self.fullscreen {
+        if fullscreen == self.fullscreen || self.overlay {
             return;
         }
+        let Some(window) = self.main.window().cloned() else {
+            return;
+        };
         self.fullscreen = fullscreen;
         if fullscreen {
             self.windowed_size = Some((self.surface_w, self.surface_h));
             self.apply_size_hints();
-            self.window.set_fullscreen(None);
+            window.set_fullscreen(None);
         } else {
-            self.window.unset_fullscreen();
+            window.unset_fullscreen();
             self.apply_size_hints();
         }
-        self.window.commit();
+        window.commit();
     }
 
     /// Send the main window's min / max size hints, if they aren't what was
@@ -1904,13 +2146,22 @@ impl State {
     /// wlroots-based compositors (river, …) report `max=(0x0)` →
     /// `is_fixed_size=false` and still offer resize edges — pinned to the size
     /// it has, or returns to from fullscreen; while it is fullscreen it gets
-    /// none, which would contradict the display's size. Either way the hints
-    /// measure the window geometry, so they count in the frame of any
-    /// decorations we draw.
+    /// none, which would contradict the display's size. An overlay takes the
+    /// size it is given, pinned (like a fixed window's) while it is a
+    /// maximized one. Either way the hints measure the window geometry, so
+    /// they count in the frame of any decorations we draw.
     fn apply_size_hints(&mut self) -> bool {
         let extra = self.main_layout().extra;
         let grow = |(w, h): (u32, u32)| Some((w + extra.0, h + extra.1));
-        let hints = if self.resizable {
+        let hints = if self.stay_maximized && self.decor.maximized {
+            // Maximized, the size it has is the one to keep: min == max, so
+            // the compositor offers no way to resize it.
+            let size = grow((self.surface_w, self.surface_h));
+            (size, size)
+        } else if self.overlay {
+            // The compositor's size to take, whatever it is.
+            (None, None)
+        } else if self.resizable {
             let min = self
                 .min_size
                 .map(|m| (surface_units(m.w, self.ui), surface_units(m.h, self.ui)))
@@ -1928,8 +2179,11 @@ impl State {
         if self.sent_hints == Some(hints) {
             return false;
         }
-        self.window.set_min_size(hints.0);
-        self.window.set_max_size(hints.1);
+        let Some(window) = self.main.window() else {
+            return false;
+        };
+        window.set_min_size(hints.0);
+        window.set_max_size(hints.1);
         self.sent_hints = Some(hints);
         true
     }
@@ -1954,7 +2208,7 @@ impl State {
     /// The toplevel `surface` is: the main window's, or a dialog's. `None` for
     /// a menu's, or a surface we don't know.
     fn toplevel_of(&self, surface: &wl_surface::WlSurface) -> Option<Toplevel> {
-        if surface.id() == self.window.wl_surface().id() {
+        if surface.id() == self.main.wl_surface().id() {
             return Some(Toplevel::Main);
         }
         let i = self
@@ -1967,7 +2221,10 @@ impl State {
     /// A toplevel's decorations, and the window they belong to.
     fn toplevel_parts(&mut self, t: Toplevel) -> Option<(&mut Decor, &XdgWindow)> {
         match t {
-            Toplevel::Main => Some((&mut self.decor, &self.window)),
+            Toplevel::Main => match &self.main {
+                MainShell::Window(window) => Some((&mut self.decor, window)),
+                MainShell::Layer(_) => None,
+            },
             Toplevel::Dialog(i) => {
                 let PopupState { decor, surface, .. } = self.popups.get_mut(i)?;
                 match surface {
@@ -2092,7 +2349,8 @@ impl State {
         // units a saudade pixel is worth, times the integer buffer scale —
         // from the content's corner, inside the decorations if there are any.
         let theme = self.themes.current();
-        let (root, bg) = (&mut self.root, &self.bg);
+        let (root, bg, overlay) = (&mut self.root, &self.bg, self.overlay);
+        let subsurfaces = self.subcompositor.is_some();
         let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], rects: &[PhysRect]| {
             let mut painter = Painter::with_popup_anchor(
@@ -2114,10 +2372,14 @@ impl State {
             painter.set_system_scale(system_scale);
             for &(x0, y0, x1, y1) in rects {
                 painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
-                // As on the other backends: a root that paints its own
-                // background covers the pattern anyway, so only the letterbox
-                // around it is worth laying down — usually nothing.
-                if root.paints_own_background() {
+                if overlay {
+                    // Nothing but what the widget tree paints shows.
+                    painter.fill(Color::TRANSPARENT);
+                } else if root.paints_own_background() {
+                    // As on the other backends: a root that paints its own
+                    // background covers the pattern anyway, so only the
+                    // letterbox around it is worth laying down — usually
+                    // nothing.
                     painter.fill_pattern_around(
                         theme.background,
                         bg.pattern,
@@ -2127,7 +2389,12 @@ impl State {
                 } else {
                     painter.fill_pattern(theme.background, bg.pattern, bg.ink(theme));
                 }
-                root.paint(&mut painter, theme);
+                // Panes that have surfaces of their own aren't drawn here.
+                if subsurfaces {
+                    root.paint(&mut painter, theme);
+                } else {
+                    crate::widget::paint_with_panes(root.as_mut(), &mut painter, theme);
+                }
             }
         };
         paint(pixels, clips.as_deref().unwrap_or(&[content]));
@@ -2144,6 +2411,7 @@ impl State {
             self.damage_check
                 .presented(&whole, buf_w, buf_h, content, now.as_deref());
         }
+        self.bare = None;
         if let Some((chrome, m)) = &decorations {
             match &clips {
                 // The frame around it, drawn 1:1 in the device pixels its
@@ -2155,26 +2423,39 @@ impl State {
                 }
                 // The frame is as it was; only what was painted inside needs
                 // premultiplying.
-                Some(clips) => {
-                    for &(x0, y0, x1, y1) in clips {
-                        for y in y0..y1 {
-                            let row = (y * buf_w) as usize;
-                            crate::painter::premultiply(
-                                &mut pixels[row + x0 as usize..row + x1 as usize],
-                            );
-                        }
-                    }
-                }
+                Some(clips) => crate::painter::premultiply_rects(pixels, buf_w, clips),
+            }
+        } else if self.overlay {
+            // See-through wherever the widget tree leaves it so.
+            match &clips {
+                None => crate::painter::premultiply(pixels),
+                Some(clips) => crate::painter::premultiply_rects(pixels, buf_w, clips),
             }
         }
+        let input = self.overlay.then(|| {
+            crate::overlay::painted_region(pixels, buf_w as usize, buf_h as usize, raster)
+        });
 
-        let surface = self.window.wl_surface();
-        layout.sync(
-            &mut self.decor,
-            &self.compositor,
-            self.window.xdg_surface(),
-            surface,
-        );
+        let surface = self.main.wl_surface();
+        if let MainShell::Window(window) = &self.main {
+            layout.sync(
+                &mut self.decor,
+                &self.compositor,
+                window.xdg_surface(),
+                surface,
+            );
+        }
+        if let Some(rects) = input
+            && self.input_region.as_ref() != Some(&rects)
+            && let Ok(region) = Region::new(&self.compositor)
+        {
+            // Where nothing is painted, a click goes to whatever is beneath.
+            for r in &rects {
+                region.add(r.x, r.y, r.w, r.h);
+            }
+            surface.set_input_region(Some(region.wl_region()));
+            self.input_region = Some(rects);
+        }
         let _ = self.frames[idx].buffer.attach_to(surface);
         // damage_buffer takes buffer-pixel coordinates.
         match &now {
@@ -2196,6 +2477,223 @@ impl State {
         );
         surface.frame(&self.qh, surface.clone());
         surface.commit();
+    }
+
+    /// The main surface of an overlay whose panes show all there is: a
+    /// see-through buffer, attached once (and again only when the surface
+    /// changes size), under the panes' surfaces, taking the pointer where they
+    /// paint. Changing a pane is then no reason to draw the whole display
+    /// again.
+    ///
+    /// The root is painted all the same, onto nothing, for what a widget does
+    /// while being painted — a dialog measures itself in its first paint.
+    fn draw_bare_main(&mut self) {
+        let fonts = FontSet {
+            sans: self.font.as_deref(),
+            serif: self.serif_font.as_deref(),
+            mono: self.mono_font.as_deref(),
+        };
+        let mut nowhere = [0u32; 1];
+        let mut painter = Painter::new(&mut nowhere, 1, 1, self.paint_scale(), 0, 0, fonts)
+            .with_display_dpi(self.device_dpi());
+        painter.set_system_scale(self.os_scale());
+        self.root.paint(&mut painter, self.themes.current());
+
+        let layout = self.main_layout();
+        let surface = self.main.wl_surface().clone();
+        if let MainShell::Window(window) = &self.main {
+            layout.pin_geometry(
+                &mut self.decor,
+                &self.compositor,
+                window.xdg_surface(),
+                &surface,
+            );
+        }
+        if self.input_region.as_ref() != Some(&self.pane_input)
+            && let Ok(region) = Region::new(&self.compositor)
+        {
+            for r in &self.pane_input {
+                region.add(r.x, r.y, r.w, r.h);
+            }
+            surface.set_input_region(Some(region.wl_region()));
+            self.input_region = Some(self.pane_input.clone());
+        }
+        // With a viewport stating the surface size, a single pixel will do;
+        // without, the buffer has to be the surface times the buffer scale.
+        let size = if self.viewport.is_some() {
+            (1, 1)
+        } else {
+            self.buffer_size(layout.surface.0, layout.surface.1)
+        };
+        if self.bare != Some(size)
+            && let Ok((buffer, canvas)) =
+                self.pool
+                    .create_buffer(size.0, size.1, size.0 * 4, wl_shm::Format::Argb8888)
+        {
+            canvas.fill(0);
+            let _ = buffer.attach_to(&surface);
+            surface.damage_buffer(0, 0, size.0, size.1);
+            self.bare = Some(size);
+        }
+        Self::apply_surface_scale(
+            &surface,
+            self.viewport.as_ref(),
+            layout.surface.0,
+            layout.surface.1,
+            self.scale.max(1),
+        );
+        surface.commit();
+    }
+
+    /// Bring the panes' surfaces in line with the panes the root has now (see
+    /// [`Widget::collect_panes`]): make the new ones, drop the gone ones, stack
+    /// them in order, move them, and draw again those whose pixels changed —
+    /// each is painted every time, but only a pane that comes out different
+    /// is handed to the compositor — and gather where they paint into
+    /// [`Self::pane_input`].
+    ///
+    /// Subsurfaces are synchronized, so none of it shows before the next
+    /// commit of the main surface, which comes right after.
+    fn sync_panes(&mut self) {
+        let Some(subcompositor) = &self.subcompositor else {
+            return;
+        };
+        let mut wanted: Vec<Pane> = Vec::new();
+        self.root.collect_panes(&mut wanted);
+        self.pane_input.clear();
+        if wanted.is_empty() && self.panes.is_empty() {
+            return;
+        }
+        let old_order: Vec<u64> = self.panes.iter().map(|p| p.id).collect();
+        let mut old = std::mem::take(&mut self.panes);
+        let main_surface = self.main.wl_surface().clone();
+        for pane in &wanted {
+            if self.panes.iter().any(|p| p.id == pane.id) {
+                continue;
+            }
+            let surface = match old.iter().position(|p| p.id == pane.id) {
+                Some(i) => old.swap_remove(i),
+                None => {
+                    let (subsurface, surface) =
+                        subcompositor.create_subsurface(main_surface.clone(), &self.qh);
+                    let viewport = self
+                        .viewporter
+                        .as_ref()
+                        .map(|vp| vp.get_viewport(&surface, &self.qh, ()));
+                    if let Ok(region) = Region::new(&self.compositor) {
+                        surface.set_input_region(Some(region.wl_region()));
+                    }
+                    PaneSurface {
+                        id: pane.id,
+                        surface,
+                        subsurface,
+                        viewport,
+                        pos: None,
+                        size: (0, 0),
+                        pixels: Vec::new(),
+                        scratch: Vec::new(),
+                        painted: Vec::new(),
+                    }
+                }
+            };
+            self.panes.push(surface);
+        }
+        // What is left of `old` went away, and goes with its surfaces.
+        drop(old);
+        if self
+            .panes
+            .iter()
+            .map(|p| p.id)
+            .ne(old_order.iter().copied())
+        {
+            let mut below = main_surface.clone();
+            for p in &self.panes {
+                p.subsurface.place_above(&below);
+                below = p.surface.clone();
+            }
+        }
+
+        let ui = self.ui.max(0.01);
+        let raster = self.raster_scale();
+        let paint_scale = self.paint_scale();
+        let system_scale = self.os_scale();
+        let display_dpi = self.device_dpi();
+        let integer_scale = self.scale.max(1);
+        let pool = match &mut self.pane_pool {
+            Some(pool) => pool,
+            None => match SlotPool::new(256 * 256 * 4, &self.shm) {
+                Ok(pool) => self.pane_pool.insert(pool),
+                Err(_) => return,
+            },
+        };
+        // The surfaces are in the order of the panes now, less any repeats.
+        for i in 0..self.panes.len() {
+            let p = &mut self.panes[i];
+            let Some(pane) = wanted.iter().find(|w| w.id == p.id) else {
+                continue;
+            };
+            // The pane in surface units, its edges rounded the way the
+            // painter rounds them.
+            let unit = |v: i32| (v as f32 * ui).round() as i32;
+            let (x, y) = (unit(pane.rect.x), unit(pane.rect.y));
+            let w = (unit(pane.rect.x + pane.rect.w) - x).max(1) as u32;
+            let h = (unit(pane.rect.y + pane.rect.h) - y).max(1) as u32;
+            if p.pos != Some((x, y)) {
+                p.subsurface.set_position(x, y);
+                p.pos = Some((x, y));
+            }
+
+            let px = |n: u32| ((n.max(1) as f32 * raster).round() as i32).max(1);
+            let (buf_w, buf_h) = (px(w), px(h));
+            p.scratch.clear();
+            p.scratch.resize((buf_w * buf_h) as usize, 0);
+            {
+                let fonts = FontSet {
+                    sans: self.font.as_deref(),
+                    serif: self.serif_font.as_deref(),
+                    mono: self.mono_font.as_deref(),
+                };
+                let mut painter = Painter::new(
+                    &mut p.scratch,
+                    buf_w,
+                    buf_h,
+                    paint_scale,
+                    -(x as f32 * raster).round() as i32,
+                    -(y as f32 * raster).round() as i32,
+                    fonts,
+                )
+                .with_display_dpi(display_dpi);
+                painter.set_system_scale(system_scale);
+                self.root
+                    .paint_pane(pane.id, &mut painter, self.themes.current());
+            }
+            crate::painter::premultiply(&mut p.scratch);
+            let unchanged = p.size == (w, h) && p.scratch == p.pixels;
+            if !unchanged
+                && let Ok((buffer, canvas)) =
+                    pool.create_buffer(buf_w, buf_h, buf_w * 4, wl_shm::Format::Argb8888)
+            {
+                std::mem::swap(&mut p.pixels, &mut p.scratch);
+                // The pool may round the canvas up past the buffer.
+                bytes_as_u32_mut(canvas)[..p.pixels.len()].copy_from_slice(&p.pixels);
+                p.painted = crate::overlay::painted_region(
+                    &p.pixels,
+                    buf_w as usize,
+                    buf_h as usize,
+                    raster,
+                );
+                let _ = buffer.attach_to(&p.surface);
+                p.surface.damage_buffer(0, 0, buf_w, buf_h);
+                Self::apply_surface_scale(&p.surface, p.viewport.as_ref(), w, h, integer_scale);
+                p.size = (w, h);
+                p.surface.commit();
+            }
+            self.pane_input.extend(
+                p.painted
+                    .iter()
+                    .map(|r| Rect::new(r.x + x, r.y + y, r.w, r.h)),
+            );
+        }
     }
 
     /// Draw the popup window at `idx`. Returns true if anything was drawn.
@@ -2384,17 +2882,35 @@ impl State {
                 positioner.set_anchor(Anchor::BottomLeft);
                 positioner.set_gravity(Gravity::BottomRight);
 
-                let parent =
-                    parent.map_or_else(|| self.window.xdg_surface(), |p| p.surface.xdg_surface());
-                let popup = match Popup::new(
-                    parent,
-                    &positioner,
-                    &self.qh,
-                    &self.compositor,
-                    &self.xdg_shell,
-                ) {
-                    Ok(p) => p,
-                    Err(_) => return None,
+                let xdg_parent = parent
+                    .map(|p| p.surface.xdg_surface())
+                    .or(self.main.window().map(|w| w.xdg_surface()));
+                let popup = match (xdg_parent, &self.main) {
+                    (Some(parent), _) => Popup::new(
+                        parent,
+                        &positioner,
+                        &self.qh,
+                        &self.compositor,
+                        &self.xdg_shell,
+                    )
+                    .ok()?,
+                    // A layer surface is no xdg_surface: the popup is made
+                    // parentless and handed to it through layer shell, before
+                    // its first commit.
+                    (None, MainShell::Layer(layer)) => {
+                        let popup = Popup::from_surface(
+                            None,
+                            &positioner,
+                            &self.qh,
+                            self.compositor.create_surface(&self.qh),
+                            &self.xdg_shell,
+                        )
+                        .ok()?;
+                        layer.get_popup(popup.xdg_popup());
+                        popup.wl_surface().commit();
+                        popup
+                    }
+                    (None, MainShell::Window(_)) => return None,
                 };
                 positioner.destroy();
                 ChildSurface::Popup(popup)
@@ -2421,10 +2937,12 @@ impl State {
                         .create_window(dialog_surface, self.decorations, &self.qh);
                 let title = request.title.as_deref().unwrap_or("Dialog");
                 dialog.set_title(title);
+                // A dialog of an overlay on layer shell has no toplevel to
+                // belong to, and stands on its own.
                 let owner = parent
                     .and_then(|p| p.surface.dialog_window())
-                    .unwrap_or(&self.window);
-                dialog.set_parent(Some(owner));
+                    .or(self.main.window());
+                dialog.set_parent(owner);
                 dialog.set_min_size(Some((surf_w, surf_h)));
                 dialog.set_max_size(Some((surf_w, surf_h)));
 
@@ -2746,7 +3264,7 @@ impl CompositorHandler for State {
     ) {
         // Only the main surface says which display the window is on; a popup or
         // a drag icon rides along with it.
-        if surface.id() == self.window.wl_surface().id() {
+        if surface.id() == self.main.wl_surface().id() {
             self.output = Some(output.clone());
             self.refresh_output_dpi();
         }
@@ -2761,7 +3279,7 @@ impl CompositorHandler for State {
     ) {
         // Dragged off the display we had recorded: wait for the enter that
         // names the next one rather than keeping a figure for the old one.
-        if surface.id() == self.window.wl_surface().id()
+        if surface.id() == self.main.wl_surface().id()
             && self.output.as_ref().is_some_and(|o| o.id() == output.id())
         {
             self.output = None;
@@ -2800,7 +3318,11 @@ impl OutputHandler for State {
 
 impl WindowHandler for State {
     fn request_close(&mut self, _: &Connection, _: &QueueHandle<Self>, window: &XdgWindow) {
-        if window.xdg_toplevel() == self.window.xdg_toplevel() {
+        if self
+            .main
+            .window()
+            .is_some_and(|main| main.xdg_toplevel() == window.xdg_toplevel())
+        {
             self.close_toplevel(Toplevel::Main);
             return;
         }
@@ -2820,8 +3342,13 @@ impl WindowHandler for State {
         configure: WindowConfigure,
         _serial: u32,
     ) {
-        if window.xdg_toplevel() == self.window.xdg_toplevel() {
+        if self
+            .main
+            .window()
+            .is_some_and(|main| main.xdg_toplevel() == window.xdg_toplevel())
+        {
             let current = (self.surface_w.max(1), self.surface_h.max(1));
+            let was_placed = self.decor.maximized || self.fullscreen;
             // Whether our decorations came on or went off: a size suggested
             // for a fixed window was then worked out from hints that didn't
             // count them in (or did), so it is no size to take.
@@ -2837,7 +3364,12 @@ impl WindowHandler for State {
                 _ => None,
             };
             let fullscreen = configure.is_fullscreen();
-            let (w, h) = if fullscreen {
+            let (w, h) = if self.overlay {
+                // An overlay is as big as the compositor makes it — the
+                // display, maximized or fullscreen — or, should it name no
+                // size, as big as the display it is on.
+                suggested.or_else(|| self.output_size()).unwrap_or(current)
+            } else if fullscreen {
                 // The compositor may also have fullscreened us on its own (a
                 // keybinding): remember where to come back to either way.
                 if self.windowed_size.is_none() {
@@ -2859,25 +3391,16 @@ impl WindowHandler for State {
                 suggested.unwrap_or(current)
             };
             self.fullscreen = fullscreen;
-            self.surface_w = w;
-            self.surface_h = h;
-            // Sent with the frame drawn in reply to this configure.
-            self.apply_size_hints();
-            let first_configure = !self.configured;
-            self.configured = true;
-            self.needs_redraw = true;
-            self.relayout();
-            if first_configure {
-                // Match the winit backend: auto-focus the first focusable
-                // widget on initial configure so single-widget roots react
-                // to keyboard input out of the box.
-                self.root.focus_first();
-                // Link the widgets' repaint handles; whatever they asked for
-                // is in the first frame, which is painted whole.
-                let mut ctx = EventCtx::with_fullscreen(self.fullscreen);
-                self.redraw.update(&mut *self.root, &mut ctx);
-                self.probe_ime();
+            if self.stay_maximized
+                && remaximizes(was_placed, configure.is_maximized() || fullscreen)
+            {
+                // Moved off its place, or unmaximized some other way: back.
+                window.set_maximized();
             }
+            self.configure_main(w, h);
+            // Sent with the frame drawn in reply to this configure, measuring
+            // the size it now has.
+            self.apply_size_hints();
             return;
         }
         // Dialog toplevel configure. We sized the window at open time
@@ -2906,6 +3429,56 @@ impl WindowHandler for State {
             p.configured = true;
             p.needs_redraw = true;
         }
+    }
+}
+
+impl State {
+    /// Take the size a configure gave the main window — `(w, h)` surface units
+    /// of content — and lay the widget tree out into it, for the frame drawn in
+    /// reply.
+    fn configure_main(&mut self, w: u32, h: u32) {
+        self.surface_w = w;
+        self.surface_h = h;
+        let first_configure = !self.configured;
+        self.configured = true;
+        self.needs_redraw = true;
+        self.relayout();
+        if first_configure {
+            // Match the winit backend: auto-focus the first focusable
+            // widget on initial configure so single-widget roots react
+            // to keyboard input out of the box.
+            self.root.focus_first();
+            // Link the widgets' repaint handles; whatever they asked for
+            // is in the first frame, which is painted whole.
+            let mut ctx = EventCtx::with_fullscreen(self.fullscreen);
+            self.redraw.update(&mut *self.root, &mut ctx);
+            self.probe_ime();
+        }
+    }
+}
+
+impl LayerShellHandler for State {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        // The compositor took the overlay down — its output went away, say.
+        // There is no window left to show the app in.
+        self.close_toplevel(Toplevel::Main);
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _serial: u32,
+    ) {
+        // Anchored to all four edges with no size of our own, the surface is
+        // told the output's usable area; a zero leaves a side to us, and the
+        // size we have is as good as any.
+        let (w, h) = configure.new_size;
+        let w = if w > 0 { w } else { self.surface_w.max(1) };
+        let h = if h > 0 { h } else { self.surface_h.max(1) };
+        self.configure_main(w, h);
     }
 }
 
@@ -3185,7 +3758,7 @@ impl State {
         let Some(surface) = &self.keyboard_surface else {
             return false;
         };
-        let above = if surface == self.window.wl_surface() {
+        let above = if surface == self.main.wl_surface() {
             0
         } else if let Some(idx) = self
             .popups
@@ -3760,6 +4333,7 @@ impl ProvidesRegistryState for State {
 }
 
 delegate_compositor!(State);
+delegate_subcompositor!(State);
 delegate_output!(State);
 delegate_shm!(State);
 delegate_seat!(State);
@@ -3769,6 +4343,7 @@ delegate_pointer!(State);
 delegate_xdg_shell!(State);
 delegate_xdg_window!(State);
 delegate_xdg_popup!(State);
+delegate_layer!(State);
 delegate_registry!(State);
 
 // -------------------------------------------------------------------- utils
@@ -3974,6 +4549,15 @@ fn map_button(button: u32) -> Option<MouseButton> {
 /// Map a saudade [`Cursor`] onto a `wp_cursor_shape` [`Shape`]. The two
 /// vocabularies are both CSS-derived, so every saudade variant has a direct
 /// equivalent (the one rename is [`Cursor::Hand`] → [`Shape::Pointer`]).
+/// Whether an overlay that stays maximized asks to be maximized again, now
+/// that a configure has it `placed` (maximized or fullscreen) or not, after
+/// it `was_placed`: only when the compositor took that away. One that never
+/// maximizes it — a tiling compositor, like Sway — answers each request
+/// with another configure, so asking on every one would never end.
+fn remaximizes(was_placed: bool, placed: bool) -> bool {
+    was_placed && !placed
+}
+
 fn wayland_shape(cursor: Cursor) -> Shape {
     match cursor {
         Cursor::Default => Shape::Default,
@@ -4332,6 +4916,18 @@ mod tests {
     use crate::mime_drop::parse_uri_list;
     use std::path::PathBuf;
     use wayland_protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
+
+    #[test]
+    fn an_overlay_remaximizes_only_when_the_compositor_takes_it_away() {
+        // Snapped or dragged off its place: back.
+        assert!(super::remaximizes(true, false));
+        // Still maximized, or never yet: nothing to ask for. A tiling
+        // compositor answers every request with an unmaximized configure,
+        // which must not be met with another request.
+        assert!(!super::remaximizes(true, true));
+        assert!(!super::remaximizes(false, false));
+        assert!(!super::remaximizes(false, true));
+    }
 
     #[test]
     fn serializes_paths_to_a_crlf_uri_list() {

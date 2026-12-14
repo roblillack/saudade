@@ -91,7 +91,7 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 # physical size, none of which winit can say or tell (see `src/x11.rs`). And an
 # XDND drop target that reads more than file paths (see `src/x11_drop.rs`).
 # Already in the tree through winit's own `x11` feature, RandR included.
-x11rb = { version = "0.13", features = ["randr"] }
+x11rb = { version = "0.13", features = ["randr", "shape"] }
 # The drop target's way onto winit's own Xlib connection, for the XDND messages
 # of a source that ignores its proxy. Already in the tree through winit too.
 x11-dl = "2.21"

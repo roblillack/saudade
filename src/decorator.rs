@@ -5,7 +5,7 @@ use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
-use crate::widget::{PopupRequest, Widget};
+use crate::widget::{Pane, PopupRequest, Widget};
 
 /// A widget that wraps one other widget and changes a little of what it does,
 /// passing everything else on.
@@ -160,6 +160,14 @@ pub trait Decorator {
     fn wants_ticks(&self) -> bool {
         self.inner().wants_ticks()
     }
+    /// See [`Widget::collect_panes`].
+    fn collect_panes(&self, out: &mut Vec<Pane>) {
+        self.inner().collect_panes(out);
+    }
+    /// See [`Widget::paint_pane`].
+    fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
+        self.inner_mut().paint_pane(id, painter, theme);
+    }
 }
 
 impl<D: Decorator> Widget for D {
@@ -231,6 +239,12 @@ impl<D: Decorator> Widget for D {
     }
     fn wants_ticks(&self) -> bool {
         Decorator::wants_ticks(self)
+    }
+    fn collect_panes(&self, out: &mut Vec<Pane>) {
+        Decorator::collect_panes(self, out);
+    }
+    fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
+        Decorator::paint_pane(self, id, painter, theme);
     }
 }
 

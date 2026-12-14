@@ -196,3 +196,40 @@ pub(crate) fn xid(win: &Window) -> Option<u32> {
         _ => None,
     }
 }
+
+/// Let the pointer reach `win` only through `rects` (physical pixels, in the
+/// window's own coordinates) — the parts of an overlay that have anything
+/// painted on them — and go through to whatever is beneath everywhere else.
+/// An empty list leaves no part of the window to click at all. Needs the
+/// SHAPE extension, which every X server since the nineties has; without it
+/// the whole window stays clickable.
+pub(crate) fn set_input_region(win: &Window, rects: &[crate::geometry::Rect]) {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::shape::{self, ConnectionExt as _};
+    use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+
+    let (Some(conn), Some(window)) = (connection(), xid(win)) else {
+        return;
+    };
+    let clamp = |v: i32| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+    let extent = |v: i32| v.clamp(0, u16::MAX as i32) as u16;
+    let rectangles: Vec<Rectangle> = rects
+        .iter()
+        .map(|r| Rectangle {
+            x: clamp(r.x),
+            y: clamp(r.y),
+            width: extent(r.w),
+            height: extent(r.h),
+        })
+        .collect();
+    let _ = conn.shape_rectangles(
+        shape::SO::SET,
+        shape::SK::INPUT,
+        ClipOrdering::UNSORTED,
+        window,
+        0,
+        0,
+        &rectangles,
+    );
+    let _ = conn.flush();
+}

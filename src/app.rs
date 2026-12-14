@@ -76,6 +76,24 @@ pub struct WindowConfig {
     /// Where to open the window — see [`with_position`](Self::with_position). `None`
     /// leaves it to the window manager.
     pub position: Option<Point>,
+    /// Make the window an overlay on the desktop rather than an application
+    /// window — see [`overlay`](Self::overlay). `None` for an ordinary window.
+    pub overlay: Option<Stacking>,
+}
+
+/// Where an [overlay](WindowConfig::overlay) window sits among the other
+/// windows on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stacking {
+    /// Like any other window: raised above the others when it is clicked,
+    /// and covered by another window that is.
+    Normal,
+    /// On the desktop: above the wallpaper and the desktop icons, below every
+    /// application window — where sticky notes and desktop widgets live.
+    Below,
+    /// Above the application windows (but below a fullscreen one, where the
+    /// platform keeps that distinction).
+    Above,
 }
 
 impl WindowConfig {
@@ -103,6 +121,7 @@ impl WindowConfig {
             fullscreen: false,
             app_id: None,
             position: None,
+            overlay: None,
         }
     }
 
@@ -217,6 +236,56 @@ impl WindowConfig {
     /// The size the window opens at, once [`App::run`] has settled it.
     pub(crate) fn inner_size(&self) -> Size {
         self.size.unwrap_or(Size::new(0, 0))
+    }
+
+    /// Make the main window an overlay on the desktop: a see-through window
+    /// with no frame, no title bar and no background, covering the whole
+    /// display, stacked as the given [`Stacking`] says. Whatever the widget tree leaves
+    /// unpainted is see-through, and a click there goes to whatever is beneath
+    /// — so a root that paints a few cards here and there puts just those cards
+    /// on the desktop. Sticky notes, desktop widgets, a clock on the
+    /// wallpaper.
+    ///
+    /// ```no_run
+    /// # use saudade::*;
+    /// # let root = Container::new(1, 1);
+    /// App::new(WindowConfig::new("Notes").overlay(Stacking::Normal), root).run();
+    /// ```
+    ///
+    /// The root widget is laid out to the size of the display (less any panels
+    /// that reserve room for themselves), whatever
+    /// [`with_size`](Self::with_size), [`with_position`](Self::with_position),
+    /// [`with_resizable`](Self::with_resizable) and
+    /// [`with_fullscreen`](Self::with_fullscreen) say, and requests to resize
+    /// or fullscreen it are ignored. The window background pattern is not
+    /// drawn.
+    /// A pixel is see-through, and lets clicks through, exactly where its
+    /// alpha is zero: a widget that wants to stay clickable paints something
+    /// there, however faint.
+    ///
+    /// With [`Stacking::Normal`] it stacks like a window among the others:
+    /// clicking what it paints brings it to the front, picking another
+    /// window puts that one in front of it — but it can't be moved, resized
+    /// or maximized.
+    ///
+    /// On Wayland a [`Stacking::Normal`] overlay is a maximized toplevel
+    /// without decorations: a window, which the compositor raises, lists in
+    /// its taskbar and switches to (Alt-Tab) like any other. Its min and max
+    /// size are pinned to the size it is maximized to, and it asks to be
+    /// maximized again should the compositor let the user drag it off.
+    /// [`Stacking::Below`]
+    /// and [`Stacking::Above`] are a `zwlr_layer_shell_v1` surface in the
+    /// `bottom` or `top` layer, which takes the keyboard when it is clicked; a
+    /// compositor without layer shell (GNOME's Mutter) gets a fullscreen
+    /// toplevel without decorations instead. An overlay that puts what it
+    /// shows into [panes](crate::Widget::collect_panes) has each of them on a
+    /// surface of its own there, which the compositor moves without anything
+    /// being drawn again. On X11, Windows and macOS it is
+    /// an undecorated, transparent window the size of the primary display, at
+    /// winit's normal, always-on-bottom or always-on-top level.
+    pub fn overlay(mut self, stacking: Stacking) -> Self {
+        self.overlay = Some(stacking);
+        self
     }
 }
 
@@ -512,6 +581,13 @@ struct AppHandler {
     main_id: Option<WindowId>,
     context: Option<softbuffer::Context<Rc<Window>>>,
     main_surface: Option<Surface>,
+    /// An overlay's input region as last given to X11, in physical pixels.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    input_region: Option<Vec<Rect>>,
+    /// X11: the size an overlay pinned itself to while maximized, `None`
+    /// while it isn't (see [`Self::keep_overlay_maximized`]).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    overlay_pinned: Option<PhysicalSize<u32>>,
     physical: PhysicalSize<u32>,
     /// Logical→physical scale factor: [`Window::scale_factor`], which the OS
     /// owns, times [`Self::ui_scale`], which follows from it. Refreshed when
@@ -833,6 +909,10 @@ impl AppHandler {
             main_id: None,
             context: None,
             main_surface: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            input_region: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            overlay_pinned: None,
             physical: PhysicalSize::new(0, 0),
             scale: 1.0,
             ui_scale: 1.0,
@@ -919,6 +999,41 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         if let Some(app_id) = &self.window_config.app_id {
             attrs = attrs.with_name(app_id, app_id);
         }
+        // An overlay: no frame, see-through, over the whole primary display,
+        // and stacked like a window, or kept below or above every other one.
+        if let Some(stacking) = self.window_config.overlay {
+            attrs = attrs
+                .with_decorations(false)
+                .with_transparent(true)
+                // X11 pins an unresizable window's size to the one it starts
+                // with, which keeps the window manager from maximizing it.
+                .with_resizable(cfg!(all(unix, not(target_os = "macos"))))
+                .with_window_level(match stacking {
+                    Stacking::Normal => WindowLevel::Normal,
+                    Stacking::Below => WindowLevel::AlwaysOnBottom,
+                    Stacking::Above => WindowLevel::AlwaysOnTop,
+                });
+            if let Some(monitor) = event_loop.primary_monitor() {
+                attrs = attrs
+                    .with_inner_size(monitor.size())
+                    .with_position(monitor.position());
+            }
+            // X11: a window manager places a managed window where it likes
+            // and lets it be moved — whatever size and position it asks for.
+            // A maximized one it gives the display, and pinned to that size
+            // (see `keep_overlay_maximized`) it can't be moved or resized.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                attrs = attrs.with_maximized(true);
+            }
+            // One kept out of the way of the windows is no window to switch
+            // to; one stacked among them is.
+            #[cfg(windows)]
+            if stacking != Stacking::Normal {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attrs = attrs.with_skip_taskbar(true);
+            }
+        }
         // Windows: saudade's drop target in place of winit's, which reads only
         // file paths. A window takes one target, so winit's is turned off.
         #[cfg(windows)]
@@ -969,12 +1084,22 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         let guessed_right = ui_scale == self.ui_scale;
         self.ui_scale = ui_scale;
         self.scale = scale;
-        self.physical = if guessed_right {
+        // An overlay is as big as the display it covers, at any scale.
+        self.physical = if guessed_right || self.window_config.overlay.is_some() {
             win.inner_size()
         } else {
             self.fit_window(&win, self.design_size)
         };
-        let surface = Surface::new(&context, win.clone(), self.physical, Alpha::Opaque)
+        // See-through where nothing is painted: a layered window on Windows, a
+        // Core Animation layer on macOS. X11's softbuffer surface already keeps
+        // the alpha byte of a window with an alpha visual, which
+        // `with_transparent` asked for, so it needs nothing more.
+        let alpha = if self.window_config.overlay.is_some() {
+            Alpha::Straight
+        } else {
+            Alpha::Opaque
+        };
+        let surface = Surface::new(&context, win.clone(), self.physical, alpha)
             .expect("saudade: failed to create softbuffer surface");
         relayout(&mut self.root, self.physical, self.scale, self.design_size);
         // Give the first focusable widget in the tree keyboard focus by
@@ -1147,6 +1272,49 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
 
 impl AppHandler {
     fn handle_main_event(&mut self, event: WindowEvent, event_loop: &ActiveEventLoop) {
+        // What the window manager did to the window shows in these.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let placed = matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) | WindowEvent::Focused(_)
+        );
+        self.handle_main_event_inner(event, event_loop);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if placed {
+            self.keep_overlay_maximized();
+        }
+    }
+
+    /// X11: keep an overlay maximized, the way the Wayland backend keeps a
+    /// [`Stacking::Normal`] one. While maximized, its min and max size are
+    /// pinned to the size it has, so the window manager offers no way to
+    /// resize it, and — a maximized window that can't be resized having no
+    /// other size to go back to — no way to move it either. Should it be
+    /// unmaximized all the same, it asks to be maximized again; only then, so
+    /// a window manager that never maximizes it isn't asked over and over.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn keep_overlay_maximized(&mut self) {
+        if self.window_config.overlay.is_none() {
+            return;
+        }
+        let Some(win) = self.main_win.clone() else {
+            return;
+        };
+        if win.is_maximized() {
+            let size = win.inner_size();
+            if self.overlay_pinned != Some(size) {
+                win.set_min_inner_size(Some(size));
+                win.set_max_inner_size(Some(size));
+                self.overlay_pinned = Some(size);
+            }
+        } else if self.overlay_pinned.take().is_some() {
+            win.set_min_inner_size(None::<PhysicalSize<u32>>);
+            win.set_max_inner_size(None::<PhysicalSize<u32>>);
+            win.set_maximized(true);
+        }
+    }
+
+    fn handle_main_event_inner(&mut self, event: WindowEvent, event_loop: &ActiveEventLoop) {
         match event {
             WindowEvent::CloseRequested => self.close_window(event_loop),
             WindowEvent::Moved(_) => {
@@ -1994,6 +2162,9 @@ impl AppHandler {
         let Some(win) = self.main_win.clone() else {
             return;
         };
+        if self.window_config.overlay.is_some() {
+            return;
+        }
         if fullscreen == self.is_fullscreen() {
             return;
         }
@@ -2035,6 +2206,10 @@ impl AppHandler {
         let Some(win) = self.main_win.clone() else {
             return;
         };
+        if self.window_config.overlay.is_some() {
+            // An overlay is the size of the display, whatever is asked.
+            return;
+        }
         if self.is_fullscreen() {
             self.windowed_resize = Some(size);
             return;
@@ -2372,6 +2547,7 @@ impl AppHandler {
         };
         let theme = self.themes.current();
         let (screen, display_dpi, bg) = (self.screen, self.display_dpi, &self.bg);
+        let overlay = self.window_config.overlay.is_some();
         let root = &mut self.root;
         let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], clip: Option<crate::damage::PhysRect>| {
@@ -2390,8 +2566,10 @@ impl AppHandler {
             }
             // A root that paints its own background covers the pattern anyway,
             // so only the letterbox around it is worth laying down — usually
-            // nothing.
-            if root.paints_own_background() {
+            // nothing. An overlay shows nothing but what the root paints.
+            if overlay {
+                painter.fill(Color::TRANSPARENT);
+            } else if root.paints_own_background() {
                 painter.fill_pattern_around(
                     theme.background,
                     bg.pattern,
@@ -2401,7 +2579,7 @@ impl AppHandler {
             } else {
                 painter.fill_pattern(theme.background, bg.pattern, bg.ink(theme));
             }
-            root.paint(&mut painter, theme);
+            crate::widget::paint_with_panes(root.as_mut(), &mut painter, theme);
         };
         let into_retained = clips.is_some() && retained;
         let target: &mut [u32] = match self.retained.as_mut() {
@@ -2442,6 +2620,28 @@ impl AppHandler {
                 kept.extend_from_slice(surface_buf.pixels());
             } else {
                 self.retained = None;
+            }
+        }
+        // X11: the alpha visual is premultiplied, and only the painted part of
+        // the window takes the pointer (see `x11::set_input_region`).
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if overlay {
+            let pixels = surface_buf.pixels();
+            match &clips {
+                // Painted over the last frame as it was presented: only what
+                // was painted afresh needs premultiplying.
+                Some(clips) if !into_retained => {
+                    crate::painter::premultiply_rects(pixels, width, clips)
+                }
+                _ => crate::painter::premultiply(pixels),
+            }
+            let (w, h) = (self.physical.width as usize, self.physical.height as usize);
+            let rects = crate::overlay::painted_region(pixels, w, h, 1.0);
+            if self.input_region.as_ref() != Some(&rects) {
+                if let Some(win) = &self.main_win {
+                    crate::x11::set_input_region(win, &rects);
+                }
+                self.input_region = Some(rects);
             }
         }
         match &clips {

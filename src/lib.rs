@@ -60,6 +60,9 @@ pub mod mock;
 // tested on every platform.
 #[cfg(any(target_os = "macos", test))]
 mod native_menu;
+// Only the Wayland and X11 backends have an input region to work out.
+#[cfg(all(unix, not(target_os = "macos")))]
+mod overlay;
 mod painter;
 // Only used off macOS, but built on every Unix so its tests run on a Mac too.
 #[cfg(unix)]
@@ -93,7 +96,7 @@ mod x11;
 mod x11_drop;
 
 pub use accel::{Accel, AccelMods, ModifierScheme};
-pub use app::{App, WindowConfig};
+pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
@@ -114,7 +117,7 @@ pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use theme::Theme;
 pub use waker::Waker;
-pub use widget::{PopupKind, PopupRequest, Widget};
+pub use widget::{Pane, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
