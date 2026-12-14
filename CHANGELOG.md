@@ -14,7 +14,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 - `Event::WindowFocus { focused }`, broadcast to every widget when the app
   gets the keyboard or loses it to another app or window — not when it
-  passes between the app's own windows, a menu, a dialog.
+  passes between the app's own windows, a menu, a dialog. (#145)
 - `Label::from(closure)`, a label showing what the closure returns, and
   showing it anew once a `Shared` value the closure read has changed: the
   short way to say `Label::fit(…).update_with(…)`. (#143)
