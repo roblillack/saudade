@@ -51,7 +51,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let dialog = Dialog::new().on_dismiss(|cx| cx.close()).shared();
 
     let ok = Button::new(Rect::new(96, 236, 80, 24), "OK")
-        .default(true)
+        .with_default(true)
         .on_click(clone!(list, favorite, name, dialog, move |_, cx| {
             let picks: Vec<String> = list.with(|l| {
                 l.selected_indices()

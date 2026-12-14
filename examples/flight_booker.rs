@@ -70,7 +70,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // disabled Book button also gives up the accelerator, so Enter does
     // nothing while the dates are invalid.
     let book = Button::fit("Book")
-        .default(true)
+        .with_default(true)
         .on_click(clone!(flight_type, start, back, dialog, move |_, _| {
             let start_date = start.with(TextInput::text);
             let message = if is_return(&flight_type) {

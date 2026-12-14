@@ -332,7 +332,7 @@ impl MessageBody {
         // Default-styled (1-px outer black border) so Enter is the obvious
         // confirm key; dismissing the modal is all OK needs to do.
         let ok = Button::new(Rect::new(0, 0, BUTTON_W, BUTTON_H), "OK")
-            .default(true)
+            .with_default(true)
             .on_click(|_, ctx| ctx.request_dismiss());
         Self {
             icon,
@@ -434,7 +434,7 @@ impl ConfirmBody {
             Rect::new(bx + aw + CONFIRM_BTN_GAP, by, cw, BUTTON_H),
             CANCEL_LABEL,
         )
-        .default(true)
+        .with_default(true)
         .on_click(|_, ctx| ctx.request_dismiss());
 
         let mut body = Container::new(size.w, size.h);

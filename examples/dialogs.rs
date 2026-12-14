@@ -313,7 +313,7 @@ impl NumberDialog {
             .with_value(original)
             .on_change(clone!(value, move |_, _, v| value.set(v)));
         let ok = Button::new(Self::ok_rect(local), "OK")
-            .default(true)
+            .with_default(true)
             .on_click(clone!(value, status, move |_, cx| {
                 status.set(format!("Kept the value at {}.", value.get()));
                 cx.request_dismiss();

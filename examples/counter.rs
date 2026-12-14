@@ -26,7 +26,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 
     let mut count = 0;
     let button = Button::fit("Count")
-        .default(true)
+        .with_default(true)
         .on_click(clone!(display, move |_, _| {
             count += 1;
             display.update(move |d| d.set_text(count.to_string()));

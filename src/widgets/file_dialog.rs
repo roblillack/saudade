@@ -375,7 +375,7 @@ impl FileDialogBody {
 
         // OK is the default action, so Enter from any field accepts. Cancel
         // just asks the modal to close.
-        let ok = Button::new(geo.ok, "OK").default(true).on_click({
+        let ok = Button::new(geo.ok, "OK").with_default(true).on_click({
             let signals = signals.clone();
             move |_, _cx| signals.accept.set(true)
         });

@@ -93,7 +93,7 @@ fn main() {
         .add(Label::new(Rect::new(20, 20, 180, 16), "Hello, saudade!"))
         .add(
             Button::new(Rect::new(70, 60, 80, 24), "OK")
-                .default(true)
+                .with_default(true)
                 .on_click(|_, cx| cx.close()),
         );
 
@@ -472,7 +472,7 @@ pub struct EventCtx { /* opaque */ }
 impl EventCtx {
     pub fn request_paint(&mut self);             // mark window dirty
     pub fn request_paint_rect(&mut self, rect: Rect); // repaint just this part
-    pub fn note_handler_ran(&mut self);          // see App::repaint_after_handlers
+    pub fn note_handler_ran(&mut self);          // see App::with_repaint_after_handlers
     pub fn close(&mut self);                     // close the window after dispatch
     pub fn request_focus(&mut self);             // become the keyboard target
     pub fn release_focus(&mut self);             // drop keyboard focus
@@ -1005,7 +1005,7 @@ action.
 
 ```rust
 Button::new(Rect::new(317, 16, 60, 22), "OK")
-    .default(true)
+    .with_default(true)
     .on_click(|_, cx| cx.close());
 ```
 
@@ -1016,7 +1016,7 @@ in buttons of one width:
 ```rust
 Row::new()
     .with_spacing(8)
-    .add(Button::fit("OK").default(true))
+    .add(Button::fit("OK").with_default(true))
     .add(Button::fit("Cancel"));
 ```
 
@@ -1028,7 +1028,7 @@ Buttons are focusable: Tab/Shift+Tab cycle through them and the focused
 button draws a dotted focus rectangle inside its bevel. Enter or Space
 fires the button while it holds focus.
 
-A button created with `.default(true)` is also the **container's Enter
+A button created with `.with_default(true)` is also the **container's Enter
 accelerator**: pressing Enter anywhere inside the same `Container` or
 `Column` fires the default button, regardless of which sibling holds
 focus. The widget that consumed the event sets `EventCtx::consume_event`
@@ -1098,7 +1098,7 @@ label to the right.
 
 ```rust
 Checkbox::new(Rect::new(16, 200, 200, 16), "Add to favorites")
-    .checked(true)
+    .with_checked(true)
     .on_toggle(|_, cx, checked| {
         // fires with the new state
         cx.request_paint();
@@ -2632,7 +2632,7 @@ the window manager's. For documentation or store screenshots, though,
 rendering style of Canoe (the Win 3.1-styled window manager saudade pairs
 with): a teal desktop, a soft drop shadow, a navy active title bar with the
 title centered in bold, and a black frame. The window is drawn **active**
-(focused) unless `.inactive()` asks for the look of a window without the focus:
+(focused) unless `.with_active(false)` asks for the look of a window without the focus:
 a white title bar and a smaller shadow. It is the same chrome the Wayland runtime draws around its windows
 where the compositor leaves decorating them to the program (see "Backends").
 
@@ -2680,7 +2680,7 @@ backend.place_window(
     &mut desktop,
     Point::new(20, 20),
     &mut root,
-    &WindowChrome::resizable("My App").inactive(),
+    &WindowChrome::resizable("My App").with_active(false),
 );
 backend.place_dialog(&mut desktop, Point::new(160, 90), &mut root);
 std::fs::write("desktop.png", desktop.snapshot().to_png()).unwrap();
