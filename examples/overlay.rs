@@ -1,6 +1,6 @@
 //! overlay — cards on the desktop.
 //!
-//! `WindowConfig::overlay` makes the main window a see-through layer over the
+//! `WindowConfig::with_overlay` makes the main window a see-through layer over the
 //! whole display: only what the widget tree paints shows, and a click anywhere
 //! else goes to whatever is beneath. Here that is three cards, which can be
 //! dragged about by holding the mouse down on them; Escape on one (or a right
@@ -43,7 +43,7 @@ fn main() {
         ],
         drag: None,
     };
-    App::new(WindowConfig::new("Overlay").overlay(stacking), root).run();
+    App::new(WindowConfig::new("Overlay").with_overlay(stacking), root).run();
 }
 
 fn card(x: i32, y: i32, color: Color, text: &'static str) -> Card {

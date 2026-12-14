@@ -77,11 +77,12 @@ pub struct WindowConfig {
     /// leaves it to the window manager.
     pub position: Option<Point>,
     /// Make the window an overlay on the desktop rather than an application
-    /// window — see [`overlay`](Self::overlay). `None` for an ordinary window.
+    /// window — see [`with_overlay`](Self::with_overlay). `None` for an
+    /// ordinary window.
     pub overlay: Option<Stacking>,
 }
 
-/// Where an [overlay](WindowConfig::overlay) window sits among the other
+/// Where an [overlay](WindowConfig::with_overlay) window sits among the other
 /// windows on the desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stacking {
@@ -249,7 +250,7 @@ impl WindowConfig {
     /// ```no_run
     /// # use saudade::*;
     /// # let root = Container::new(1, 1);
-    /// App::new(WindowConfig::new("Notes").overlay(Stacking::Normal), root).run();
+    /// App::new(WindowConfig::new("Notes").with_overlay(Stacking::Normal), root).run();
     /// ```
     ///
     /// The root widget is laid out to the size of the display (less any panels
@@ -283,7 +284,7 @@ impl WindowConfig {
     /// being drawn again. On X11, Windows and macOS it is
     /// an undecorated, transparent window the size of the primary display, at
     /// winit's normal, always-on-bottom or always-on-top level.
-    pub fn overlay(mut self, stacking: Stacking) -> Self {
+    pub fn with_overlay(mut self, stacking: Stacking) -> Self {
         self.overlay = Some(stacking);
         self
     }
