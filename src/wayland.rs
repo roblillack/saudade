@@ -1654,6 +1654,11 @@ impl State {
             self.ime.probed(answer.ime_area);
         }
         self.apply_ime();
+        // See `EventCtx::request_rehover`. A move sets the cursor anyway, and
+        // so the move dispatched here can't ask again.
+        if ctx.rehover_requested && !matches!(event, Event::PointerMove { .. }) {
+            self.rehover();
+        }
         ctx
     }
 

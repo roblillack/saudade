@@ -49,6 +49,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
   bare text on whatever is behind it. Each has a `set_` twin. `on_change`
   hears about every edit the user makes, and `revision()` counts every
   change to the text, `set_text` included. (#144)
+- `EventCtx::request_rehover`, for a widget whose look under the pointer
+  changed without the pointer moving — a field opened by a double-click,
+  closed by Enter: once the event is over the runtime dispatches a
+  `PointerMove` where the pointer is and shows the cursor asked for there.
 - `Event::WindowFocus { focused }`, broadcast to every widget when the app
   gets the keyboard or loses it to another app or window — not when it
   passes between the app's own windows, a menu, a dialog. (#145)
