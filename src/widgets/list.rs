@@ -1,9 +1,11 @@
+use std::any::Any;
 use std::time::{Duration, Instant};
 
 use crate::event::{Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::geometry::{Color, Point, Rect};
 use crate::painter::{Merged, Painter};
 use crate::redraw::Redraw;
+use crate::shared::{Reads, track};
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
@@ -129,6 +131,21 @@ impl ListItem {
     }
 }
 
+impl From<String> for ListItem {
+    fn from(label: String) -> Self {
+        Self::new(label)
+    }
+}
+
+impl From<&str> for ListItem {
+    fn from(label: &str) -> Self {
+        Self::new(label)
+    }
+}
+
+/// Fills a [`List`] from its model: see [`List::with_items_from`].
+type ItemSource = Box<dyn FnMut(&mut List)>;
+
 /// A vertically-scrolling list of labeled rows with optional icons.
 ///
 /// Single-click selects a row; double-click on the same row fires an
@@ -144,6 +161,10 @@ impl ListItem {
 /// The list paints a sunken white field with a 1-px black border and a
 /// built-in vertical scrollbar pinned to the right edge — identical chrome to
 /// [`TextEditor`](crate::widgets::TextEditor).
+///
+/// A list [filled from a model](List::with_items_from) shows the rows a
+/// closure makes of it, each with a key, and fills itself anew once the model
+/// changed, keeping the selected rows selected by their keys.
 pub struct List {
     rect: Rect,
     items: Vec<ListItem>,
@@ -171,6 +192,14 @@ pub struct List {
     /// (or the pointer leaving) abandons it, keeping the group. While it is set
     /// the list captures the pointer so the follow-up move/release reach it.
     pending_collapse: Option<(usize, Point)>,
+    /// What fills the list from its model, and what it read the last time it
+    /// did: `None` before it has. See [`List::with_items_from`].
+    source: Option<(ItemSource, Option<Reads>)>,
+    /// The key of each row, for a list filled from a model: a `Vec<K>`.
+    keys: Option<Box<dyn Any>>,
+    /// The key [`set_selected_key`](List::set_selected_key) asked for while no
+    /// row had it, to select once a row does: an `Option<K>`.
+    wanted_key: Option<Box<dyn Any>>,
     redraw: Redraw,
 }
 
@@ -200,6 +229,9 @@ impl List {
             activated: None,
             last_click: None,
             pending_collapse: None,
+            source: None,
+            keys: None,
+            wanted_key: None,
             redraw: Redraw::new(),
         }
     }
@@ -207,6 +239,132 @@ impl List {
     pub fn with_items(mut self, items: Vec<ListItem>) -> Self {
         self.set_items(items);
         self
+    }
+
+    /// Fill the list with the rows `items` makes — each a key and what the
+    /// row shows — and fill it anew once a [`Shared`](crate::Shared) value
+    /// `items` read has changed, by a handler anywhere in the tree. The rows
+    /// selected keep being selected by their keys, wherever they move to, and
+    /// a row whose key is gone is no longer selected:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let people = shared(vec!["Emil, Hans", "Mustermann, Max"]);
+    /// let filter = shared(String::new());
+    /// let list = List::new(Rect::sized(200, 120)).with_items_from(clone!(people, filter, move || {
+    ///     let filter = filter.get();
+    ///     people.with(|people| {
+    ///         people
+    ///             .iter()
+    ///             .enumerate()
+    ///             .filter(|(_, name)| name.starts_with(filter.as_str()))
+    ///             .map(|(i, name)| (i, name.to_string()))
+    ///             .collect::<Vec<_>>()
+    ///     })
+    /// }));
+    /// ```
+    ///
+    /// Keys only need to tell the rows apart: a record's id, or its index if
+    /// no record moves while one of them is selected. Read which row is
+    /// selected with [`selected_key`](Self::selected_key), and select one with
+    /// [`set_selected_key`](Self::set_selected_key). If `items` reads no
+    /// `Shared` value, nothing tells what it depends on, and it runs after
+    /// every event.
+    pub fn with_items_from<K, T, I>(mut self, mut items: impl FnMut() -> I + 'static) -> Self
+    where
+        K: PartialEq + 'static,
+        T: Into<ListItem>,
+        I: IntoIterator<Item = (K, T)>,
+    {
+        let mut fill: ItemSource = Box::new(move |list: &mut List| {
+            let (keys, rows): (Vec<K>, Vec<ListItem>) =
+                items().into_iter().map(|(k, t)| (k, t.into())).unzip();
+            list.refill(keys, rows);
+        });
+        fill(&mut self);
+        self.source = Some((fill, None));
+        // Brought up to date after every event: see `on_update`.
+        self.redraw = Redraw::polling();
+        self
+    }
+
+    /// The key of the selected row — the [lead](Self::selected_index) one —
+    /// of a list [filled from a model](Self::with_items_from) with keys of type
+    /// `K`: `None` if no row is selected, or the list's keys aren't `K`s.
+    pub fn selected_key<K: Clone + 'static>(&self) -> Option<K> {
+        let keys = self.keys.as_ref()?.downcast_ref::<Vec<K>>()?;
+        keys.get(self.lead?).cloned()
+    }
+
+    /// Select the row with `key` of a list [filled from a
+    /// model](Self::with_items_from), or clear the selection with `None`. A
+    /// key no row has yet is selected once the list is filled with one, as
+    /// it is straight after a handler adds a record to the model. `key` is
+    /// of the type the list's keys are: a literal `3` where they are `usize`s
+    /// is an `i32`, and selects nothing.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let names = shared(vec!["Ada".to_string()]);
+    /// let list = List::new(Rect::sized(200, 120))
+    ///     .with_items_from(clone!(names, move || {
+    ///         names.with(|n| n.iter().cloned().enumerate().collect::<Vec<_>>())
+    ///     }))
+    ///     .shared();
+    /// let add = Button::fit("Add").on_click(clone!(names, list, move |_, _| {
+    ///     names.update(|n| n.push("Grace".to_string()));
+    ///     let new = names.with(|n| n.len() - 1);
+    ///     list.update(move |l| l.set_selected_key(Some(new)));
+    /// }));
+    /// ```
+    pub fn set_selected_key<K: PartialEq + 'static>(&mut self, key: Option<K>) {
+        let index = self.keys.as_ref().and_then(|keys| {
+            let keys = keys.downcast_ref::<Vec<K>>()?;
+            keys.iter().position(|k| Some(k) == key.as_ref())
+        });
+        self.wanted_key = None;
+        self.set_selected(index);
+        if index.is_none() && key.is_some() {
+            self.wanted_key = Some(Box::new(key));
+        }
+    }
+
+    /// Show `rows`, whose keys are `keys`, keeping the rows selected by their
+    /// keys — or selecting the one [asked for](Self::set_selected_key) — and
+    /// the list scrolled where it was.
+    fn refill<K: PartialEq + 'static>(&mut self, keys: Vec<K>, rows: Vec<ListItem>) {
+        let wanted = self
+            .wanted_key
+            .take()
+            .and_then(|w| w.downcast::<Option<K>>().ok());
+        let old = self.keys.take().and_then(|k| k.downcast::<Vec<K>>().ok());
+        let key_of = |row: usize| old.as_ref().and_then(|old| old.get(row));
+        let row_of = |key: &K| keys.iter().position(|k| k == key);
+        let (selection, lead): (Vec<usize>, _) = match wanted {
+            Some(key) => {
+                let row = (*key).as_ref().and_then(row_of);
+                (row.into_iter().collect(), row)
+            }
+            None => {
+                let mut rows: Vec<usize> = self
+                    .selection
+                    .iter()
+                    .filter_map(|&row| key_of(row).and_then(row_of))
+                    .collect();
+                rows.sort_unstable();
+                rows.dedup();
+                (rows, self.lead.and_then(key_of).and_then(row_of))
+            }
+        };
+        let top = self.v_scrollbar.value();
+        self.set_items(rows);
+        self.selection = selection;
+        self.lead = lead;
+        self.anchor = lead;
+        self.keys = Some(Box::new(keys));
+        self.sync_scrollbar();
+        self.v_scrollbar.set_value(top);
+        self.ensure_selection_visible();
     }
 
     pub fn with_enabled(mut self, enabled: bool) -> Self {
@@ -731,6 +889,21 @@ impl Widget for List {
         self.rect
     }
 
+    /// A list filled from a model fills itself anew once what it read from
+    /// the model changed.
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        let Some((mut fill, reads)) = self.source.take() else {
+            return;
+        };
+        let reads = if reads.as_ref().is_some_and(|r| !r.changed()) {
+            reads
+        } else {
+            let ((), read) = track(|| fill(self));
+            Some(read)
+        };
+        self.source = Some((fill, reads));
+    }
+
     fn redraw_handle(&self) -> Option<&Redraw> {
         Some(&self.redraw)
     }
@@ -922,6 +1095,56 @@ fn draw_icon(painter: &mut Painter, icon: &ListIcon, x: i32, y: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_filled_from_a_model_keeps_its_selection_by_key() {
+        use crate::mock::MockBackend;
+        use crate::{Column, WidgetExt, shared};
+
+        let names = shared(vec![(7, "Tisch"), (3, "Emil"), (5, "Mustermann")]);
+        let list = List::new(Rect::new(0, 0, 200, 200))
+            .with_items_from({
+                let names = names.clone();
+                move || names.get()
+            })
+            .shared();
+        let mut root = Column::new().add(list.clone());
+        let mock = MockBackend::new(200, 200);
+        mock.render(&mut root);
+        let settle = |root: &mut Column| {
+            mock.dispatch(root, &Event::PointerLeave);
+        };
+        let labels = || {
+            list.with(|l| {
+                l.items()
+                    .iter()
+                    .map(|i| i.label.clone())
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        list.update(|l| l.set_selected(Some(1)));
+        assert_eq!(list.with(List::selected_key::<i32>), Some(3));
+
+        // Sorted, Emil moves to the top, and stays selected.
+        names.update(|n| n.sort_by_key(|&(_, name)| name));
+        settle(&mut root);
+        assert_eq!(labels(), ["Emil", "Mustermann", "Tisch"]);
+        assert_eq!(list.with(List::selected_index), Some(0));
+
+        // A key not there yet is selected once a row has it.
+        list.update(|l| l.set_selected_key(Some(9)));
+        assert_eq!(list.with(List::selected_index), None);
+        names.update(|n| n.push((9, "Lovelace")));
+        settle(&mut root);
+        assert_eq!(list.with(List::selected_key::<i32>), Some(9));
+        assert_eq!(list.with(List::selected_index), Some(3));
+
+        // Its row gone, nothing is selected.
+        names.update(|n| n.retain(|&(k, _)| k != 9));
+        settle(&mut root);
+        assert_eq!(list.with(List::selected_index), None);
+    }
 
     /// A focused, laid-out list of `n` rows whose 200×200 field shows every row
     /// without scrolling (10 visible rows for 8 items).

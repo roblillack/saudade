@@ -14,27 +14,29 @@
 //! the new name. `BD` will remove the selected entry."
 //!
 //! This is the example that drives the [`List`] widget as a live database
-//! view. The "database" is a plain `Vec<Person>` behind a [`Shared`] handle;
-//! the list only ever shows a *filtered projection* of it, so a separate
-//! `visible` table maps each on-screen row back to the database index it came
-//! from. Every mutation (create / update / delete / filter) recomputes that
-//! projection and refills the list.
+//! view. The "database" is a plain `Vec<Person>` behind a [`Shared`] handle,
+//! and so is the filter prefix. The list is [filled from
+//! them](List::with_items_from): it shows the people whose surname starts
+//! with the prefix, each keyed by its place in the database, and fills itself
+//! anew whenever a handler changes either — keeping the person selected
+//! selected by that key, wherever the filter moves their row.
 //!
 //! The three action buttons enable themselves reactively. Rather than pushing
 //! `set_enabled` into them from every place that could change their state, each
 //! button *pulls* its enabled flag from a predicate over the shared state with
 //! [`update_with`](WidgetExt::update_with), which runs after an event that
-//! changed what it reads, wherever in the tree the event went. The button repaints itself when that
-//! flips it, so the buttons always reflect the current selection and field
-//! contents, though the list and the fields repaint only themselves. The
-//! handlers ask for no repaint either: the list repaints what refilling it
-//! changed. Delete is enabled exactly when a row is selected, per the spec;
-//! Create and Update additionally require a non-empty name so the database
-//! never grows a blank record. Surname filtering is case-insensitive.
+//! changed what it reads, wherever in the tree the event went. The button
+//! repaints itself when that flips it, so the buttons always reflect the
+//! current selection and field contents, though the list and the fields
+//! repaint only themselves. The handlers ask for no repaint either: the list
+//! repaints what filling it anew changed. Delete is enabled exactly when a row
+//! is selected, per the spec; Create and Update additionally require a
+//! non-empty name so the database never grows a blank record. Surname
+//! filtering is case-insensitive.
 
 use saudade::{
-    Align, App, Button, Column, Label, List, ListItem, Rect, Row, Shared, TextInput, Widget,
-    WidgetExt, WindowConfig, clone, shared,
+    Align, App, Button, Column, Label, List, Rect, Row, Shared, TextInput, Widget, WidgetExt,
+    WindowConfig, clone, shared,
 };
 
 fn main() {
@@ -45,59 +47,41 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    // The database and its current filtered projection live together so the
-    // list rebuild and the button predicates share one source of truth.
-    let model = shared(Model {
-        people: vec![
-            Person::new("Hans", "Emil"),
-            Person::new("Max", "Mustermann"),
-            Person::new("Roman", "Tisch"),
-        ],
-        filter: String::new(),
-        visible: Vec::new(),
-    });
-
-    let list = List::new(Rect::sized(230, 174)).shared();
-    // Populate the list from the seed data before the first paint. Nothing is
-    // selected initially, so Update / Delete start disabled.
-    refill(&model, &list, None);
-
+    let people = shared(vec![
+        Person::new("Hans", "Emil"),
+        Person::new("Max", "Mustermann"),
+        Person::new("Roman", "Tisch"),
+    ]);
+    let prefix = shared(String::new());
+    // Nothing is selected initially, so Update / Delete start disabled.
+    let list = people_list(&people, &prefix).shared();
     let name = TextInput::fit(12).shared();
     let surname = TextInput::fit(12).shared();
 
-    // Tprefix filters the list live: each keystroke updates the stored prefix
-    // and refills, keeping the selected person selected when it still matches.
-    let filter = TextInput::fit(20).on_change(clone!(model, list, move |_, _, text| {
-        // Note which database row is selected under the *old* filter before
-        // we change it, so it survives the rebuild if it still matches.
-        let keep = model.with(|m| m.selected_db(list.with(List::selected_index)));
-        let text = text.to_string();
-        model.update(move |m| m.filter = text);
-        refill(&model, &list, keep);
-    }));
+    // Tprefix filters the list live, as it is typed.
+    let filter = TextInput::fit(20)
+        .on_change(clone!(prefix, move |_, _, text| prefix.set(text.to_string())));
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
     let create = Button::fit("Create")
-        .on_click(clone!(model, list, name, surname, move |_, _| {
+        .on_click(clone!(people, list, name, surname, move |_, _| {
             let person = read_person(&name, &surname);
-            model.update(move |m| m.people.push(person));
-            let new_db = model.with(|m| m.people.len() - 1);
-            refill(&model, &list, Some(new_db));
+            people.update(move |p| p.push(person));
+            let new = people.with(Vec::len) - 1;
+            list.update(move |l| l.set_selected_key(Some(new)));
         }))
         .update_with(clone!(name, surname, move |b, _| {
             b.set_enabled(has_input(&name, &surname))
         }));
 
-    // BU — replace the selected person in place, keeping it selected if its new
-    // surname still matches the filter.
+    // BU — replace the selected person in place; the list keeps them selected
+    // if their new surname still matches the filter.
     let update = Button::fit("Update")
-        .on_click(clone!(model, list, name, surname, move |_, _| {
-            let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
-            if let Some(db) = target {
+        .on_click(clone!(people, list, name, surname, move |_, _| {
+            if let Some(i) = list.with(List::selected_key::<usize>) {
                 let person = read_person(&name, &surname);
-                model.update(move |m| m.people[db] = person);
-                refill(&model, &list, Some(db));
+                people.update(move |p| p[i] = person);
             }
         }))
         .update_with(clone!(list, name, surname, move |b, _| {
@@ -105,13 +89,13 @@ pub fn window() -> (WindowConfig, impl Widget) {
         }));
 
     // BD — remove the selected person and clear the selection (which disables
-    // Update / Delete again until the user picks another row).
+    // Update / Delete again until the user picks another row). The people
+    // after them move up a place, and with them the keys of their rows.
     let delete = Button::fit("Delete")
-        .on_click(clone!(model, list, move |_, _| {
-            let target = model.with(|m| m.selected_db(list.with(List::selected_index)));
-            if let Some(db) = target {
-                model.update(move |m| m.people.remove(db));
-                refill(&model, &list, None);
+        .on_click(clone!(people, list, move |_, _| {
+            if let Some(i) = list.with(List::selected_key::<usize>) {
+                list.update(|l| l.set_selected(None));
+                people.update(move |p| p.remove(i));
             }
         }))
         .update_with(clone!(list, move |b, _| b.set_enabled(has_selection(&list))));
@@ -159,7 +143,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 }
 
 // ============================================================================
-// Model — the database plus its current filtered projection.
+// Model — the database, and the list showing the part the filter lets through.
 // ============================================================================
 
 /// One database record. The list shows it as `"Surname, Name"`.
@@ -181,53 +165,20 @@ impl Person {
     }
 }
 
-struct Model {
-    /// The full database, in insertion order.
-    people: Vec<Person>,
-    /// The current `Tprefix` value, matched case-insensitively against surnames.
-    filter: String,
-    /// Database indices currently shown in the list, in display order. Maps
-    /// each list row back to the `people` entry it projects.
-    visible: Vec<usize>,
-}
-
-impl Model {
-    /// Rebuild [`Model::visible`] from `people` and the current `filter`.
-    fn recompute_visible(&mut self) {
-        let prefix = self.filter.to_lowercase();
-        self.visible = self
-            .people
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.surname.to_lowercase().starts_with(&prefix))
-            .map(|(i, _)| i)
-            .collect();
-    }
-
-    /// Translate a list row (display index) into the database index it shows.
-    fn selected_db(&self, row: Option<usize>) -> Option<usize> {
-        row.and_then(|i| self.visible.get(i).copied())
-    }
-}
-
-/// Recompute the filtered projection and repopulate `list` from it. The row
-/// that ends up selected is whichever one shows database index `keep` — or
-/// nothing, if `keep` is `None` or no longer passes the filter.
-fn refill(model: &Shared<Model>, list: &Shared<List>, keep: Option<usize>) {
-    model.update(Model::recompute_visible);
-    let (items, selected) = model.with(|m| {
-        let items: Vec<ListItem> = m
-            .visible
-            .iter()
-            .map(|&i| ListItem::new(m.people[i].display()))
-            .collect();
-        let selected = keep.and_then(|db| m.visible.iter().position(|&i| i == db));
-        (items, selected)
-    });
-    list.update(move |l| {
-        l.set_items(items);
-        l.set_selected(selected);
-    });
+/// The list of the `people` whose surname starts with `prefix`, ignoring
+/// case, each keyed by their index in `people`.
+fn people_list(people: &Shared<Vec<Person>>, prefix: &Shared<String>) -> List {
+    List::new(Rect::sized(230, 174)).with_items_from(clone!(people, prefix, move || {
+        let prefix = prefix.with(|p| p.to_lowercase());
+        people.with(|people| {
+            people
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.surname.to_lowercase().starts_with(&prefix))
+                .map(|(i, p)| (i, p.display()))
+                .collect::<Vec<_>>()
+        })
+    }))
 }
 
 /// Read the two name fields into a fresh [`Person`], trimming surrounding
@@ -250,9 +201,9 @@ fn has_selection(list: &Shared<List>) -> bool {
 }
 
 // ============================================================================
-// Tests — the CRUD semantics are pure data manipulation over `Model` + `List`,
-// so they run headless (a `List` needs no window). These double as executable
-// documentation of the 7GUIs rules. Run with `cargo test --example crud`.
+// Tests — the CRUD semantics, over the database and the list showing it,
+// driven headless. These double as executable documentation of the 7GUIs
+// rules. Run with `cargo test --example crud`.
 // ============================================================================
 
 #[cfg(test)]
@@ -260,103 +211,130 @@ mod tests {
     use super::*;
     use saudade::Event;
 
-    fn seeded() -> (Shared<Model>, Shared<List>) {
-        let model = shared(Model {
-            people: vec![
+    /// The seed database, the filter, and the list showing them, in a window
+    /// of their own.
+    struct Db {
+        people: Shared<Vec<Person>>,
+        prefix: Shared<String>,
+        list: Shared<List>,
+        root: Column,
+        backend: MockBackend,
+    }
+
+    impl Db {
+        fn seeded() -> Self {
+            let people = shared(vec![
                 Person::new("Hans", "Emil"),
                 Person::new("Max", "Mustermann"),
                 Person::new("Roman", "Tisch"),
-            ],
-            filter: String::new(),
-            visible: Vec::new(),
-        });
-        let list = List::new(LIST_RECT).shared();
-        refill(&model, &list, None);
-        (model, list)
-    }
+            ]);
+            let prefix = shared(String::new());
+            let list = people_list(&people, &prefix).shared();
+            let mut root = Column::new().add(list.clone());
+            let backend = MockBackend::new(230, 174);
+            backend.render(&mut root);
+            Self {
+                people,
+                prefix,
+                list,
+                root,
+                backend,
+            }
+        }
 
-    fn labels(list: &Shared<List>) -> Vec<String> {
-        list.with(|l| l.items().iter().map(|i| i.label.clone()).collect())
-    }
+        /// Let the list catch up with the database, as it does after an
+        /// event that changed it.
+        fn settle(&mut self) {
+            self.backend.dispatch(&mut self.root, &Event::PointerLeave);
+        }
 
-    /// The selected database record, mirroring what a button handler reads.
-    fn selected_db(model: &Shared<Model>, list: &Shared<List>) -> Option<usize> {
-        model.with(|m| m.selected_db(list.with(List::selected_index)))
+        fn labels(&self) -> Vec<String> {
+            self.list
+                .with(|l| l.items().iter().map(|i| i.label.clone()).collect())
+        }
+
+        /// The selected database record, as a button handler reads it.
+        fn selected(&self) -> Option<usize> {
+            self.list.with(List::selected_key::<usize>)
+        }
+
+        fn filter(&mut self, prefix: &str) {
+            self.prefix.set(prefix.to_string());
+            self.settle();
+        }
     }
 
     #[test]
     fn initial_view_lists_everyone_unselected() {
-        let (_model, list) = seeded();
+        let db = Db::seeded();
         assert_eq!(
-            labels(&list),
+            db.labels(),
             ["Emil, Hans", "Mustermann, Max", "Tisch, Roman"]
         );
-        assert_eq!(list.with(List::selected_index), None);
+        assert_eq!(db.selected(), None);
     }
 
     #[test]
     fn filter_matches_surname_prefix_case_insensitively() {
-        let (model, list) = seeded();
-        model.update(|m| m.filter = "m".to_string());
-        refill(&model, &list, None);
-        assert_eq!(labels(&list), ["Mustermann, Max"]);
+        let mut db = Db::seeded();
+        db.filter("m");
+        assert_eq!(db.labels(), ["Mustermann, Max"]);
     }
 
     #[test]
     fn create_appends_and_selects_the_new_row() {
-        let (model, list) = seeded();
-        model.update(|m| m.people.push(Person::new("Ada", "Lovelace")));
-        let new_db = model.with(|m| m.people.len() - 1);
-        refill(&model, &list, Some(new_db));
-        assert_eq!(labels(&list).last().unwrap(), "Lovelace, Ada");
-        assert_eq!(selected_db(&model, &list), Some(new_db));
+        let mut db = Db::seeded();
+        db.people.update(|p| p.push(Person::new("Ada", "Lovelace")));
+        db.list.update(|l| l.set_selected_key(Some(3_usize)));
+        db.settle();
+        assert_eq!(db.labels().last().unwrap(), "Lovelace, Ada");
+        assert_eq!(db.selected(), Some(3));
     }
 
     #[test]
     fn update_replaces_the_selected_entry_in_place() {
-        let (model, list) = seeded();
-        list.update(|l| l.set_selected(Some(1))); // Mustermann, Max
-        let db = selected_db(&model, &list).unwrap();
-        model.update(move |m| m.people[db] = Person::new("Maria", "Musterfrau"));
-        refill(&model, &list, Some(db));
+        let mut db = Db::seeded();
+        db.list.update(|l| l.set_selected(Some(1))); // Mustermann, Max
+        let i = db.selected().unwrap();
+        db.people
+            .update(move |p| p[i] = Person::new("Maria", "Musterfrau"));
+        db.settle();
         assert_eq!(
-            labels(&list),
+            db.labels(),
             ["Emil, Hans", "Musterfrau, Maria", "Tisch, Roman"]
         );
-        assert_eq!(list.with(List::selected_index), Some(1));
+        assert_eq!(db.list.with(List::selected_index), Some(1));
     }
 
     #[test]
     fn delete_removes_the_selected_entry_and_clears_selection() {
-        let (model, list) = seeded();
-        list.update(|l| l.set_selected(Some(0))); // Emil, Hans
-        let db = selected_db(&model, &list).unwrap();
-        model.update(move |m| m.people.remove(db));
-        refill(&model, &list, None);
-        assert_eq!(labels(&list), ["Mustermann, Max", "Tisch, Roman"]);
-        assert_eq!(list.with(List::selected_index), None);
+        let mut db = Db::seeded();
+        db.list.update(|l| l.set_selected(Some(0))); // Emil, Hans
+        let i = db.selected().unwrap();
+        db.list.update(|l| l.set_selected(None));
+        db.people.update(move |p| p.remove(i));
+        db.settle();
+        assert_eq!(db.labels(), ["Mustermann, Max", "Tisch, Roman"]);
+        assert_eq!(db.selected(), None);
     }
 
     #[test]
     fn selection_survives_a_filter_it_still_matches() {
-        let (model, list) = seeded();
-        list.update(|l| l.set_selected(Some(1))); // Mustermann, Max
-        let keep = selected_db(&model, &list);
-        model.update(|m| m.filter = "Must".to_string());
-        refill(&model, &list, keep);
-        assert_eq!(labels(&list), ["Mustermann, Max"]);
-        assert_eq!(list.with(List::selected_index), Some(0)); // now the only row
+        let mut db = Db::seeded();
+        db.list.update(|l| l.set_selected(Some(1))); // Mustermann, Max
+        db.filter("Must");
+        assert_eq!(db.labels(), ["Mustermann, Max"]);
+        assert_eq!(db.list.with(List::selected_index), Some(0)); // now the only row
+        assert_eq!(db.selected(), Some(1));
     }
 
     #[test]
     fn selection_is_dropped_when_filtered_out() {
-        let (model, list) = seeded();
-        list.update(|l| l.set_selected(Some(0))); // Emil, Hans
-        let keep = selected_db(&model, &list);
-        model.update(|m| m.filter = "T".to_string());
-        refill(&model, &list, keep);
-        assert_eq!(labels(&list), ["Tisch, Roman"]);
-        assert_eq!(list.with(List::selected_index), None);
+        let mut db = Db::seeded();
+        db.list.update(|l| l.set_selected(Some(0))); // Emil, Hans
+        db.filter("T");
+        assert_eq!(db.labels(), ["Tisch, Roman"]);
+        assert_eq!(db.selected(), None);
     }
 
     #[test]

@@ -1860,6 +1860,29 @@ Rows are `ListItem`s: `with_svg_icon` gives one an `include_svg!` mark
 `set_items` replaces every row, keeping the selection by index where it
 still points at one.
 
+A list that shows a model is better filled from it: `with_items_from` takes a
+closure that makes the rows — each a key and what the row shows — and the
+list fills itself anew once a `Shared` value the closure read has changed,
+keeping the rows selected by their keys wherever they moved. `selected_key`
+says which record is selected, and `set_selected_key` selects one, even one a
+handler has only just added to the model:
+
+```rust
+let list = List::new(Rect::sized(230, 174)).with_items_from(clone!(people, prefix, move || {
+    let prefix = prefix.get();
+    people.with(|people| {
+        people
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.surname.starts_with(prefix.as_str()))
+            .map(|(i, p)| (i, p.display()))
+            .collect::<Vec<_>>()
+    })
+}));
+
+let selected: Option<usize> = list.selected_key::<usize>();
+```
+
 A click selects a row; a double-click on it, or Enter, _activates_ it —
 the "open this" gesture. `List` takes no callbacks: the widget that owns
 it calls `take_activated()` after forwarding each event to the list, and
