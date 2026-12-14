@@ -438,6 +438,7 @@ impl MockBackend {
             fullscreen_request: ctx.fullscreen_request,
             accepted_drop: ctx.accepted_drop,
             tick_at: ctx.tick_at,
+            rehover_requested: ctx.rehover_requested,
             ime_area: self.ime_area(),
         }
     }
@@ -909,6 +910,10 @@ pub struct DispatchOutcome {
     /// `None` when the live runtime would have it turned off: no widget that
     /// takes text has the focus. The same as [`MockBackend::ime_area`] then.
     pub ime_area: Option<Rect>,
+    /// A widget called [`EventCtx::request_rehover`]: the live runtime would
+    /// dispatch a [`PointerMove`](crate::Event::PointerMove) where the pointer
+    /// is next, which a test dispatches itself.
+    pub rehover_requested: bool,
 }
 
 /// Result of [`MockBackend::render`]. Holds a physical-pixel ARGB32

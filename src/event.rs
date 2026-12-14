@@ -560,6 +560,8 @@ pub struct EventCtx {
     /// Set by a widget that wants the runtime to deliver at least one more
     /// [`Event::Tick`] soon — see [`Self::request_tick`].
     pub(crate) tick_requested: bool,
+    /// See [`Self::request_rehover`].
+    pub(crate) rehover_requested: bool,
     /// The earliest moment a widget asked for an [`Event::Tick`] at — see
     /// [`Self::request_tick_at`].
     pub(crate) tick_at: Option<Instant>,
@@ -615,6 +617,7 @@ impl EventCtx {
             dragging_out: false,
             swallow_key: false,
             tick_requested: false,
+            rehover_requested: false,
             tick_at: None,
             window_position: None,
             focus_next_requested: false,
@@ -1104,5 +1107,18 @@ impl EventCtx {
     /// calls this — a button, say — keeps the normal arrow.
     pub fn set_cursor(&mut self, cursor: Cursor) {
         self.cursor_request = Some(cursor);
+    }
+
+    /// What lies under the pointer changed without the pointer moving — a
+    /// field took the place of a label under it, say, opened by a
+    /// double-click or closed by Enter — so the cursor it shows may be the
+    /// wrong one. Once this event is over the runtime dispatches an
+    /// [`Event::PointerMove`] where the pointer is, as if it had moved there,
+    /// and shows the cursor the widgets ask for (see [`Self::set_cursor`]).
+    ///
+    /// Asked for while handling a move, it does nothing: the move sets the
+    /// cursor anyway. Nor does it while the pointer is outside the app.
+    pub fn request_rehover(&mut self) {
+        self.rehover_requested = true;
     }
 }
