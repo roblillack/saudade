@@ -1,8 +1,12 @@
+use crate::event::EventCtx;
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
+use crate::shared::{Reads, track};
 use crate::theme::Theme;
 use crate::widget::Widget;
+
+type TextSource = Box<dyn FnMut() -> String>;
 
 /// A box of text.
 ///
@@ -18,7 +22,9 @@ use crate::widget::Widget;
 /// [`Label::fit`] makes a label as big as its text, for a
 /// [`Row`](crate::Row) or [`Column`](crate::Column) to place, and
 /// [`with_sunken_frame`](Label::with_sunken_frame) sets it in a sunken frame, the way a read-only
-/// field shows a value.
+/// field shows a value. A label made [from a closure](Label::from)
+/// shows what the closure returns, and keeps showing it as what the closure
+/// reads changes.
 ///
 /// A label is transparent by default — handy now that windows can carry a
 /// background pattern — but [`with_background`](Label::with_background) fills
@@ -39,6 +45,9 @@ pub struct Label {
     sunken: bool,
     /// Sized to its text when [fit](Widget::fit), until it is first laid out.
     fit: bool,
+    /// Where the text comes from, for a label made from a closure, and what
+    /// the closure read the last time it ran: `None` before it has.
+    source: Option<(TextSource, Option<Reads>)>,
     redraw: Redraw,
 }
 
@@ -58,6 +67,7 @@ impl Label {
             background: None,
             sunken: false,
             fit: false,
+            source: None,
             redraw: Redraw::new(),
         }
     }
@@ -185,9 +195,58 @@ fn line_height(painter: &Painter, size: f32) -> i32 {
     painter.measure_text("", size).h.max(1)
 }
 
+/// A label that shows what `text` returns, as big as its first text (see
+/// [`Label::fit`]), and that shows it anew once a [`Shared`](crate::Shared)
+/// value `text` read has changed — by a handler anywhere in the tree, a timer,
+/// a menu item:
+///
+/// ```
+/// # use saudade::*;
+/// let count = shared(0);
+/// let shown = Label::from(clone!(count, move || format!("{} clicks", count.get())));
+/// let button = Button::fit("Click").on_click(clone!(count, move |_, _| {
+///     count.update(|c| *c += 1)
+/// }));
+/// ```
+///
+/// It is the short way to say
+/// `Label::fit(…).update_with(move |label, _| label.set_text(…))` (see
+/// [`update_with`](crate::WidgetExt::update_with)), and runs `text` as
+/// seldom: only once something it read has changed, or after every event if
+/// it reads no `Shared` value. Its size is measured once, from the first text;
+/// a label whose text grows wants its room from the row or column that holds
+/// it (`add_fixed`, `add_fill`).
+impl<F, S> From<F> for Label
+where
+    F: FnMut() -> S + 'static,
+    S: Into<String>,
+{
+    fn from(mut text: F) -> Self {
+        let first = text().into();
+        Self {
+            source: Some((Box::new(move || text().into()), None)),
+            redraw: Redraw::polling(),
+            ..Self::fit(first)
+        }
+    }
+}
+
 impl Widget for Label {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    /// A label made from a closure runs it again once what it read changed.
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        let Some((source, reads)) = self.source.as_mut() else {
+            return;
+        };
+        if reads.as_ref().is_some_and(|r| !r.changed()) {
+            return;
+        }
+        let (text, read) = track(source);
+        *reads = Some(read);
+        self.set_text(text);
     }
 
     fn redraw_handle(&self) -> Option<&Redraw> {
@@ -252,5 +311,58 @@ impl Widget for Label {
             y += line_height;
         }
         painter.restore_clip(saved);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::mock::MockBackend;
+    use crate::*;
+
+    fn click(mock: &MockBackend, root: &mut impl Widget, pos: Point) {
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            mock.dispatch(root, &event);
+        }
+    }
+
+    #[test]
+    fn a_label_from_a_closure_shows_what_it_returns_once_what_it_read_changed() {
+        let count = shared(0);
+        let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let label = Label::from(clone!(count, runs, move || {
+            runs.set(runs.get() + 1);
+            format!("{} clicks", count.get())
+        }))
+        .shared();
+        let add = Button::new(Rect::new(0, 0, 100, 24), "Add")
+            .on_click(clone!(count, move |_, _| count.update(|c| *c += 1)));
+        let idle = Button::new(Rect::new(0, 30, 100, 24), "Idle");
+        let mut root = Container::new(100, 80)
+            .add(add)
+            .add(idle)
+            .add(label.clone());
+        let mock = MockBackend::new(100, 80);
+        mock.render(&mut root);
+        assert_eq!(label.with(|l| l.text().to_string()), "0 clicks");
+
+        click(&mock, &mut root, Point::new(5, 5));
+        assert_eq!(label.with(|l| l.text().to_string()), "1 clicks");
+
+        // A click that changes nothing the closure read leaves it be.
+        let before = runs.get();
+        click(&mock, &mut root, Point::new(5, 35));
+        assert_eq!(runs.get(), before);
+        assert_eq!(label.with(|l| l.text().to_string()), "1 clicks");
     }
 }

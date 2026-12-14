@@ -975,6 +975,19 @@ Row::new()
     .add(Label::new(Rect::sized(64, 24), "0").with_sunken_frame(true));
 ```
 
+A label made from a closure shows what the closure returns, and shows it
+anew once a `Shared` value the closure read has changed — by a handler
+anywhere in the tree, a timer, a menu item. It is as big as its first text,
+like `Label::fit`:
+
+```rust
+let clock = shared(Clock::default());
+let elapsed = Label::from(clone!(clock, move || format!("{:.1} s", clock.get().elapsed)));
+```
+
+That is the short way to say `Label::fit(…).update_with(…)` (see "Widgets
+the handlers change"), and the closure runs as seldom.
+
 ### `FocusLabel`
 
 A single-line caption that carries a keyboard **mnemonic** and moves focus to
