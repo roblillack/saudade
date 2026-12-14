@@ -29,13 +29,10 @@
 //! step, as required. The right-click menu is a [`ContextMenu`], so the canvas
 //! draws no menu chrome of its own.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use saudade::{
     App, Button, Color, Column, Container, ContextMenu, Event, EventCtx, Label, MenuItem, Modal,
-    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Size, Slider, Theme, Widget,
-    WindowConfig,
+    MouseButton, Painter, Point, PopupRequest, Rect, Redraw, Shared, Size, Slider, Theme, Widget,
+    WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 480;
@@ -59,9 +56,9 @@ const DIALOG_W: i32 = 300;
 const DIALOG_H: i32 = 120;
 
 // Shared-handle aliases for the state the widgets pass around.
-type SharedDoc = Rc<RefCell<Doc>>;
-type SharedAdjust = Rc<RefCell<Option<Adjust>>>;
-type SharedModalHandle = Rc<RefCell<Modal>>;
+type SharedDoc = Shared<Doc>;
+type SharedAdjust = Shared<Option<Adjust>>;
+type SharedModalHandle = Shared<Modal>;
 
 fn main() {
     let (config, root) = window();
@@ -79,45 +76,34 @@ pub fn window() -> (WindowConfig, impl Widget) {
 /// shared handles too so tests can drive and inspect the same tree the mock
 /// backend renders.
 fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
-    let doc = Rc::new(RefCell::new(Doc::new()));
+    let doc = shared(Doc::new());
     // The live diameter being edited while the dialog is open (`None` when it
     // is closed). The dialog's slider writes it; the canvas reads it.
-    let adjust: Rc<RefCell<Option<Adjust>>> = Rc::new(RefCell::new(None));
+    let adjust: Shared<Option<Adjust>> = shared(None);
 
     // Closing the dialog commits the working diameter as one undo step.
-    let modal = Rc::new(RefCell::new(Modal::new().on_dismiss({
-        let doc = doc.clone();
-        let adjust = adjust.clone();
-        move |_| {
-            if let Some(a) = adjust.borrow_mut().take() {
-                let current = doc.borrow().circles().get(a.target).map(|c| c.d);
+    let modal = Modal::new()
+        .on_dismiss(clone!(doc, adjust, move |_| {
+            if let Some(a) = adjust.get() {
+                adjust.set(None);
+                let current = doc.with(|d| d.circles().get(a.target).map(|c| c.d));
                 if current != Some(a.diameter) {
-                    doc.borrow_mut().set_diameter(a.target, a.diameter);
+                    doc.update(move |d| d.set_diameter(a.target, a.diameter));
                 }
             }
-        }
-    })));
+        }))
+        .shared();
 
     let undo = ToolButton::new(
-        Button::new(Rect::new(12, 12, 84, 26), "Undo").on_click({
-            let doc = doc.clone();
-            move |_, _| doc.borrow_mut().undo()
-        }),
-        {
-            let doc = doc.clone();
-            move || doc.borrow().can_undo()
-        },
+        Button::new(Rect::new(12, 12, 84, 26), "Undo")
+            .on_click(clone!(doc, move |_, _| doc.update(Doc::undo))),
+        clone!(doc, move || doc.with(Doc::can_undo)),
     );
 
     let redo = ToolButton::new(
-        Button::new(Rect::new(104, 12, 84, 26), "Redo").on_click({
-            let doc = doc.clone();
-            move |_, _| doc.borrow_mut().redo()
-        }),
-        {
-            let doc = doc.clone();
-            move || doc.borrow().can_redo()
-        },
+        Button::new(Rect::new(104, 12, 84, 26), "Redo")
+            .on_click(clone!(doc, move |_, _| doc.update(Doc::redo))),
+        clone!(doc, move || doc.with(Doc::can_redo)),
     );
 
     let toolbar = Container::new(W, CANVAS_RECT.y).add(undo).add(redo);
@@ -216,6 +202,7 @@ impl Doc {
 }
 
 /// The working diameter being edited by the open dialog.
+#[derive(Clone, Copy)]
 struct Adjust {
     target: usize,
     diameter: i32,
@@ -325,15 +312,12 @@ impl Canvas {
 /// dialog origin; no bespoke dialog-body widget is needed.
 fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle, target: usize) {
     let current = doc
-        .borrow()
-        .circles()
-        .get(target)
-        .map(|c| c.d)
+        .with(|d| d.circles().get(target).map(|c| c.d))
         .unwrap_or(DEFAULT_DIAMETER);
-    *adjust.borrow_mut() = Some(Adjust {
+    adjust.set(Some(Adjust {
         target,
         diameter: current,
-    });
+    }));
 
     {
         // Controls are authored relative to the dialog's own top-left.
@@ -345,9 +329,11 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
         )
         .with_value(current)
         .on_change(move |_, _, value| {
-            if let Some(a) = adjust.borrow_mut().as_mut() {
-                a.diameter = value;
-            }
+            adjust.update(move |a| {
+                if let Some(a) = a {
+                    a.diameter = value;
+                }
+            });
         });
         let ok = Button::new(
             Rect::new((DIALOG_W - 64) / 2, DIALOG_H - 12 - 26, 64, 26),
@@ -363,11 +349,13 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
             .add(slider)
             .add(ok);
 
-        modal.borrow_mut().show(
-            "Adjust diameter",
-            Size::new(DIALOG_W, DIALOG_H),
-            Box::new(body),
-        );
+        modal.update(move |m| {
+            m.show(
+                "Adjust diameter",
+                Size::new(DIALOG_W, DIALOG_H),
+                Box::new(body),
+            )
+        });
     }
 }
 
@@ -376,15 +364,9 @@ impl Canvas {
         match *event {
             Event::PointerMove { pos } => {
                 // Only repaint when the hovered circle actually changes.
-                let before = {
-                    let d = self.doc.borrow();
-                    pick(d.circles(), self.pointer)
-                };
+                let before = self.doc.with(|d| pick(d.circles(), self.pointer));
                 self.pointer = Some(pos);
-                let after = {
-                    let d = self.doc.borrow();
-                    pick(d.circles(), self.pointer)
-                };
+                let after = self.doc.with(|d| pick(d.circles(), self.pointer));
                 if before != after {
                     ctx.request_paint();
                 }
@@ -401,7 +383,7 @@ impl Canvas {
                 ..
             } => {
                 self.pointer = Some(pos);
-                self.doc.borrow_mut().add_circle(pos.x, pos.y);
+                self.doc.update(move |d| d.add_circle(pos.x, pos.y));
                 ctx.request_paint();
             }
             Event::PointerDown {
@@ -410,10 +392,7 @@ impl Canvas {
                 ..
             } => {
                 self.pointer = Some(pos);
-                let target = {
-                    let d = self.doc.borrow();
-                    pick(d.circles(), Some(pos))
-                };
+                let target = self.doc.with(|d| pick(d.circles(), Some(pos)));
                 if let Some(target) = target {
                     self.open_menu(pos, target);
                     ctx.request_paint();
@@ -444,17 +423,18 @@ impl Widget for Canvas {
         painter.stroke_rect(c, theme.border);
 
         let saved = painter.push_clip(c.inset(1));
-        let doc = self.doc.borrow();
-        let circles = doc.circles();
-        let adjust = self.adjust.borrow();
-        let hi = highlighted(circles, self.pointer, self.menu_target, adjust.as_ref());
-        for (i, circle) in circles.iter().enumerate() {
-            let r = render_diameter(i, circle.d, adjust.as_ref()) / 2;
-            if Some(i) == hi {
-                fill_disk(painter, circle.x, circle.y, r, selected_fill(theme));
+        let adjust = self.adjust.get();
+        self.doc.with(|doc| {
+            let circles = doc.circles();
+            let hi = highlighted(circles, self.pointer, self.menu_target, adjust.as_ref());
+            for (i, circle) in circles.iter().enumerate() {
+                let r = render_diameter(i, circle.d, adjust.as_ref()) / 2;
+                if Some(i) == hi {
+                    fill_disk(painter, circle.x, circle.y, r, selected_fill(theme));
+                }
+                draw_circle_outline(painter, circle.x, circle.y, r, theme.text);
             }
-            draw_circle_outline(painter, circle.x, circle.y, r, theme.text);
-        }
+        });
         painter.restore_clip(saved);
         // Nothing lands on the canvas here — this is where the open menu
         // measures itself for the popup window it draws into.
@@ -484,17 +464,13 @@ impl Widget for Canvas {
     /// Repaint the canvas when the history or the dialog changed what it
     /// shows; what the canvas changes itself, it repaints in `event`.
     fn on_update(&mut self, ctx: &mut EventCtx) {
-        let adjust = self
-            .adjust
-            .borrow()
-            .as_ref()
-            .map(|a| (a.target, a.diameter));
-        let doc = self.doc.borrow();
-        if doc.circles() != self.shown.0.as_slice() || adjust != self.shown.1 {
-            self.shown = (doc.circles().to_vec(), adjust);
-            ctx.request_paint_rect(CANVAS_RECT);
-        }
-        drop(doc);
+        let adjust = self.adjust.get().map(|a| (a.target, a.diameter));
+        self.doc.with(|doc| {
+            if doc.circles() != self.shown.0.as_slice() || adjust != self.shown.1 {
+                self.shown = (doc.circles().to_vec(), adjust);
+                ctx.request_paint_rect(CANVAS_RECT);
+            }
+        });
     }
 
     fn captures_pointer(&self) -> bool {
@@ -728,7 +704,7 @@ mod tests {
         // As the runtime does on startup.
         root.focus_first();
         backend.render(&mut root);
-        doc.borrow_mut().add_circle(200, 200);
+        doc.update(|d| d.add_circle(200, 200));
 
         open_menu(&mut root, &backend);
         assert!(menu_open(&root));
@@ -739,7 +715,10 @@ mod tests {
         key(&mut root, &backend, NamedKey::Down);
         key(&mut root, &backend, NamedKey::Enter);
         assert!(!menu_open(&root));
-        assert!(modal.borrow().is_open(), "Enter fires 'Adjust diameter..'");
+        assert!(
+            modal.with(Modal::is_open),
+            "Enter fires 'Adjust diameter..'"
+        );
     }
 
     // Drive the whole create → hover → right-click menu → modal dialog →
@@ -772,15 +751,15 @@ mod tests {
             },
         );
         backend.render(&mut root);
-        assert_eq!(doc.borrow().circles().len(), 1);
+        assert_eq!(doc.with(|d| d.circles().len()), 1);
 
         // Right-click the circle → context menu; click its item → modal dialog.
         backend.dispatch(&mut root, &down(200, 200, MouseButton::Right));
         backend.render(&mut root);
         backend.dispatch(&mut root, &down(210, 210, MouseButton::Left));
         backend.render(&mut root); // renders the dialog via the popup pass
-        assert!(modal.borrow().is_open());
-        assert!(adjust.borrow().is_some());
+        assert!(modal.with(Modal::is_open));
+        assert!(adjust.with(Option::is_some));
 
         // Drag the dialog's slider (it lives at the dialog's centered rect).
         // 90 + (400-120)/2 = 90,140 origin; the slider spans the body width.
@@ -810,15 +789,14 @@ mod tests {
             },
         );
         backend.render(&mut root);
-        assert!(!modal.borrow().is_open());
-        {
-            let d = doc.borrow();
+        assert!(!modal.with(Modal::is_open));
+        doc.with(|d| {
             assert_eq!(d.circles().len(), 1);
             let diameter = d.circles()[0].d;
             assert_ne!(diameter, DEFAULT_DIAMETER);
             assert!((MIN_DIAMETER..=MAX_DIAMETER).contains(&diameter));
             assert!(d.can_undo());
-        }
+        });
 
         // Undo the diameter change (button fires on release).
         backend.dispatch(&mut root, &down(54, 25, MouseButton::Left));
@@ -831,9 +809,10 @@ mod tests {
             },
         );
         backend.render(&mut root);
-        let d = doc.borrow();
-        assert_eq!(d.circles().len(), 1);
-        assert_eq!(d.circles()[0].d, DEFAULT_DIAMETER);
-        assert!(d.can_redo());
+        doc.with(|d| {
+            assert_eq!(d.circles().len(), 1);
+            assert_eq!(d.circles()[0].d, DEFAULT_DIAMETER);
+            assert!(d.can_redo());
+        });
     }
 }

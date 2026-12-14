@@ -65,6 +65,7 @@ mod painter;
 mod portal;
 mod present;
 mod redraw;
+mod shared;
 mod svg;
 mod theme;
 mod ui_scale;
@@ -102,6 +103,7 @@ pub use font::{Font, FontFamily, FontMetrics, FontSet, FontStyle};
 pub use geometry::{Color, Point, Rect, Size};
 pub use painter::{Frame, Merged, Painter, Ring, RoundedBand, SavedClip};
 pub use redraw::Redraw;
+pub use shared::{Shared, WidgetExt, shared};
 // `include_svg!` reads an SVG at compile time and expands to a const
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these

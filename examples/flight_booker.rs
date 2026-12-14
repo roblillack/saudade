@@ -16,12 +16,9 @@
 //! `Dropdown` / `Button` instead grow a proper *disabled* state, which is what
 //! the return field and the Book button toggle through here.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use saudade::{
-    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, TextInput, Widget,
-    WindowConfig,
+    App, Button, Color, Column, Container, Dialog, Dropdown, Label, Rect, Shared, TextInput,
+    Widget, WidgetExt, WindowConfig, clone,
 };
 
 const W: i32 = 300;
@@ -38,25 +35,24 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let flight_type = Rc::new(RefCell::new(
-        Dropdown::new(Rect::new(16, 16, 268, 24)).with_items(["one-way flight", "return flight"]),
-    ));
-    let start = Rc::new(RefCell::new(
-        TextInput::new(Rect::new(16, 52, 170, 24)).with_text(INITIAL_DATE),
-    ));
-    let back = Rc::new(RefCell::new(
-        // The return field starts disabled — the dropdown defaults to one-way.
-        TextInput::new(Rect::new(16, 84, 170, 24))
-            .with_text(INITIAL_DATE)
-            .with_enabled(false),
-    ));
-    let start_err = Rc::new(RefCell::new(
-        Label::new(Rect::new(192, 57, 92, 16), "").with_color(Color::RED),
-    ));
-    let back_err = Rc::new(RefCell::new(
-        Label::new(Rect::new(192, 89, 92, 16), "").with_color(Color::RED),
-    ));
-    let dialog = Rc::new(RefCell::new(Dialog::new()));
+    let flight_type = Dropdown::new(Rect::new(16, 16, 268, 24))
+        .with_items(["one-way flight", "return flight"])
+        .shared();
+    let start = TextInput::new(Rect::new(16, 52, 170, 24))
+        .with_text(INITIAL_DATE)
+        .shared();
+    // The return field starts disabled — the dropdown defaults to one-way.
+    let back = TextInput::new(Rect::new(16, 84, 170, 24))
+        .with_text(INITIAL_DATE)
+        .with_enabled(false)
+        .shared();
+    let start_err = Label::new(Rect::new(192, 57, 92, 16), "")
+        .with_color(Color::RED)
+        .shared();
+    let back_err = Label::new(Rect::new(192, 89, 92, 16), "")
+        .with_color(Color::RED)
+        .shared();
+    let dialog = Dialog::new().shared();
 
     // Book button — the dialog's default action, so Enter books the flight.
     // While the dropdown's list is open it owns the keyboard (the container
@@ -64,45 +60,31 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // highlighted row instead; once the list closes Enter books again. A
     // disabled Book button also gives up the accelerator, so Enter does
     // nothing while the dates are invalid.
-    let book = Rc::new(RefCell::new(
-        Button::new(Rect::new(16, 124, 268, 26), "Book")
-            .default(true)
-            .on_click({
-                let flight_type = flight_type.clone();
-                let start = start.clone();
-                let back = back.clone();
-                let dialog = dialog.clone();
-                move |_, _| {
-                    let is_return = flight_type.borrow().selected_index() == Some(RETURN);
-                    let start_date = start.borrow().text();
-                    let message = if is_return {
-                        format!(
-                            "You have booked a return flight leaving {} and returning {}.",
-                            start_date,
-                            back.borrow().text(),
-                        )
-                    } else {
-                        format!("You have booked a one-way flight on {}.", start_date)
-                    };
-                    dialog.borrow_mut().show_info("Flight booked", message);
-                }
-            }),
-    ));
+    let book = Button::new(Rect::new(16, 124, 268, 26), "Book")
+        .default(true)
+        .on_click(clone!(flight_type, start, back, dialog, move |_, _| {
+            let is_return = flight_type.with(Dropdown::selected_index) == Some(RETURN);
+            let start_date = start.with(TextInput::text);
+            let message = if is_return {
+                format!(
+                    "You have booked a return flight leaving {} and returning {}.",
+                    start_date,
+                    back.with(TextInput::text),
+                )
+            } else {
+                format!("You have booked a one-way flight on {}.", start_date)
+            };
+            dialog.update(move |d| d.show_info("Flight booked", message));
+        }))
+        .shared();
 
     // Re-validate whenever the flight type or either date changes.
-    flight_type.borrow_mut().set_on_change({
-        let start = start.clone();
-        let back = back.clone();
-        let book = book.clone();
-        let start_err = start_err.clone();
-        let back_err = back_err.clone();
-        move |_, _, idx| {
+    flight_type.update(clone!(start, back, book, start_err, back_err, move |f| {
+        f.set_on_change(move |_, _, idx| {
             let is_return = idx == RETURN;
-            // Safe to mutate `back` here: this runs from the dropdown's event,
-            // not the return field's.
-            back.borrow_mut().set_enabled(is_return);
-            let start_text = start.borrow().text();
-            let back_text = back.borrow().text();
+            back.update(move |b| b.set_enabled(is_return));
+            let start_text = start.with(TextInput::text);
+            let back_text = back.with(TextInput::text);
             revalidate(
                 &start_text,
                 &back_text,
@@ -111,34 +93,38 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 &start_err,
                 &back_err,
             );
-        }
-    });
+        })
+    }));
 
-    start.borrow_mut().set_on_change({
-        let flight_type = flight_type.clone();
-        let back = back.clone();
-        let book = book.clone();
-        let start_err = start_err.clone();
-        let back_err = back_err.clone();
-        move |_, _, text| {
-            let is_return = flight_type.borrow().selected_index() == Some(RETURN);
-            let back_text = back.borrow().text();
-            revalidate(text, &back_text, is_return, &book, &start_err, &back_err);
+    start.update(clone!(
+        flight_type,
+        back,
+        book,
+        start_err,
+        back_err,
+        move |s| {
+            s.set_on_change(move |_, _, text| {
+                let is_return = flight_type.with(Dropdown::selected_index) == Some(RETURN);
+                let back_text = back.with(TextInput::text);
+                revalidate(text, &back_text, is_return, &book, &start_err, &back_err);
+            })
         }
-    });
+    ));
 
-    back.borrow_mut().set_on_change({
-        let flight_type = flight_type.clone();
-        let start = start.clone();
-        let book = book.clone();
-        let start_err = start_err.clone();
-        let back_err = back_err.clone();
-        move |_, _, text| {
-            let is_return = flight_type.borrow().selected_index() == Some(RETURN);
-            let start_text = start.borrow().text();
-            revalidate(&start_text, text, is_return, &book, &start_err, &back_err);
+    back.update(clone!(
+        flight_type,
+        start,
+        book,
+        start_err,
+        back_err,
+        move |b| {
+            b.set_on_change(move |_, _, text| {
+                let is_return = flight_type.with(Dropdown::selected_index) == Some(RETURN);
+                let start_text = start.with(TextInput::text);
+                revalidate(&start_text, text, is_return, &book, &start_err, &back_err);
+            })
         }
-    });
+    ));
 
     let content = Container::new(W, H)
         .add(start.clone())
@@ -181,9 +167,9 @@ fn revalidate(
     start_text: &str,
     back_text: &str,
     is_return: bool,
-    book: &Rc<RefCell<Button>>,
-    start_err: &Rc<RefCell<Label>>,
-    back_err: &Rc<RefCell<Label>>,
+    book: &Shared<Button>,
+    start_err: &Shared<Label>,
+    back_err: &Shared<Label>,
 ) {
     let start_date = parse_date(start_text);
     let back_date = parse_date(back_text);
@@ -195,10 +181,10 @@ fn revalidate(
     let out_of_order =
         matches!((is_return, start_date, back_date), (true, Some(s), Some(b)) if b < s);
 
-    book.borrow_mut()
-        .set_enabled(!start_bad && !back_bad && !out_of_order);
-    start_err.borrow_mut().set_text(invalid_text(start_bad));
-    back_err.borrow_mut().set_text(invalid_text(back_bad));
+    let valid = !start_bad && !back_bad && !out_of_order;
+    book.update(move |b| b.set_enabled(valid));
+    start_err.update(move |l| l.set_text(invalid_text(start_bad)));
+    back_err.update(move |l| l.set_text(invalid_text(back_bad)));
 }
 
 fn invalid_text(bad: bool) -> String {

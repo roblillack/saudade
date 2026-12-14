@@ -18,12 +18,12 @@
 //! [`show_error`]: Dialog::show_error
 //! [`show`]: Dialog::show
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use saudade::{
     App, Button, Column, Container, Dialog, DialogIcon, Event, EventCtx, Label, Modal, Painter,
-    Rect, Redraw, Size, Slider, Theme, Widget, WindowConfig,
+    Rect, Redraw, Shared, Size, Slider, Theme, Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
@@ -36,7 +36,7 @@ const BTN_X: i32 = 16;
 const BTN_W: i32 = W - 32;
 const BTN_H: i32 = 26;
 
-type SharedStatus = Rc<RefCell<String>>;
+type SharedStatus = Shared<String>;
 type SharedValue = Rc<Cell<i32>>;
 
 fn main() {
@@ -56,38 +56,36 @@ pub fn window() -> (WindowConfig, impl Widget) {
 /// backend renders.
 #[allow(clippy::type_complexity)]
 fn build_app() -> (
-    Rc<RefCell<Dialog>>,
-    Rc<RefCell<Dialog>>,
-    Rc<RefCell<Modal>>,
+    Shared<Dialog>,
+    Shared<Dialog>,
+    Shared<Modal>,
     SharedValue,
     SharedStatus,
     Column,
 ) {
-    let status: SharedStatus = Rc::new(RefCell::new("Pick a dialog to open.".to_string()));
+    let status: SharedStatus = shared("Pick a dialog to open.".to_string());
     let value: SharedValue = Rc::new(Cell::new(42));
     // Set by the confirm box's affirmative handler; read (and cleared) by its
     // on_dismiss to tell a confirm from a cancel.
     let confirmed = Rc::new(Cell::new(false));
 
     // One message box, reused for the four icon variants.
-    let msg = Rc::new(RefCell::new(Dialog::new()));
+    let msg = Dialog::new().shared();
 
     // A separate confirm box: its on_dismiss runs on *every* close, so it reads
     // the `confirmed` flag the affirmative handler sets to report the outcome.
-    let confirm = Rc::new(RefCell::new(Dialog::new().on_dismiss({
-        let status = status.clone();
-        let confirmed = confirmed.clone();
-        move |_| {
-            *status.borrow_mut() = if confirmed.take() {
+    let confirm = Dialog::new()
+        .on_dismiss(clone!(status, confirmed, move |_| {
+            status.set(if confirmed.take() {
                 "Confirmed — the file was deleted.".to_string()
             } else {
                 "Cancelled — nothing was deleted.".to_string()
-            };
-        }
-    })));
+            });
+        }))
+        .shared();
 
     // The custom dialog is a general-purpose Modal we fill with our own body.
-    let custom = Rc::new(RefCell::new(Modal::new()));
+    let custom = Modal::new().shared();
 
     let mut y = 70;
     let mut next_row = || {
@@ -96,73 +94,67 @@ fn build_app() -> (
         r
     };
 
-    let info = Button::new(next_row(), "Information message").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
+    let info = Button::new(next_row(), "Information message").on_click(clone!(
+        msg,
+        status,
         move |_, _| {
-            msg.borrow_mut()
-                .show_info("Information", "Your changes have been saved.");
-            *status.borrow_mut() = "Showed an information box.".to_string();
+            msg.update(|m| m.show_info("Information", "Your changes have been saved."));
+            status.set("Showed an information box.".to_string());
         }
-    });
-    let warning = Button::new(next_row(), "Warning message").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
+    ));
+    let warning =
+        Button::new(next_row(), "Warning message").on_click(clone!(msg, status, move |_, _| {
+            msg.update(|m| m.show_warning("Warning", "This may overwrite existing data."));
+            status.set("Showed a warning box.".to_string());
+        }));
+    let error =
+        Button::new(next_row(), "Error message").on_click(clone!(msg, status, move |_, _| {
+            msg.update(|m| m.show_error("Error", "The file could not be opened."));
+            status.set("Showed an error box.".to_string());
+        }));
+    let plain = Button::new(next_row(), "Plain message (no icon)").on_click(clone!(
+        msg,
+        status,
         move |_, _| {
-            msg.borrow_mut()
-                .show_warning("Warning", "This may overwrite existing data.");
-            *status.borrow_mut() = "Showed a warning box.".to_string();
+            msg.update(|m| {
+                m.show(
+                    "Notice",
+                    "A plain message with no icon decoration.",
+                    DialogIcon::None,
+                )
+            });
+            status.set("Showed a plain box.".to_string());
         }
-    });
-    let error = Button::new(next_row(), "Error message").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
-        move |_, _| {
-            msg.borrow_mut()
-                .show_error("Error", "The file could not be opened.");
-            *status.borrow_mut() = "Showed an error box.".to_string();
-        }
-    });
-    let plain = Button::new(next_row(), "Plain message (no icon)").on_click({
-        let msg = msg.clone();
-        let status = status.clone();
-        move |_, _| {
-            msg.borrow_mut().show(
-                "Notice",
-                "A plain message with no icon decoration.",
-                DialogIcon::None,
-            );
-            *status.borrow_mut() = "Showed a plain box.".to_string();
-        }
-    });
-    let confirm_btn = Button::new(next_row(), "Confirmation\u{2026}").on_click({
-        let confirm = confirm.clone();
-        let confirmed = confirmed.clone();
-        let status = status.clone();
+    ));
+    let confirm_btn = Button::new(next_row(), "Confirmation\u{2026}").on_click(clone!(
+        confirm,
+        confirmed,
+        status,
         move |_, _| {
             confirmed.set(false);
             let confirmed = confirmed.clone();
-            confirm.borrow_mut().show_confirm(
-                "Delete file?",
-                "This permanently deletes the file. This cannot be undone.",
-                "Delete",
-                move |_| confirmed.set(true),
-            );
-            *status.borrow_mut() = "Confirm or cancel the deletion\u{2026}".to_string();
+            confirm.update(move |c| {
+                c.show_confirm(
+                    "Delete file?",
+                    "This permanently deletes the file. This cannot be undone.",
+                    "Delete",
+                    move |_| confirmed.set(true),
+                )
+            });
+            status.set("Confirm or cancel the deletion\u{2026}".to_string());
         }
-    });
-    let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click({
-        let custom = custom.clone();
-        let value = value.clone();
-        let status = status.clone();
+    ));
+    let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click(clone!(
+        custom,
+        value,
+        status,
         move |_, _| {
-            custom.borrow_mut().show(
-                "Set value",
-                Size::new(CUSTOM_W, CUSTOM_H),
-                Box::new(NumberDialog::new(value.clone(), status.clone())),
-            );
+            let body = NumberDialog::new(value.clone(), status.clone());
+            custom.update(move |c| {
+                c.show("Set value", Size::new(CUSTOM_W, CUSTOM_H), Box::new(body))
+            });
         }
-    });
+    ));
 
     let buttons = Container::new(W, H)
         .add(info)
@@ -177,7 +169,7 @@ fn build_app() -> (
         status: status.clone(),
         buttons,
         rect: Rect::new(0, 0, 0, 0),
-        shown: (value.get(), status.borrow().clone()),
+        shown: (value.get(), status.get()),
         redraw: Redraw::polling(),
     };
 
@@ -257,7 +249,7 @@ impl Widget for Launcher {
         painter.text(
             self.rect.x + 16,
             self.rect.bottom() - 26,
-            &self.status.borrow(),
+            &self.status.get(),
             theme.font_size,
             theme.disabled_text,
         );
@@ -274,8 +266,8 @@ impl Widget for Launcher {
             self.shown.0 = self.value.get();
             ctx.request_paint_rect(self.value_rect());
         }
-        if *self.status.borrow() != self.shown.1 {
-            self.shown.1 = self.status.borrow().clone();
+        if self.status.with(|status| *status != self.shown.1) {
+            self.shown.1 = self.status.get();
             ctx.request_paint_rect(self.status_rect());
         }
     }
@@ -321,28 +313,21 @@ impl NumberDialog {
         // and the launcher behind it update as it moves.
         let slider = Slider::new(Self::slider_rect(local), 0, 100)
             .with_value(original)
-            .on_change({
-                let value = value.clone();
-                move |_, _, v| value.set(v)
-            });
+            .on_change(clone!(value, move |_, _, v| value.set(v)));
         let ok = Button::new(Self::ok_rect(local), "OK")
             .default(true)
-            .on_click({
-                let value = value.clone();
-                let status = status.clone();
-                move |_, cx| {
-                    *status.borrow_mut() = format!("Kept the value at {}.", value.get());
-                    cx.request_dismiss();
-                }
-            });
-        let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click({
-            let value = value.clone();
-            let status = status.clone();
+            .on_click(clone!(value, status, move |_, cx| {
+                status.set(format!("Kept the value at {}.", value.get()));
+                cx.request_dismiss();
+            }));
+        let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click(clone!(
+            value,
+            status,
             move |_, cx| {
                 revert(&value, original, &status);
                 cx.request_dismiss();
             }
-        });
+        ));
 
         let body = Container::new(CUSTOM_W, CUSTOM_H)
             .add(Label::new(
@@ -390,7 +375,7 @@ impl NumberDialog {
 /// Restore the value the dialog opened at and note it in the status line.
 fn revert(value: &SharedValue, original: i32, status: &SharedStatus) {
     value.set(original);
-    *status.borrow_mut() = format!("Reverted to {original}.");
+    status.set(format!("Reverted to {original}."));
 }
 
 impl Widget for NumberDialog {
@@ -459,12 +444,9 @@ mod tests {
     use saudade::mock::MockBackend;
     use saudade::{Key, NamedKey};
 
-    fn open_custom(custom: &Rc<RefCell<Modal>>, value: &SharedValue, status: &SharedStatus) {
-        custom.borrow_mut().show(
-            "Set value",
-            Size::new(CUSTOM_W, CUSTOM_H),
-            Box::new(NumberDialog::new(value.clone(), status.clone())),
-        );
+    fn open_custom(custom: &Shared<Modal>, value: &SharedValue, status: &SharedStatus) {
+        let body = NumberDialog::new(value.clone(), status.clone());
+        custom.update(move |c| c.show("Set value", Size::new(CUSTOM_W, CUSTOM_H), Box::new(body)));
     }
 
     fn key(named: NamedKey, down: bool) -> Event {
@@ -485,31 +467,29 @@ mod tests {
         let backend = MockBackend::new(W, H);
         backend.render(&mut root);
 
-        msg.borrow_mut().show_info("Information", "Saved.");
+        msg.update(|m| m.show_info("Information", "Saved."));
         backend.render(&mut root);
-        msg.borrow_mut().dismiss();
+        msg.update(Dialog::dismiss);
 
-        msg.borrow_mut().show_warning("Warning", "Careful.");
+        msg.update(|m| m.show_warning("Warning", "Careful."));
         backend.render(&mut root);
-        msg.borrow_mut().dismiss();
+        msg.update(Dialog::dismiss);
 
-        msg.borrow_mut().show_error("Error", "Failed.");
+        msg.update(|m| m.show_error("Error", "Failed."));
         backend.render(&mut root);
-        msg.borrow_mut().dismiss();
+        msg.update(Dialog::dismiss);
 
-        msg.borrow_mut().show("Notice", "Plain.", DialogIcon::None);
+        msg.update(|m| m.show("Notice", "Plain.", DialogIcon::None));
         backend.render(&mut root);
-        msg.borrow_mut().dismiss();
+        msg.update(Dialog::dismiss);
 
-        confirm
-            .borrow_mut()
-            .show_confirm("Delete?", "Sure?", "Delete", |_| {});
+        confirm.update(|c| c.show_confirm("Delete?", "Sure?", "Delete", |_| {}));
         backend.render(&mut root);
-        confirm.borrow_mut().dismiss();
+        confirm.update(Dialog::dismiss);
 
         open_custom(&custom, &value, &status);
         backend.render(&mut root);
-        custom.borrow_mut().dismiss();
+        custom.update(Modal::dismiss);
     }
 
     /// Escape cancels the custom dialog and reverts the live-previewed value —
@@ -525,7 +505,7 @@ mod tests {
         backend.dispatch(&mut root, &key(NamedKey::Escape, true));
 
         assert_eq!(value.get(), 42, "Escape reverts to the opening value");
-        assert!(!custom.borrow().is_open(), "Escape closes the dialog");
+        assert!(!custom.with(Modal::is_open), "Escape closes the dialog");
     }
 
     /// Enter fires the default OK button on release, which keeps the value.
@@ -541,7 +521,7 @@ mod tests {
         backend.dispatch(&mut root, &key(NamedKey::Enter, false)); // fires it
 
         assert_eq!(value.get(), 80, "OK keeps the previewed value");
-        assert!(!custom.borrow().is_open(), "OK closes the dialog");
+        assert!(!custom.with(Modal::is_open), "OK closes the dialog");
     }
     /// Runs `poke` on a tick before handing it on, as a handler changing the
     /// shared state in the middle of an event would.
@@ -583,14 +563,11 @@ mod tests {
         let step = Rc::new(Cell::new(0));
         let mut root = Poke {
             inner: root,
-            poke: Box::new({
-                let step = step.clone();
-                move || match step.get() {
-                    1 => *status.borrow_mut() = "Something else.".to_string(),
-                    2 => value.set(7),
-                    _ => {}
-                }
-            }),
+            poke: Box::new(clone!(step, move || match step.get() {
+                1 => status.set("Something else.".to_string()),
+                2 => value.set(7),
+                _ => {}
+            })),
         };
         backend.render(&mut root);
 

@@ -10,10 +10,7 @@
 //! deliberately does *not* fire `on_change`, so updating one field from the
 //! other can't trigger an infinite ping-pong.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use saudade::{App, Container, Label, Rect, TextInput, Widget, WindowConfig};
+use saudade::{App, Container, Label, Rect, TextInput, Widget, WidgetExt, WindowConfig, clone};
 
 const W: i32 = 320;
 const H: i32 = 72;
@@ -26,28 +23,26 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let celsius = Rc::new(RefCell::new(TextInput::new(Rect::new(16, 24, 70, 24))));
-    let fahrenheit = Rc::new(RefCell::new(TextInput::new(Rect::new(170, 24, 70, 24))));
+    let celsius = TextInput::new(Rect::new(16, 24, 70, 24)).shared();
+    let fahrenheit = TextInput::new(Rect::new(170, 24, 70, 24)).shared();
 
-    celsius.borrow_mut().set_on_change({
-        let fahrenheit = fahrenheit.clone();
-        move |_, _cx, text| {
+    celsius.update(clone!(fahrenheit, move |field| {
+        field.set_on_change(move |_, _cx, text| {
             if let Ok(c) = text.trim().parse::<f64>() {
-                let f = c * 9.0 / 5.0 + 32.0;
-                fahrenheit.borrow_mut().set_text(&fmt_temp(f));
+                let f = fmt_temp(c * 9.0 / 5.0 + 32.0);
+                fahrenheit.update(move |field| field.set_text(&f));
             }
-        }
-    });
+        })
+    }));
 
-    fahrenheit.borrow_mut().set_on_change({
-        let celsius = celsius.clone();
-        move |_, _cx, text| {
+    fahrenheit.update(clone!(celsius, move |field| {
+        field.set_on_change(move |_, _cx, text| {
             if let Ok(f) = text.trim().parse::<f64>() {
-                let c = (f - 32.0) * 5.0 / 9.0;
-                celsius.borrow_mut().set_text(&fmt_temp(c));
+                let c = fmt_temp((f - 32.0) * 5.0 / 9.0);
+                celsius.update(move |field| field.set_text(&c));
             }
-        }
-    });
+        })
+    }));
 
     let root = Container::new(W, H)
         .add(celsius.clone())

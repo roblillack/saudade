@@ -58,13 +58,14 @@
 //! is oversampled at 2.0x and resampled down by the compositor, and the drawn
 //! scale carries that integer scale too.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use saudade::{
     App, Button, ButtonGroup, Checkbox, Container, Dropdown, Event, EventCtx, GroupButton, Label,
     NumberInput, Painter, PopupRequest, ProgressBar, Rect, Redraw, SCROLLBAR_THICKNESS, ScrollBar,
-    Size, Slider, SvgImage, TextInput, Theme, Widget, WindowConfig, include_svg,
+    Shared, Size, Slider, SvgImage, TextInput, Theme, Widget, WidgetExt, WindowConfig, clone,
+    include_svg, shared,
 };
 
 // The page_layout example's page icons, for the button group in the panel.
@@ -253,7 +254,7 @@ fn fit_area(content: Rect) -> Rect {
 
 /// A label the root repositions on every resize, paired with the rule that
 /// gives its rect in a window `w` wide.
-type FlexLabel = (Rc<RefCell<Label>>, fn(i32) -> Rect);
+type FlexLabel = (Shared<Label>, fn(i32) -> Rect);
 
 fn main() {
     let (config, root) = window();
@@ -282,76 +283,64 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // `layout` when a resize changes the width — the same instances the
     // container routes events and paints through. So are the two checkboxes,
     // which hang off the *bottom* edge and move with the height.
-    let slider = Rc::new(RefCell::new(
-        Slider::new(slider_rect(init_w), MIN_PCT, MAX_PCT)
-            .with_step(5)
-            .on_change({
-                let factor = factor.clone();
-                move |_, _, pct| factor.set(pct as f32 / 100.0)
-            }),
-    ));
+    let slider = Slider::new(slider_rect(init_w), MIN_PCT, MAX_PCT)
+        .with_step(5)
+        .on_change(clone!(factor, move |_, _, pct| factor.set(pct as f32 / 100.0)))
+        .shared();
     let labels: Vec<FlexLabel> = vec![
         (
-            Rc::new(RefCell::new(
-                Label::new(title_rect(init_w), "Scale factor preview").with_size(13.0),
-            )),
+            Label::new(title_rect(init_w), "Scale factor preview")
+                .with_size(13.0)
+                .shared(),
             title_rect,
         ),
         (
-            Rc::new(RefCell::new(
-                Label::new(
-                    intro_rect(init_w),
-                    "Render a panel of widgets at any logical-to-physical scale — the window's\n\
+            Label::new(
+                intro_rect(init_w),
+                "Render a panel of widgets at any logical-to-physical scale — the window's\n\
                      own scale never changes. Zoom magnifies the rendered result 2x to reveal\n\
                      pixels; scale to fit holds the panel's size while the scale changes under it.",
-                )
-                .with_size(10.0),
-            )),
+            )
+            .with_size(10.0)
+            .shared(),
             intro_rect,
         ),
         (
-            Rc::new(RefCell::new(
-                Label::new(max_tick_rect(init_w), "3.5x").with_size(9.0),
-            )),
+            Label::new(max_tick_rect(init_w), "3.5x")
+                .with_size(9.0)
+                .shared(),
             max_tick_rect,
         ),
     ];
-    let presets: Vec<Rc<RefCell<Button>>> = PRESETS
+    let presets: Vec<Shared<Button>> = PRESETS
         .iter()
         .enumerate()
         .map(|(i, &(label, pct))| {
-            let button = Button::new(preset_rect(i as i32, init_w), label).on_click({
-                let slider = slider.clone();
-                let factor = factor.clone();
+            let button = Button::new(preset_rect(i as i32, init_w), label).on_click(clone!(
+                slider,
+                factor,
                 move |_, _| {
-                    slider.borrow_mut().set_value(pct);
+                    slider.update(move |s| s.set_value(pct));
                     factor.set(pct as f32 / 100.0);
                 }
-            });
-            Rc::new(RefCell::new(button))
+            ));
+            shared(button)
         })
         .collect();
 
-    let zoom_box = Rc::new(RefCell::new(
-        Checkbox::new(zoom_rect(init_h), "Zoom in 2x").on_toggle({
-            let zoom = zoom.clone();
-            move |_, _, on| zoom.set(on)
-        }),
-    ));
+    let zoom_box = Checkbox::new(zoom_rect(init_h), "Zoom in 2x")
+        .on_toggle(clone!(zoom, move |_, _, on| zoom.set(on)))
+        .shared();
     // Fitting the preview to the window takes the zoom out of play: the fit is
     // already a magnification, and it is the canvas that decides how much of
     // one. The checkbox keeps its setting while it greys out, and gets it back
     // when the fit is switched off.
-    let fit_box = Rc::new(RefCell::new(
-        Checkbox::new(fit_rect(init_h), "Scale to fit").on_toggle({
-            let fit = fit.clone();
-            let zoom_box = zoom_box.clone();
-            move |_, _, on| {
-                fit.set(on);
-                zoom_box.borrow_mut().set_enabled(!on);
-            }
-        }),
-    ));
+    let fit_box = Checkbox::new(fit_rect(init_h), "Scale to fit")
+        .on_toggle(clone!(fit, zoom_box, move |_, _, on| {
+            fit.set(on);
+            zoom_box.update(move |b| b.set_enabled(!on));
+        }))
+        .shared();
 
     let mut body = Container::new(init_w, init_h);
     for (label, _) in &labels {
@@ -412,11 +401,11 @@ struct Root {
     win: Rc<Cell<Size>>,
     // The controls that follow an edge, repositioned on every `layout`: the
     // width-spanning band at the top, and the toggles pinned to the bottom.
-    slider: Rc<RefCell<Slider>>,
+    slider: Shared<Slider>,
     labels: Vec<FlexLabel>,
-    presets: Vec<Rc<RefCell<Button>>>,
-    zoom_box: Rc<RefCell<Checkbox>>,
-    fit_box: Rc<RefCell<Checkbox>>,
+    presets: Vec<Shared<Button>>,
+    zoom_box: Shared<Checkbox>,
+    fit_box: Shared<Checkbox>,
 }
 
 impl Root {
@@ -425,11 +414,11 @@ impl Root {
         inner: Container,
         factor: Rc<Cell<f32>>,
         win: Rc<Cell<Size>>,
-        slider: Rc<RefCell<Slider>>,
+        slider: Shared<Slider>,
         labels: Vec<FlexLabel>,
-        presets: Vec<Rc<RefCell<Button>>>,
-        zoom_box: Rc<RefCell<Checkbox>>,
-        fit_box: Rc<RefCell<Checkbox>>,
+        presets: Vec<Shared<Button>>,
+        zoom_box: Shared<Checkbox>,
+        fit_box: Shared<Checkbox>,
     ) -> Self {
         let (w, h) = window_for_footprint(SAMPLE_W, SAMPLE_H);
         Self {
@@ -470,9 +459,8 @@ impl Widget for Root {
         if self.factor.get() == self.seed.get() && self.seed.get() != win_scale {
             self.seed.set(win_scale);
             self.factor.set(win_scale);
-            self.slider
-                .borrow_mut()
-                .set_value((win_scale * 100.0).round() as i32);
+            let pct = (win_scale * 100.0).round() as i32;
+            self.slider.update(move |s| s.set_value(pct));
         }
         painter.fill_rect(self.bounds, theme.background);
         self.inner.paint(painter, theme);
@@ -504,15 +492,17 @@ impl Widget for Root {
         // Reflow the controls that track an edge: the top band follows the
         // width, the toggle row the height.
         let (w, h) = (bounds.w, bounds.h);
-        self.slider.borrow_mut().set_rect(slider_rect(w));
+        self.slider.update(move |s| s.set_rect(slider_rect(w)));
         for (label, rect) in &self.labels {
-            label.borrow_mut().set_rect(rect(w));
+            let rect = rect(w);
+            label.update(move |l| l.set_rect(rect));
         }
         for (i, preset) in self.presets.iter().enumerate() {
-            preset.borrow_mut().set_rect(preset_rect(i as i32, w));
+            let rect = preset_rect(i as i32, w);
+            preset.update(move |p| p.set_rect(rect));
         }
-        self.zoom_box.borrow_mut().set_rect(zoom_rect(h));
-        self.fit_box.borrow_mut().set_rect(fit_rect(h));
+        self.zoom_box.update(move |b| b.set_rect(zoom_rect(h)));
+        self.fit_box.update(move |b| b.set_rect(fit_rect(h)));
         self.inner.layout(bounds);
     }
     fn popup_request(&self) -> Option<PopupRequest> {

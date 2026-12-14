@@ -8,12 +8,9 @@
 //! pops a confirmation dialog listing every picked item; "Cancel" pops a
 //! "Cancelled" dialog. Dismissing either dialog closes the window.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use saudade::{
     App, Button, Checkbox, Column, Container, Dialog, Label, List, ListItem, Rect, TextInput,
-    Widget, WindowConfig,
+    Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 const WINDOW_W: i32 = 280;
@@ -40,68 +37,56 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_items(items)
         .with_multi_select(true);
     list.set_selected(Some(0));
-    let list = Rc::new(RefCell::new(list));
+    let list = shared(list);
 
-    let name = Rc::new(RefCell::new(
-        TextInput::new(Rect::new(72, 168, 192, 22)).with_text("Anonymous"),
-    ));
+    let name = TextInput::new(Rect::new(72, 168, 192, 22))
+        .with_text("Anonymous")
+        .shared();
 
-    let favorite = Rc::new(RefCell::new(Checkbox::new(
-        Rect::new(16, 200, 200, 16),
-        "Add to favorites",
-    )));
+    let favorite = Checkbox::new(Rect::new(16, 200, 200, 16), "Add to favorites").shared();
 
     // The dialog is shared between OK and Cancel. Either one pops it; the
     // shared on_dismiss closes the window when the user clicks the OK
     // inside the dialog (or presses Enter / Escape).
-    let dialog = Rc::new(RefCell::new(Dialog::new().on_dismiss(|cx| cx.close())));
+    let dialog = Dialog::new().on_dismiss(|cx| cx.close()).shared();
 
     let ok = Button::new(Rect::new(96, 236, 80, 24), "OK")
         .default(true)
-        .on_click({
-            let list = list.clone();
-            let favorite = favorite.clone();
-            let name = name.clone();
-            let dialog = dialog.clone();
-            move |_, cx| {
-                let picks: Vec<String> = {
-                    let l = list.borrow();
-                    l.selected_indices()
-                        .iter()
-                        .filter_map(|&i| l.items().get(i).map(|x| x.label.clone()))
-                        .collect()
-                };
-                let starred = favorite.borrow().is_checked();
-                let who = name.borrow().text();
-                let who = if who.trim().is_empty() {
-                    "Anonymous".to_string()
+        .on_click(clone!(list, favorite, name, dialog, move |_, cx| {
+            let picks: Vec<String> = list.with(|l| {
+                l.selected_indices()
+                    .iter()
+                    .filter_map(|&i| l.items().get(i).map(|x| x.label.clone()))
+                    .collect()
+            });
+            let starred = favorite.with(Checkbox::is_checked);
+            let who = name.with(TextInput::text);
+            let who = if who.trim().is_empty() {
+                "Anonymous".to_string()
+            } else {
+                who
+            };
+            let body = if picks.is_empty() {
+                format!("{} picked nothing.", who)
+            } else {
+                let picked = picks.join("\n");
+                if starred {
+                    format!("{} picked:\n\n{}\n\nSaved to favorites.", who, picked)
                 } else {
-                    who
-                };
-                let body = if picks.is_empty() {
-                    format!("{} picked nothing.", who)
-                } else {
-                    let picked = picks.join("\n");
-                    if starred {
-                        format!("{} picked:\n\n{}\n\nSaved to favorites.", who, picked)
-                    } else {
-                        format!("{} picked:\n\n{}", who, picked)
-                    }
-                };
-                dialog.borrow_mut().show_info("Confirmed", body);
-                cx.request_paint();
-            }
-        });
+                    format!("{} picked:\n\n{}", who, picked)
+                }
+            };
+            dialog.update(move |d| d.show_info("Confirmed", body));
+            cx.request_paint();
+        }));
 
-    let cancel = Button::new(Rect::new(184, 236, 80, 24), "Cancel").on_click({
-        let dialog = dialog.clone();
+    let cancel = Button::new(Rect::new(184, 236, 80, 24), "Cancel").on_click(clone!(
+        dialog,
         move |_, cx| {
-            dialog
-                .borrow_mut()
-                .show_info("Cancelled", "No selection was saved.");
+            dialog.update(|d| d.show_info("Cancelled", "No selection was saved."));
             cx.request_paint();
         }
-    });
+    ));
 
     let content = Container::new(WINDOW_W, WINDOW_H)
         .add(Label::new(

@@ -1,0 +1,357 @@
+//! Values shared between the widget tree and the handlers that change them.
+
+use std::any::type_name;
+use std::cell::RefCell;
+use std::fmt;
+use std::rc::Rc;
+
+use crate::event::{Event, EventCtx};
+use crate::geometry::Rect;
+use crate::painter::Painter;
+use crate::theme::Theme;
+use crate::widget::{PopupRequest, Widget};
+
+/// A value shared between the widget tree and the handlers that change it: a
+/// widget one handler rewrites, or a model several of them read.
+///
+/// A `Shared` widget is a widget, so one clone goes into the tree and the
+/// others into the handlers:
+///
+/// ```
+/// # use saudade::*;
+/// let label = Label::new(Rect::new(16, 16, 120, 16), "Not yet").shared();
+/// let button = Button::new(Rect::new(16, 40, 80, 24), "Click")
+///     .on_click(clone!(label, move |_, _| label.update(|l| l.set_text("Clicked"))));
+/// let root = Container::new(160, 80).add(label).add(button);
+/// ```
+///
+/// The value is only ever reached inside a closure — [`with`](Self::with) to
+/// read it, [`update`](Self::update) to change it — so no borrow of it
+/// outlives the call that made it. A change that finds the value busy (the
+/// runtime is dispatching an event to the widget, or a handler further up is
+/// reading it) waits, and is made the moment the value is free again.
+pub struct Shared<T>(Rc<Cell<T>>);
+
+struct Cell<T> {
+    value: RefCell<T>,
+    /// Changes made while the value was busy, in the order they were made.
+    pending: RefCell<Vec<Change<T>>>,
+}
+
+type Change<T> = Box<dyn FnOnce(&mut T)>;
+
+impl<T: 'static> Shared<T> {
+    /// Share `value`. [`shared`] says the same.
+    pub fn new(value: T) -> Self {
+        Self(Rc::new(Cell {
+            value: RefCell::new(value),
+            pending: RefCell::new(Vec::new()),
+        }))
+    }
+
+    /// Read the value.
+    ///
+    /// # Panics
+    ///
+    /// If the value is being changed: a widget read from inside its own
+    /// event, or a value read from inside its own [`update`](Self::update). A
+    /// handler is handed its own widget as its first argument for that.
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        let result = {
+            let value = self.0.value.try_borrow().unwrap_or_else(|_| {
+                panic!(
+                    "a Shared<{}> was read while it was being changed; a handler \
+                     reaches its own widget through its first argument",
+                    type_name::<T>()
+                )
+            });
+            f(&value)
+        };
+        self.flush();
+        result
+    }
+
+    /// Change the value: now if it is free, or else as soon as whoever holds
+    /// it lets go. Changes are made in the order they were asked for, and
+    /// whatever `f` returns is dropped.
+    pub fn update<R>(&self, f: impl FnOnce(&mut T) -> R + 'static) {
+        self.0.pending.borrow_mut().push(Box::new(move |value| {
+            f(value);
+        }));
+        self.flush();
+    }
+
+    /// A copy of the value.
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.with(T::clone)
+    }
+
+    /// Replace the value, as [`update`](Self::update) would.
+    pub fn set(&self, value: T) {
+        self.update(move |v| *v = value);
+    }
+
+    /// Whether both handles share one value.
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Make the changes that waited, if the value is free. One of them may ask
+    /// for more, which are made in turn.
+    fn flush(&self) {
+        loop {
+            if self.0.pending.borrow().is_empty() {
+                return;
+            }
+            let Ok(mut value) = self.0.value.try_borrow_mut() else {
+                return;
+            };
+            let changes = std::mem::take(&mut *self.0.pending.borrow_mut());
+            for change in changes {
+                change(&mut value);
+            }
+        }
+    }
+
+    /// Hand the value to the runtime to change, then make the changes that
+    /// waited for it.
+    fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        let result = {
+            let mut value = self.0.value.try_borrow_mut().unwrap_or_else(|_| {
+                panic!(
+                    "a Shared<{}> was reached by the runtime while a handler was \
+                     reading or changing it",
+                    type_name::<T>()
+                )
+            });
+            f(&mut value)
+        };
+        self.flush();
+        result
+    }
+
+    /// Read the value from the runtime's side.
+    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        f(&self.0.value.borrow())
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T: Default + 'static> Default for Shared<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.value.try_borrow() {
+            Ok(value) => f.debug_tuple("Shared").field(&*value).finish(),
+            Err(_) => f.write_str("Shared(<busy>)"),
+        }
+    }
+}
+
+/// Put `value` behind a [`Shared`] handle — a model the handlers share, or a
+/// widget (for which [`WidgetExt::shared`] reads better at the end of a
+/// builder chain).
+pub fn shared<T: 'static>(value: T) -> Shared<T> {
+    Shared::new(value)
+}
+
+/// A widget shared with the handlers that change it: the tree holds one clone,
+/// a handler another, and either can reach the widget.
+///
+/// Every hook is passed on to the widget inside, which the runtime also finds
+/// through [`for_each_child`](Widget::for_each_child) — so its setters repaint
+/// just it, and [`on_update`](Widget::on_update) reaches it there. A change a
+/// handler makes to it while the runtime holds it is made right after.
+impl<W: Widget + 'static> Widget for Shared<W> {
+    fn bounds(&self) -> Rect {
+        self.read(|w| w.bounds())
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.with_mut(|w| w.paint(painter, theme));
+    }
+    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
+        self.with_mut(|w| w.paint_overlay(painter, theme));
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        self.with_mut(|w| w.event(event, ctx));
+    }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        self.with_mut(|w| f(w));
+    }
+    fn paint_bounds(&self) -> Rect {
+        self.read(|w| w.paint_bounds())
+    }
+    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        self.with_mut(|w| w.on_cancel(ctx));
+    }
+    fn captures_pointer(&self) -> bool {
+        self.read(|w| w.captures_pointer())
+    }
+    fn focusable(&self) -> bool {
+        self.read(|w| w.focusable())
+    }
+    fn set_focused(&mut self, focused: bool) {
+        self.with_mut(|w| w.set_focused(focused));
+    }
+    fn accepts_accelerators(&self) -> bool {
+        self.read(|w| w.accepts_accelerators())
+    }
+    fn layout(&mut self, bounds: Rect) {
+        self.with_mut(|w| w.layout(bounds));
+    }
+    fn popup_request(&self) -> Option<PopupRequest> {
+        self.read(|w| w.popup_request())
+    }
+    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
+        self.read(|w| w.collect_popups(out));
+    }
+    fn focus_first(&mut self) -> bool {
+        self.with_mut(|w| w.focus_first())
+    }
+    fn paints_own_background(&self) -> bool {
+        self.read(|w| w.paints_own_background())
+    }
+    fn wants_ticks(&self) -> bool {
+        self.read(|w| w.wants_ticks())
+    }
+}
+
+/// Methods every widget has, on top of [`Widget`]'s hooks.
+pub trait WidgetExt: Widget + Sized + 'static {
+    /// Put the widget behind a [`Shared`] handle, for the handlers that change
+    /// it: add one clone to the tree and move the others into the handlers.
+    fn shared(self) -> Shared<Self> {
+        shared(self)
+    }
+}
+
+impl<W: Widget + 'static> WidgetExt for W {}
+
+/// Clone each of the named handles, then evaluate the last argument — usually a
+/// `move` closure — with the clones in scope under the same names.
+///
+/// ```
+/// # use saudade::*;
+/// let count = shared(0);
+/// let label = Label::new(Rect::new(16, 16, 64, 16), "0").shared();
+/// let button = Button::new(Rect::new(16, 40, 80, 24), "Count").on_click(
+///     clone!(count, label, move |_, _| {
+///         count.update(|c| *c += 1);
+///         let text = count.get().to_string();
+///         label.update(move |l| l.set_text(text));
+///     }),
+/// );
+/// ```
+///
+/// is short for
+///
+/// ```
+/// # use saudade::*;
+/// # let count = shared(0);
+/// # let label = Label::new(Rect::new(16, 16, 64, 16), "0").shared();
+/// let button = Button::new(Rect::new(16, 40, 80, 24), "Count").on_click({
+///     let count = count.clone();
+///     let label = label.clone();
+///     move |_, _| {
+///         count.update(|c| *c += 1);
+///         let text = count.get().to_string();
+///         label.update(move |l| l.set_text(text));
+///     }
+/// });
+/// ```
+///
+/// Its arguments are plain expressions, so rustfmt formats the closure.
+#[macro_export]
+macro_rules! clone {
+    ($name:ident, $($rest:tt)+) => {{
+        let $name = $name.clone();
+        $crate::clone!($($rest)+)
+    }};
+    ($body:expr $(,)?) => {
+        $body
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock::MockBackend;
+    use crate::{Container, Label, Modifiers, MouseButton, Point, TextInput};
+
+    #[test]
+    fn a_shared_widget_is_one_widget_under_every_clone() {
+        let label = Label::new(Rect::new(0, 0, 10, 10), "a").shared();
+        let set = clone!(label, move |text: &str| {
+            let text = text.to_string();
+            label.update(move |l| l.set_text(text))
+        });
+        set("b");
+        assert_eq!(label.with(|l| l.text().to_string()), "b");
+        assert!(label.ptr_eq(&label.clone()));
+    }
+
+    #[test]
+    fn a_change_to_a_busy_value_waits_its_turn() {
+        let log = shared(Vec::new());
+        log.update(clone!(log, move |l| {
+            l.push(1);
+            // `log` is busy: this lands after the change that asked for it.
+            log.update(|l| l.push(3));
+            l.push(2);
+        }));
+        assert_eq!(log.get(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_handler_can_change_the_widget_the_runtime_is_dispatching_to() {
+        let field = TextInput::new(Rect::new(0, 0, 100, 24)).shared();
+        // Reaching the field through its own handle, rather than the handler's
+        // first argument, would have panicked with a plain `RefCell`.
+        field.update(clone!(field, move |f| {
+            f.set_on_change(move |_, _, text| {
+                let upper = text.to_uppercase();
+                field.update(move |f| f.set_text(&upper));
+            })
+        }));
+        let mut root = Container::new(100, 24).add(field.clone());
+        let mock = MockBackend::new(100, 24);
+        mock.render(&mut root);
+        mock.dispatch(
+            &mut root,
+            &Event::PointerDown {
+                pos: Point::new(10, 10),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        );
+        mock.dispatch(
+            &mut root,
+            &Event::Char {
+                ch: 'a',
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_eq!(field.with(|f| f.text()), "A");
+    }
+
+    #[test]
+    #[should_panic(expected = "read while it was being changed")]
+    fn reading_a_value_inside_its_own_change_panics_and_says_why() {
+        let value = shared(0);
+        value.update(clone!(value, move |_| {
+            value.get();
+        }));
+    }
+}
