@@ -39,6 +39,13 @@ impl Rect {
         Self::new(x, y, w, h)
     }
 
+    /// A rect `w` × `h` at the origin: the size of a widget that a
+    /// [`Row`](crate::Row) or [`Column`](crate::Column) places, which only
+    /// reads the size.
+    pub const fn sized(w: i32, h: i32) -> Self {
+        Self::new(0, 0, w, h)
+    }
+
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.x && p.x < self.x + self.w && p.y >= self.y && p.y < self.y + self.h
     }

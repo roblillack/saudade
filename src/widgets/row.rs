@@ -4,7 +4,8 @@ use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
-use crate::widgets::{TabAction, tab_action};
+use crate::widgets::flex::{self, Align, Child, SizeMode};
+use crate::widgets::{TabAction, focus, tab_action};
 
 /// Horizontal layout container — the sibling of [`Column`](crate::widgets::Column).
 ///
@@ -25,17 +26,14 @@ pub struct Row {
     redraw: Redraw,
     captured: Option<usize>,
     focused: Option<usize>,
-}
-
-struct Child {
-    widget: Box<dyn Widget>,
-    mode: SizeMode,
-}
-
-#[derive(Clone, Copy)]
-enum SizeMode {
-    Fixed(i32),
-    Fill,
+    /// Logical pixels between neighbouring children.
+    spacing: i32,
+    /// Logical pixels between the row's edges and its children.
+    padding: i32,
+    align: Align,
+    /// Laid out at least once; until then the row's bounds are its natural
+    /// size, at the origin.
+    laid_out: bool,
 }
 
 impl Row {
@@ -47,6 +45,57 @@ impl Row {
             redraw: Redraw::new(),
             captured: None,
             focused: None,
+            spacing: 0,
+            padding: 0,
+            align: Align::Stretch,
+            laid_out: false,
+        }
+    }
+
+    /// Leave `spacing` logical pixels between neighbouring children.
+    pub fn with_spacing(mut self, spacing: i32) -> Self {
+        self.spacing = spacing;
+        self.refresh_natural();
+        self
+    }
+
+    /// Leave `padding` logical pixels between the row's edges and its
+    /// children, all round.
+    pub fn with_padding(mut self, padding: i32) -> Self {
+        self.padding = padding;
+        self.refresh_natural();
+        self
+    }
+
+    /// Put each child up and down the row as `align` says: stretched to the
+    /// row's height (the default), or as tall as it was built, at the top, in
+    /// the middle or at the bottom.
+    pub fn with_align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    /// Add a child as wide as it was built — its bounds' width. With an
+    /// [`Align`] other than `Stretch` it keeps its height too.
+    // `add` is an intentional builder-style method name, not an arithmetic op.
+    #[allow(clippy::should_implement_trait)]
+    pub fn add(mut self, widget: impl Widget + 'static) -> Self {
+        self.push(widget);
+        self
+    }
+
+    pub fn push(&mut self, widget: impl Widget + 'static) {
+        let width = widget.bounds().w;
+        self.push_fixed(widget, width);
+    }
+
+    /// The size that fits every child at its own size: until the row is laid
+    /// out, its bounds, so a row nests in another row or column at that size.
+    fn refresh_natural(&mut self) {
+        if !self.laid_out {
+            let w = flex::natural_length(&self.children, |s| s.w, self.spacing, self.padding);
+            let h = flex::natural_breadth(&self.children, |s| s.h, self.padding);
+            self.bounds = Rect::new(0, 0, w, h);
         }
     }
 
@@ -78,10 +127,9 @@ impl Row {
     pub fn push_fixed(&mut self, widget: impl Widget + 'static, width: i32) {
         // Laid out again, every child may move.
         self.redraw.request();
-        self.children.push(Child {
-            widget: Box::new(widget),
-            mode: SizeMode::Fixed(width),
-        });
+        self.children
+            .push(Child::new(Box::new(widget), SizeMode::Fixed(width)));
+        self.refresh_natural();
     }
 
     /// Add a child that fills the leftover width. Multiple fill children split
@@ -94,10 +142,9 @@ impl Row {
     pub fn push_fill(&mut self, widget: impl Widget + 'static) {
         // Laid out again, every child may move.
         self.redraw.request();
-        self.children.push(Child {
-            widget: Box::new(widget),
-            mode: SizeMode::Fill,
-        });
+        self.children
+            .push(Child::new(Box::new(widget), SizeMode::Fill));
+        self.refresh_natural();
     }
 
     /// Direct keyboard focus to a specific child by index. See
@@ -166,54 +213,10 @@ impl Row {
         self.focused = new_focus;
     }
 
-    fn focusable_count(&self) -> usize {
-        self.children
-            .iter()
-            .filter(|c| c.widget.focusable())
-            .count()
-    }
-
-    fn cycle_focus(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
-        let n = self.children.len();
-        if n == 0 {
-            return false;
-        }
-        let candidates: Vec<usize> = (0..n)
-            .filter(|&i| self.children[i].widget.focusable())
-            .collect();
-        if candidates.is_empty() {
-            return false;
-        }
-        let next = next_in_cycle(&candidates, self.focused, dir);
-        if Some(next) == self.focused {
-            return false;
-        }
-        self.change_focus(Some(next), ctx);
-        true
-    }
-
     /// Index of the first focusable child after `from`, or `None` if there is
     /// none. Used to resolve a [`FocusLabel`]'s focus-next request.
     fn next_focusable_after(&self, from: usize) -> Option<usize> {
         (from + 1..self.children.len()).find(|&i| self.children[i].widget.focusable())
-    }
-}
-
-fn next_in_cycle(candidates: &[usize], current: Option<usize>, dir: i32) -> usize {
-    let n = candidates.len() as i32;
-    let cur_pos = current.and_then(|c| candidates.iter().position(|&i| i == c));
-    match cur_pos {
-        None => {
-            if dir > 0 {
-                candidates[0]
-            } else {
-                candidates[(n - 1) as usize]
-            }
-        }
-        Some(p) => {
-            let np = ((p as i32) + dir).rem_euclid(n) as usize;
-            candidates[np]
-        }
     }
 }
 
@@ -244,48 +247,14 @@ impl Widget for Row {
         }
         self.bounds = bounds;
 
-        let total_fixed: i32 = self
-            .children
-            .iter()
-            .filter_map(|c| match c.mode {
-                SizeMode::Fixed(w) => Some(w),
-                SizeMode::Fill => None,
-            })
-            .sum();
-        let fill_count = self
-            .children
-            .iter()
-            .filter(|c| matches!(c.mode, SizeMode::Fill))
-            .count() as i32;
+        self.laid_out = true;
 
-        let leftover = (bounds.w - total_fixed).max(0);
-        let fill_each = if fill_count > 0 {
-            leftover / fill_count
-        } else {
-            0
-        };
-        let fill_last_extra = if fill_count > 0 {
-            leftover - fill_each * fill_count
-        } else {
-            0
-        };
-
-        let mut x = bounds.x;
-        let mut fill_seen = 0;
-        for child in &mut self.children {
-            let w = match child.mode {
-                SizeMode::Fixed(w) => w,
-                SizeMode::Fill => {
-                    fill_seen += 1;
-                    if fill_seen == fill_count {
-                        fill_each + fill_last_extra
-                    } else {
-                        fill_each
-                    }
-                }
-            };
-            child.widget.layout(Rect::new(x, bounds.y, w, bounds.h));
-            x += w;
+        let inner = bounds.inset(self.padding);
+        let modes: Vec<SizeMode> = self.children.iter().map(|c| c.mode).collect();
+        let spans = flex::spans(&modes, inner.x, inner.w, self.spacing);
+        for (child, (x, w)) in self.children.iter_mut().zip(spans) {
+            let (y, h) = flex::across(self.align, inner.y, inner.h, child.natural.h);
+            child.widget.layout(Rect::new(x, y, w, h));
         }
     }
 
@@ -344,6 +313,7 @@ impl Widget for Row {
             if let Some(from) = focus_next_from {
                 if let Some(target) = self.next_focusable_after(from) {
                     self.change_focus(Some(target), ctx);
+                    ctx.focus_entered = true;
                 }
                 return;
             }
@@ -352,10 +322,12 @@ impl Widget for Row {
             }
 
             match tab_action(event) {
-                Some(TabAction::Cycle(dir)) if self.cycle_focus(dir, ctx) => {
+                Some(TabAction::Cycle(dir))
+                    if focus::tab(&mut self.children, &mut self.focused, dir, ctx) =>
+                {
                     return;
                 }
-                Some(TabAction::Swallow) if self.focusable_count() >= 2 => return,
+                Some(TabAction::Swallow) if focus::count(&self.children) >= 2 => return,
                 _ => {}
             }
         }
@@ -390,6 +362,8 @@ impl Widget for Row {
             ctx.focus_requested = false;
             self.change_focus(Some(idx), ctx);
         }
+        // A widget further down took the focus: this child is the way to it.
+        focus::follow(&mut self.children, &mut self.focused, idx, ctx);
         if ctx.focus_released {
             ctx.focus_released = false;
             if self.focused == Some(idx) {
@@ -406,14 +380,24 @@ impl Widget for Row {
         self.children.iter().any(|c| c.widget.focusable())
     }
 
+    fn set_focused(&mut self, focused: bool) {
+        focus::set_focused(&mut self.children, self.focused, focused);
+    }
+
     fn focus_first(&mut self) -> bool {
-        for (idx, child) in self.children.iter_mut().enumerate() {
-            if child.widget.focus_first() {
-                self.focused = Some(idx);
-                return true;
-            }
-        }
-        false
+        focus::enter(&mut self.children, &mut self.focused, 1)
+    }
+
+    fn focus_last(&mut self) -> bool {
+        focus::enter(&mut self.children, &mut self.focused, -1)
+    }
+
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        focus::step(&mut self.children, &mut self.focused, dir, ctx)
+    }
+
+    fn focus_count(&self) -> usize {
+        focus::count(&self.children)
     }
 
     fn popup_request(&self) -> Option<PopupRequest> {

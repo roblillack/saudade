@@ -751,12 +751,12 @@ Saudade ships with two top-level container styles:
   pinned to the top and a text editor below it grows with the window.
 
 Widgets opt into layout by overriding `Widget::layout(&mut self, bounds:
-Rect)`. Most box-shaped widgets do — `MenuBar`, `TextEditor`, `List`,
-`ScrollBar`, `Row`, `Button`, `Checkbox` and `Label` all store the new rect
-(and rebuild any cached geometry), so they reflow inside a `Column`/`Row` or
-any container that propagates `layout`. Widgets that don't override `layout`
-(e.g. `Bevel`, `Image`) keep the position they were given at construction —
-which is exactly what `Container`'s children want.
+Rect)`. The built-in ones do — `MenuBar`, `TextEditor`, `List`, `ScrollBar`,
+`Row`, `Button`, `Checkbox`, `Label`, `Bevel` and the rest all store the new
+rect (and rebuild any cached geometry), so they reflow inside a `Column`/`Row`
+or any container that propagates `layout`; an `Image` keeps its size and sits
+in the middle of the rect it is given. A widget of the app's own that doesn't
+override `layout` keeps the position it was given at construction.
 
 ```rust
 // A menu bar pinned to the top, an editor filling the rest. The runtime
@@ -779,6 +779,41 @@ width)` / `add_fill(widget)` API, laying children left-to-right across the
   full height, with the same capture / focus / accelerator / Tab handling.
   Unlike `Column` it carries no overlay layer — keep modal dialogs on the
   top-level container so there's a single overlay owner.
+
+Besides those, `add(widget)` gives a child the size it was built with — its
+bounds' height in a column, its width in a row — so a form needs no
+coordinates at all: build its widgets with `Rect::sized(w, h)`, which only
+says how big they are, and let rows and columns place them.
+`with_spacing(px)` leaves room between neighbours, `with_padding(px)` around
+the edges, and `with_align(Align::Center)` (or `Start` / `End`) keeps each
+child at its own height across a row — its own width across a column —
+instead of stretching it. Until it is laid out, a row or column is as big as
+its children need, so rows nest in columns and columns in rows, and a window
+can be made as big as its root:
+
+```rust
+let field = |text, input| {
+    Row::new()
+        .with_spacing(4)
+        .with_align(Align::Center)
+        .add(Label::new(Rect::sized(60, 16), text))
+        .add(input)
+};
+let root = Column::new()
+    .with_padding(12)
+    .with_spacing(8)
+    .add(field("Name:", TextInput::new(Rect::sized(120, 22))))
+    .add(field("Surname:", TextInput::new(Rect::sized(120, 22))))
+    .add(Button::new(Rect::sized(80, 26), "OK"));
+let size = root.bounds();
+App::new(WindowConfig::new("Form", size.w, size.h), root).run();
+```
+
+The keyboard focus finds its way through nested rows and columns: clicking a
+field deep inside routes the keys there, and Tab steps through every focusable
+widget in the window in order, wrapping around at the end. Where the whole
+window has just one, Tab goes to it instead — a lone `TextEditor` can still
+indent.
 
 Both `Column` and `Row` expose `focus_child(index)` to choose a non-default
 initial focus target (e.g. focus a content list instead of a leading toolbar
@@ -2038,6 +2073,9 @@ pub trait Widget {
     fn popup_request(&self) -> Option<PopupRequest> { None }
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) { /* push popup_request() */ }
     fn focus_first(&mut self) -> bool { /* focus self if focusable */ }
+    fn focus_last(&mut self) -> bool { /* as focus_first */ }
+    fn focus_next(&mut self, _dir: i32, _ctx: &mut EventCtx) -> bool { false }
+    fn focus_count(&self) -> usize { /* 1 if focusable */ }
     fn paints_own_background(&self) -> bool { false }
     fn wants_ticks(&self) -> bool { false }
 }
@@ -2102,6 +2140,12 @@ pub trait Widget {
   outermost first — a dialog, then a dropdown opened inside it.
   Containers walk their children, and `Modal` descends into its
   content, so a dropdown in a dialog gets a window of its own.
+- `focus_last`, `focus_next` and `focus_count` are how Tab gets through
+  containers nested in containers: the outermost one sees the key first and
+  asks its focused child to step on (`focus_next`), down to the innermost,
+  moving into the next child at its first focusable widget — or, going back,
+  its last (`focus_last`). The built-in containers implement them; a widget
+  that holds no others needn't.
 - `paints_own_background` says the widget covers every pixel of its
   bounds opaquely. Asked of the root widget, it lets the runtime skip
   the window's background pattern under it — on a HiDPI window the

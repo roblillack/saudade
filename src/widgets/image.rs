@@ -109,6 +109,14 @@ impl Widget for Image {
         Rect::new(self.x, self.y, self.width, self.height)
     }
 
+    /// An image keeps its size: it sits in the middle of the rect it is given.
+    fn layout(&mut self, bounds: Rect) {
+        self.set_position(
+            bounds.x + (bounds.w - self.width) / 2,
+            bounds.y + (bounds.h - self.height) / 2,
+        );
+    }
+
     fn redraw_handle(&self) -> Option<&Redraw> {
         Some(&self.redraw)
     }

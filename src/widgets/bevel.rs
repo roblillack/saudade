@@ -75,6 +75,10 @@ impl Widget for Bevel {
         Some(&self.redraw)
     }
 
+    fn layout(&mut self, bounds: Rect) {
+        self.set_rect(bounds);
+    }
+
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
         painter.track(&self.redraw, self.paint_bounds());
         match self.style {

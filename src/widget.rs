@@ -246,6 +246,35 @@ pub trait Widget {
         }
     }
 
+    /// Like [`focus_first`](Self::focus_first), but the *last* focusable widget
+    /// in this one: where Shift+Tab lands coming into it from the widget after.
+    /// Default: [`focus_first`](Self::focus_first), the same for a widget that
+    /// holds no others.
+    fn focus_last(&mut self) -> bool {
+        self.focus_first()
+    }
+
+    /// Move the keyboard focus one step on among the widgets inside this one,
+    /// forward for a positive `dir` and back for a negative one, and say
+    /// whether it could; `false` once the focus would leave it, at its last
+    /// (or first) focusable widget, and the container around it moves on.
+    ///
+    /// This is how Tab gets through containers nested in containers: the
+    /// outermost one sees the key first and asks its focused child to step on,
+    /// down to the innermost. The built-in containers implement it; a widget
+    /// that holds no others has nowhere to step. Default: `false`.
+    fn focus_next(&mut self, _dir: i32, _ctx: &mut EventCtx) -> bool {
+        false
+    }
+
+    /// How many widgets in this one take the focus, itself included: Tab moves
+    /// the focus only where there are two or more, and leaves the key to a
+    /// lone `TextEditor` otherwise. Containers add up their children's.
+    /// Default: one if [`focusable`](Self::focusable), none otherwise.
+    fn focus_count(&self) -> usize {
+        usize::from(self.focusable())
+    }
+
     /// `true` if this widget paints every pixel of its own
     /// [`bounds`](Widget::bounds) opaquely.
     ///
@@ -338,6 +367,15 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     }
     fn focus_first(&mut self) -> bool {
         self.borrow_mut().focus_first()
+    }
+    fn focus_last(&mut self) -> bool {
+        self.borrow_mut().focus_last()
+    }
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.borrow_mut().focus_next(dir, ctx)
+    }
+    fn focus_count(&self) -> usize {
+        self.borrow().focus_count()
     }
     fn paints_own_background(&self) -> bool {
         self.borrow().paints_own_background()

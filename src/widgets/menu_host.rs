@@ -131,6 +131,18 @@ impl Widget for MenuBarHost {
         self.column.focus_first()
     }
 
+    fn focus_last(&mut self) -> bool {
+        self.column.focus_last()
+    }
+
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.column.focus_next(dir, ctx)
+    }
+
+    fn focus_count(&self) -> usize {
+        self.column.focus_count()
+    }
+
     /// The bar fills its strip; whether the rest is covered is the content's
     /// to say, as long as it fills the slot it was given.
     fn paints_own_background(&self) -> bool {
