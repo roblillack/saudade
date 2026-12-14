@@ -12,7 +12,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
-- Overlay windows: `WindowConfig::overlay(Stacking::Normal)` (or
+- Overlay windows: `WindowConfig::with_overlay(Stacking::Normal)` (or
   `Stacking::Below`, `Stacking::Above`) makes the main window a borderless,
   see-through layer over the whole display, for sticky notes and desktop
   widgets. A `Normal` one stacks like any window, but can't be moved or

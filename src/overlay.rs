@@ -1,4 +1,4 @@
-//! Overlay windows (see [`WindowConfig::overlay`](crate::WindowConfig::overlay)):
+//! Overlay windows (see [`WindowConfig::with_overlay`](crate::WindowConfig::with_overlay)):
 //! what the backends that have to be told which part of a see-through window
 //! takes the pointer — Wayland and X11 — work that out from.
 //!

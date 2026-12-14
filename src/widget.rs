@@ -264,7 +264,7 @@ pub trait Widget {
     /// window's), so moving one is the compositor's business and costs no
     /// drawing, and a pane is drawn again only when what it shows changes.
     /// Elsewhere the panes are painted into the window like everything else.
-    /// An [overlay](crate::WindowConfig::overlay) with panes shows *only* its
+    /// An [overlay](crate::WindowConfig::with_overlay) with panes shows *only* its
     /// panes on Wayland — its own surface is left bare, so that changing one
     /// part of it doesn't mean drawing the whole display again — so an overlay
     /// that has any should put everything it shows into them. Default: none.
