@@ -415,6 +415,7 @@ pub(crate) fn run(app: App) {
         buttons_held: 0,
         bg: BackgroundState::from_env(),
         cursor: None,
+        rehovering: false,
         cursor_shape: Cursor::Default,
 
         popups: Vec::new(),
@@ -671,6 +672,9 @@ struct State {
     /// pointer pixels, and translated by the popup anchor when the
     /// cursor is over a popup).
     cursor: Option<Point>,
+    /// Set while [`Self::rehover`] dispatches its move — see
+    /// [`EventCtx::is_rehover`].
+    rehovering: bool,
     /// Pointer shape last requested via `wp_cursor_shape`. Tracked so an
     /// unchanged hover doesn't re-issue a `set_shape`, and reset to
     /// [`Cursor::Default`] on leave (the compositor restores its own default
@@ -1654,6 +1658,9 @@ impl State {
             self.ime.probed(answer.ime_area);
         }
         self.apply_ime();
+        if event.rehovers_after() {
+            self.rehover_under(&ctx.damage());
+        }
         ctx
     }
 
@@ -1800,6 +1807,7 @@ impl State {
         let mut ctx = EventCtx::with_fullscreen(self.fullscreen);
         ctx.modifiers = self.modifiers;
         ctx.dragging_out = self.drag_source.is_some();
+        ctx.rehover = self.rehovering;
         self.root.event(event, &mut ctx);
         self.redraw.update(&mut *self.root, &mut ctx);
         if ctx.paint_requested {
@@ -3759,17 +3767,35 @@ impl State {
     /// Dispatch a `PointerMove` where the pointer last was, though it hasn't
     /// moved, and show the cursor the widgets ask for there. Hover feedback
     /// that depends on more than the position — the modifiers, or a drag a
-    /// key has just called off — so keeps up with it.
+    /// key has just called off — so keeps up with it. See
+    /// [`EventCtx::is_rehover`].
     fn rehover(&mut self) {
-        let pos = self
-            .cursor
-            .or_else(|| self.popups.iter().find_map(|p| p.cursor));
-        let Some(pos) = pos else {
+        let Some(pos) = self.pointer() else {
             return;
         };
+        self.rehovering = true;
         let ctx = self.dispatch(Event::PointerMove { pos });
+        self.rehovering = false;
         self.apply_cursor(ctx.cursor_request, false);
         self.mark_popups_dirty();
+    }
+
+    /// [`Self::rehover`] if `damage`, what an event repainted, covers the
+    /// pointer: what lies under it may have changed without it moving — a
+    /// field a double-click opened in place of a label, say — and with it the
+    /// hover and the cursor. Whatever changed under the pointer repaints
+    /// there, so nothing else is.
+    fn rehover_under(&mut self, damage: &Damage) {
+        if self.pointer().is_some_and(|p| damage.contains(p)) {
+            self.rehover();
+        }
+    }
+
+    /// Where the pointer is, in widget-tree coordinates, over the main window
+    /// or a popup; `None` while it is over neither.
+    fn pointer(&self) -> Option<Point> {
+        self.cursor
+            .or_else(|| self.popups.iter().find_map(|p| p.cursor))
     }
 
     /// After a key: a drag shows at once what the key did to it (Escape

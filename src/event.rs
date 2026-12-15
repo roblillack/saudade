@@ -428,6 +428,18 @@ impl Event {
             Event::KeyDown { .. } | Event::KeyUp { .. } | Event::Char { .. } | Event::Ime(_)
         )
     }
+
+    /// Whether the runtime rehovers after this event where its repaint covers
+    /// the pointer — see [`EventCtx::is_rehover`]. Not after a move, which
+    /// hovers anyway (a rehover is one), nor a leave, after which there is no
+    /// pointer to hover with, nor a tick: a caret blinking under the pointer
+    /// would rehover twice a second for nothing.
+    pub(crate) fn rehovers_after(&self) -> bool {
+        !matches!(
+            self,
+            Event::PointerMove { .. } | Event::PointerLeave | Event::Tick
+        )
+    }
 }
 
 /// The shape the mouse pointer takes while it rests over a widget.
@@ -560,6 +572,8 @@ pub struct EventCtx {
     /// Set by a widget that wants the runtime to deliver at least one more
     /// [`Event::Tick`] soon — see [`Self::request_tick`].
     pub(crate) tick_requested: bool,
+    /// See [`Self::is_rehover`].
+    pub(crate) rehover: bool,
     /// The earliest moment a widget asked for an [`Event::Tick`] at — see
     /// [`Self::request_tick_at`].
     pub(crate) tick_at: Option<Instant>,
@@ -615,6 +629,7 @@ impl EventCtx {
             dragging_out: false,
             swallow_key: false,
             tick_requested: false,
+            rehover: false,
             tick_at: None,
             window_position: None,
             focus_next_requested: false,
@@ -1095,14 +1110,35 @@ impl EventCtx {
     /// it, a request made while handling a press, key, or tick is ignored.
     ///
     /// The runtime also dispatches a `PointerMove` at the pointer's last
-    /// position, without the mouse moving, when the [modifiers](Self::modifiers)
-    /// change and after each key event while a mouse button is held. A shape
-    /// that depends on them — the copy cursor of a drag with Ctrl held, or the
-    /// arrow again once Escape has called the drag off — so follows them.
+    /// position, without the mouse moving — a *rehover*, see
+    /// [`Self::is_rehover`] — when the [modifiers](Self::modifiers) change,
+    /// after each key event while a mouse button is held, and after any other
+    /// event that repaints where the pointer is. A shape that depends on them
+    /// — the copy cursor of a drag with Ctrl held, the arrow again once
+    /// Escape has called the drag off, the I-beam of a field a double-click
+    /// opened under the pointer — so follows them.
     ///
     /// The text fields request [`Cursor::Text`] this way; a widget that never
     /// calls this — a button, say — keeps the normal arrow.
     pub fn set_cursor(&mut self, cursor: Cursor) {
         self.cursor_request = Some(cursor);
+    }
+
+    /// Whether this [`Event::PointerMove`] is a rehover: the runtime's own,
+    /// where the pointer already was, so what lies under a still pointer shows
+    /// its hover and its cursor (see [`Self::set_cursor`]) after it changed.
+    ///
+    /// The runtime rehovers when the [modifiers](Self::modifiers) change,
+    /// after each key event while a mouse button is held, and after any other
+    /// event — not an [`Event::Tick`] — whose repaint covers the pointer: a
+    /// field a double-click opened in place of the label under it, say, or a
+    /// button that appeared there.
+    ///
+    /// Hover feedback follows a rehover as it follows any move. A widget that
+    /// reads moves as the user reaching for something ignores it: an open
+    /// menu, whose highlight the arrow keys move too, would otherwise hand it
+    /// back to the row under a pointer that never went there after each key.
+    pub fn is_rehover(&self) -> bool {
+        self.rehover
     }
 }

@@ -49,6 +49,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
   bare text on whatever is behind it. Each has a `set_` twin. `on_change`
   hears about every edit the user makes, and `revision()` counts every
   change to the text, `set_text` included. (#144)
+- What changes under a still pointer shows its hover and its cursor at once,
+  not only once the mouse moves — a field a double-click opened in place of
+  a label, closed again by Enter: after an event whose repaint covers the
+  pointer, the runtime dispatches a `PointerMove` where it rests, a rehover
+  `EventCtx::is_rehover` tells from a move of the user's. The open menus of
+  a `MenuBar`, `ContextMenu` and `Dropdown` ignore it, so the arrow keys'
+  highlight isn't handed back to the row under the pointer. `MockBackend`
+  rehovers too, and `DispatchOutcome::cursor` says what the pointer shows.
+  (#148)
 - `Event::WindowFocus { focused }`, broadcast to every widget when the app
   gets the keyboard or loses it to another app or window — not when it
   passes between the app's own windows, a menu, a dialog. (#145)

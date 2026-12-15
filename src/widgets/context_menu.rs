@@ -435,6 +435,13 @@ impl Widget for ContextMenu {
         let rect = self.rect;
         match event {
             Event::PointerMove { pos } => {
+                // A rehover is no reach for a row: it would hand the
+                // highlight the arrow keys moved back to the row under a
+                // pointer that never went there.
+                if ctx.is_rehover() {
+                    ctx.consume_event();
+                    return;
+                }
                 let hit = rect.and_then(|rect| self.popup().hit(rect, self.scroll, *pos));
                 if hit != self.hovered {
                     self.hovered = hit;
@@ -1082,6 +1089,24 @@ mod tests {
         assert!(fired.get());
         assert!(!pane.menu().is_open());
         assert_eq!(pane.widget().closed, 1);
+    }
+
+    #[test]
+    fn the_arrows_keep_their_highlight_under_a_still_pointer() {
+        let mut pane = pane(Rc::new(Cell::new(false)));
+        pointer(&mut pane, Point::new(20, 20), MouseButton::Right);
+        let backend = MockBackend::new(REGION.w, REGION.h);
+        // The pointer rests off the panel, where a move would clear the
+        // highlight; each key repaints all of the menu's window.
+        backend.dispatch(
+            &mut pane,
+            &Event::PointerMove {
+                pos: Point::new(5, 190),
+            },
+        );
+        let down = backend.dispatch(&mut pane, &keydown(Key::Named(NamedKey::Down)));
+        assert!(down.damage.contains(Point::new(5, 190)), "the key rehovers");
+        assert_eq!(pane.menu().hovered, Some(0));
     }
 
     #[test]

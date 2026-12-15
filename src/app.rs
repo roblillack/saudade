@@ -614,6 +614,9 @@ struct AppHandler {
 
     // Per-frame state:
     cursor: Option<Point>,
+    /// Set while [`Self::rehover`] dispatches its move — see
+    /// [`EventCtx::is_rehover`].
+    rehovering: bool,
     /// The pointer position winit last reported for the main window, kept when
     /// the pointer leaves it: winit doesn't report it again for a pointer that
     /// comes back to that very spot — see the `CursorEntered` arm in
@@ -920,6 +923,7 @@ impl AppHandler {
             scale_pin: crate::ui_scale::pinned(app.ui_scale),
             reference_dpi: crate::ui_scale::reference_dpi(),
             cursor: None,
+            rehovering: false,
             last_pointer: None,
             cursor_icon: Cursor::Default,
             buttons: PointerButtons::default(),
@@ -1842,6 +1846,7 @@ impl AppHandler {
         let mut ctx = EventCtx::with_fullscreen(self.is_fullscreen());
         ctx.modifiers = self.modifiers;
         ctx.window_position = self.window_position;
+        ctx.rehover = self.rehovering;
         ctx
     }
 
@@ -1857,6 +1862,9 @@ impl AppHandler {
             self.ime.probed(answer.ime_area);
         }
         self.apply_ime();
+        if event.rehovers_after() {
+            self.rehover_under(&ctx.damage(), event_loop);
+        }
         ctx
     }
 
@@ -1991,6 +1999,7 @@ impl AppHandler {
                     // An item may have moved the focus, as a key or a click
                     // may: opened a dialog, say.
                     self.probe_ime(event_loop);
+                    self.rehover_under(&ctx.damage(), event_loop);
                 }
             }
         }
@@ -2306,6 +2315,12 @@ impl AppHandler {
     /// main window or over one of the popups, or over neither, when there's
     /// nothing to do.
     fn rehover(&mut self, event_loop: &ActiveEventLoop) {
+        self.rehovering = true;
+        self.rehover_once(event_loop);
+        self.rehovering = false;
+    }
+
+    fn rehover_once(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(pos) = self.cursor {
             let ctx = self.dispatch(&Event::PointerMove { pos }, event_loop);
             if let Some(win) = self.main_win.clone() {
@@ -2326,6 +2341,20 @@ impl AppHandler {
             return;
         }
         self.mark_popups_dirty();
+    }
+
+    /// [`Self::rehover`] if `damage`, what an event repainted, covers the
+    /// pointer: what lies under it may have changed without it moving — a
+    /// field a double-click opened in place of a label, say — and with it the
+    /// hover and the cursor. Whatever changed under the pointer repaints
+    /// there, so nothing else is.
+    fn rehover_under(&mut self, damage: &Damage, event_loop: &ActiveEventLoop) {
+        let pointer = self
+            .cursor
+            .or_else(|| self.popups.iter().find_map(|p| p.cursor));
+        if pointer.is_some_and(|p| damage.contains(p)) {
+            self.rehover(event_loop);
+        }
     }
 
     /// Hand a key to the widget tree. `from` is the window it arrived at: its
