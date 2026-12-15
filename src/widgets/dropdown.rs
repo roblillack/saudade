@@ -690,7 +690,10 @@ impl Widget for Dropdown {
                     self.repaint_since(&before, ctx);
                 }
             }
-            Event::PointerMove { pos } if self.open => {
+            // A rehover is no reach for a row: it would hand the highlight
+            // the arrow keys moved back to the row under a pointer that never
+            // went there.
+            Event::PointerMove { pos } if self.open && !ctx.is_rehover() => {
                 // Track the hover only while the cursor is actually over a
                 // row; sliding off into the field area keeps the last
                 // highlight rather than clearing it.
@@ -838,6 +841,22 @@ mod tests {
         backend.dispatch(&mut d, &key(NamedKey::Home));
         assert_eq!(d.highlighted, Some(0));
         assert_eq!(d.scroll_top(), 0);
+    }
+
+    #[test]
+    fn the_arrows_keep_their_highlight_under_a_still_pointer() {
+        let mut d = dropdown_with(5);
+        d.set_focused(true);
+        d.open();
+        let backend = MockBackend::new(200, 200);
+        let rows = d.popup_rows_rect();
+        let on_row_1 = Point::new(rows.x + 4, rows.y + ITEM_HEIGHT + ITEM_HEIGHT / 2);
+        backend.dispatch(&mut d, &Event::PointerMove { pos: on_row_1 });
+        assert_eq!(d.highlighted, Some(1));
+        // The key repaints the row under the pointer, which rehovers there.
+        let down = backend.dispatch(&mut d, &key(NamedKey::Down));
+        assert!(down.damage.contains(on_row_1));
+        assert_eq!(d.highlighted, Some(2));
     }
 
     #[test]

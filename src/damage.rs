@@ -10,7 +10,7 @@
 //! [`EventCtx::request_paint`](crate::EventCtx::request_paint), which says
 //! nothing about where, repaints the whole window as it always did.
 
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 
 /// How many separate rectangles a [`Damage`] keeps before it merges the two
 /// closest. A handful covers what one frame usually changes (a caret, the
@@ -84,6 +84,11 @@ impl Damage {
     /// Whether any of the damage lies over `rect`.
     pub fn intersects(&self, rect: Rect) -> bool {
         self.full || self.rects().iter().any(|r| r.intersects(rect))
+    }
+
+    /// Whether the damage covers `point`.
+    pub fn contains(&self, point: Point) -> bool {
+        self.full || self.rects().iter().any(|r| r.contains(point))
     }
 
     /// Repaint the whole window.

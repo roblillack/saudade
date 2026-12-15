@@ -590,9 +590,10 @@ impl Widget for MenuBar {
         // answers the re-entry with a move to the spot the pointer rests on.
         // Taken for a hover, that slid a menu opened with Alt+F over to the
         // label the pointer happened to rest on (Help, say), and dropped the
-        // first item's highlight.
+        // first item's highlight. Nor is a rehover, the runtime's own move to
+        // where the pointer is, though the bar may not have seen it get there.
         if let Some(pos) = event.position() {
-            let stayed = self.last_pointer.replace(pos) == Some(pos);
+            let stayed = self.last_pointer.replace(pos) == Some(pos) || ctx.is_rehover();
             if stayed && matches!(event, Event::PointerMove { .. }) {
                 return;
             }
@@ -1338,6 +1339,30 @@ mod tests {
         // Actually moving the pointer over Help still slides the menu there.
         bar.event(&pointer_move(19, 10), &mut EventCtx::new());
         assert_eq!(bar.open, Some(1));
+    }
+
+    #[test]
+    fn a_rehover_slides_no_menu_the_keyboard_opened() {
+        // The pointer rests over Help, but on its way there it never crossed
+        // the bar: the bar hasn't seen it.
+        let mut bar = painted_file_help_bar();
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        bar.event(
+            &Event::KeyDown {
+                key: Key::Char('f'),
+                modifiers: alt,
+            },
+            &mut EventCtx::new(),
+        );
+        // File opening repaints under the pointer, so the runtime rehovers.
+        let mut ctx = EventCtx::new();
+        ctx.rehover = true;
+        bar.event(&pointer_move(18, 10), &mut ctx);
+        assert_eq!(bar.open, Some(0), "File stays open");
+        assert_eq!(bar.hovered_item, Some(0), "with the keyboard highlight");
     }
 
     #[test]

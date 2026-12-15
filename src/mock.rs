@@ -39,7 +39,7 @@
 use crate::background::{BackgroundPattern, BackgroundState};
 use crate::chrome::{self, WindowChrome};
 use crate::damage::Damage;
-use crate::event::{DropAction, Event, EventCtx, Modifiers};
+use crate::event::{Cursor, DropAction, Event, EventCtx, Modifiers};
 use crate::font::{Font, FontSet};
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::ime::ImeTracker;
@@ -79,6 +79,10 @@ pub struct MockBackend {
     /// Whether a drag the window started is going on — see
     /// [`Self::set_dragging_out`].
     dragging_out: std::cell::Cell<bool>,
+    /// Where the last [`Event::PointerMove`] handed to [`Self::dispatch`] put
+    /// the pointer, until an [`Event::PointerLeave`]: where the mock rehovers,
+    /// as the live runtime does — see [`EventCtx::is_rehover`].
+    pointer: std::cell::Cell<Option<Point>>,
     /// The title a widget last gave the window with
     /// [`EventCtx::set_window_title`] — see [`Self::window_title`].
     title: std::cell::RefCell<Option<String>>,
@@ -130,6 +134,7 @@ impl MockBackend {
             fullscreen: std::cell::Cell::new(false),
             modifiers: std::cell::Cell::new(Modifiers::default()),
             dragging_out: std::cell::Cell::new(false),
+            pointer: std::cell::Cell::new(None),
             title: std::cell::RefCell::new(None),
             ime: std::cell::RefCell::new(ImeTracker::default()),
             check_damage: crate::damage::checking(),
@@ -315,6 +320,12 @@ impl MockBackend {
     /// platform's, so a later [`Ime::Preedit`](crate::Ime::Preedit) a probe
     /// sends repeats it.
     ///
+    /// The pointer is where the last [`Event::PointerMove`] dispatched here
+    /// put it, until an [`Event::PointerLeave`]. An event other than those
+    /// and [`Event::Tick`] whose repaint covers it is followed by a rehover,
+    /// as live: a `PointerMove` there (see [`EventCtx::is_rehover`]), whose
+    /// repaint and cursor the [`DispatchOutcome`] includes.
+    ///
     /// With [`Self::with_damage_check`] on, panics if the repaint the event
     /// asked for misses something it changed.
     pub fn dispatch(&self, root: &mut dyn Widget, event: &Event) -> DispatchOutcome {
@@ -370,12 +381,48 @@ impl MockBackend {
     }
 
     fn dispatch_unchecked(&self, root: &mut dyn Widget, event: &Event) -> DispatchOutcome {
+        match event {
+            Event::PointerMove { pos } => self.pointer.set(Some(*pos)),
+            Event::PointerLeave => self.pointer.set(None),
+            _ => {}
+        }
+        let mut outcome = self.dispatch_settled(root, event, false);
+        if event.rehovers_after()
+            && let Some(pos) = self.pointer.get()
+            && outcome.damage.contains(pos)
+        {
+            let rehover = self.dispatch_settled(root, &Event::PointerMove { pos }, true);
+            outcome.paint_requested |= rehover.paint_requested;
+            outcome.damage.merge(&rehover.damage);
+            outcome.close_requested |= rehover.close_requested;
+            outcome.fullscreen_request = rehover.fullscreen_request.or(outcome.fullscreen_request);
+            outcome.tick_at = match (outcome.tick_at, rehover.tick_at) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            outcome.cursor = rehover.cursor;
+            outcome.ime_area = rehover.ime_area;
+        }
+        outcome
+    }
+
+    /// Dispatch `event`, a rehover's move if `rehover`, and settle the input
+    /// method after it.
+    fn dispatch_settled(
+        &self,
+        root: &mut dyn Widget,
+        event: &Event,
+        rehover: bool,
+    ) -> DispatchOutcome {
         self.ime.borrow_mut().observe(event);
-        let ctx = self.dispatch_once(root, event);
+        let ctx = self.dispatch_once(root, event, rehover);
         let probe = self.ime.borrow_mut().settle(event, ctx.ime_area);
         let mut outcome = self.outcome(&ctx);
+        if matches!(event, Event::PointerMove { .. }) {
+            outcome.cursor = Some(ctx.cursor_request.unwrap_or_default());
+        }
         if let Some(probe) = probe {
-            let answer = self.dispatch_once(root, &probe);
+            let answer = self.dispatch_once(root, &probe, false);
             outcome.paint_requested |= answer.paint_requested;
             outcome.damage.merge(&answer.damage);
             self.ime.borrow_mut().probed(answer.ime_area);
@@ -401,7 +448,7 @@ impl MockBackend {
     /// [`Ime::Preedit`](crate::Ime::Preedit), an empty one when there is none.
     pub fn probe_ime(&self, root: &mut dyn Widget) -> DispatchOutcome {
         let probe = self.ime.borrow().probe();
-        let ctx = self.dispatch_once(root, &probe);
+        let ctx = self.dispatch_once(root, &probe, false);
         self.ime.borrow_mut().probed(ctx.ime_area);
         self.turn_ime_off_unwanted();
         self.outcome(&ctx)
@@ -415,10 +462,11 @@ impl MockBackend {
         self.ime.borrow().wanted()
     }
 
-    fn dispatch_once(&self, root: &mut dyn Widget, event: &Event) -> EventCtx {
+    fn dispatch_once(&self, root: &mut dyn Widget, event: &Event, rehover: bool) -> EventCtx {
         let mut ctx = EventCtx::with_fullscreen(self.fullscreen.get());
         ctx.modifiers = self.modifiers.get();
         ctx.dragging_out = self.dragging_out.get();
+        ctx.rehover = rehover;
         root.event(event, &mut ctx);
         self.redraw.update(root, &mut ctx);
         if let Some(fullscreen) = ctx.fullscreen_request {
@@ -438,7 +486,7 @@ impl MockBackend {
             fullscreen_request: ctx.fullscreen_request,
             accepted_drop: ctx.accepted_drop,
             tick_at: ctx.tick_at,
-            rehover_requested: ctx.rehover_requested,
+            cursor: None,
             ime_area: self.ime_area(),
         }
     }
@@ -910,10 +958,13 @@ pub struct DispatchOutcome {
     /// `None` when the live runtime would have it turned off: no widget that
     /// takes text has the focus. The same as [`MockBackend::ime_area`] then.
     pub ime_area: Option<Rect>,
-    /// A widget called [`EventCtx::request_rehover`]: the live runtime would
-    /// dispatch a [`PointerMove`](crate::Event::PointerMove) where the pointer
-    /// is next, which a test dispatches itself.
-    pub rehover_requested: bool,
+    /// The pointer shape the live runtime would show once the dispatch is
+    /// over, if it sets one: what the widgets asked for with
+    /// [`EventCtx::set_cursor`] while handling a
+    /// [`PointerMove`](crate::Event::PointerMove), or the rehover after
+    /// another event, and [`Cursor::Default`] when none did. `None` when it
+    /// keeps the shape it had.
+    pub cursor: Option<Cursor>,
 }
 
 /// Result of [`MockBackend::render`]. Holds a physical-pixel ARGB32
@@ -996,6 +1047,95 @@ mod tests {
     use super::*;
     use crate::Container;
     use crate::background::PATTERN_COLORS;
+
+    /// A label that a double-click turns into a field, and Enter back: the
+    /// I-beam over it only while it is one.
+    struct Editable {
+        rect: Rect,
+        editing: bool,
+        rehovers: usize,
+    }
+
+    impl Widget for Editable {
+        fn bounds(&self) -> Rect {
+            self.rect
+        }
+        fn paint(&mut self, _: &mut Painter, _: &Theme) {}
+        fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+            match event {
+                Event::PointerMove { pos } => {
+                    self.rehovers += usize::from(ctx.is_rehover());
+                    if self.editing && self.rect.contains(*pos) {
+                        ctx.set_cursor(Cursor::Text);
+                    }
+                }
+                Event::PointerDown { .. } if !self.editing => {
+                    self.editing = true;
+                    ctx.request_paint_rect(self.rect);
+                }
+                Event::KeyDown { .. } if self.editing => {
+                    self.editing = false;
+                    ctx.request_paint_rect(self.rect);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn what_changes_under_a_still_pointer_shows_its_cursor() {
+        let backend = MockBackend::new(100, 60);
+        let mut label = Editable {
+            rect: Rect::new(10, 10, 60, 20),
+            editing: false,
+            rehovers: 0,
+        };
+        let on = Point::new(20, 15);
+        let press = Event::PointerDown {
+            pos: on,
+            button: crate::MouseButton::Left,
+            modifiers: Modifiers::default(),
+        };
+        let enter = Event::KeyDown {
+            key: crate::Key::Named(crate::NamedKey::Enter),
+            modifiers: Modifiers::default(),
+        };
+
+        let moved = backend.dispatch(&mut label, &Event::PointerMove { pos: on });
+        assert_eq!(moved.cursor, Some(Cursor::Default));
+        assert_eq!(label.rehovers, 0, "a move of the pointer is no rehover");
+
+        let opened = backend.dispatch(&mut label, &press);
+        assert_eq!(
+            opened.cursor,
+            Some(Cursor::Text),
+            "the field shows its I-beam at once"
+        );
+        assert_eq!(label.rehovers, 1);
+
+        let closed = backend.dispatch(&mut label, &enter);
+        assert_eq!(
+            closed.cursor,
+            Some(Cursor::Default),
+            "and the label its arrow"
+        );
+
+        // Away from the label its repaint leaves the pointer be.
+        backend.dispatch(
+            &mut label,
+            &Event::PointerMove {
+                pos: Point::new(90, 50),
+            },
+        );
+        assert_eq!(backend.dispatch(&mut label, &press).cursor, None);
+        assert_eq!(label.rehovers, 2);
+
+        // Nor is there a pointer to rehover with once it has left.
+        backend.dispatch(&mut label, &Event::PointerMove { pos: on });
+        backend.dispatch(&mut label, &Event::PointerLeave);
+        assert_eq!(backend.dispatch(&mut label, &enter).cursor, None);
+        assert_eq!(label.rehovers, 2);
+    }
 
     /// A regular (resizable / fixed) framed window paints the window background
     /// pattern behind its content, exactly like the live main surface; a dialog
