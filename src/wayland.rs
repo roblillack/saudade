@@ -97,9 +97,11 @@ use crate::ime::ImeTracker;
 use crate::mime_drop::{self, Reading, URI_LIST};
 use crate::painter::Painter;
 use crate::redraw::WindowRedraw;
+use crate::shared::Shared;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
 use crate::widget::{Pane, PopupKind, PopupRequest, Widget};
+use crate::widgets::{Dialog, show_requested};
 
 /// Icon sizes handed to the compositor before it has said which it wants —
 /// the ladder a desktop icon theme ships, from a title bar's 16 up to the
@@ -116,6 +118,7 @@ const DEFAULT_ICON_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128];
 const UI_EPSILON: f32 = 1e-4;
 
 pub(crate) fn run(app: App) {
+    let dialog = app.dialog();
     let (window_cfg, mut themes, root, app_scale, waker, repaint_after_handlers) = app.into_parts();
 
     let conn = Connection::connect_to_env().expect("saudade: Wayland connect failed");
@@ -355,6 +358,7 @@ pub(crate) fn run(app: App) {
         min_size: window_cfg.min_size,
         sent_hints: None,
         root,
+        dialog,
         themes,
         font,
         serif_font,
@@ -505,6 +509,10 @@ struct State {
     /// sent again only when they change.
     sent_hints: Option<SizeHints>,
     root: Box<dyn Widget>,
+    /// The app's own message box, which the root holds: what shows a box a
+    /// handler asked for outside an event dispatched through the root — see
+    /// [`DialogHost`](crate::widgets::DialogHost).
+    dialog: Option<Shared<Dialog>>,
     /// The light and dark themes, and which one the desktop's appearance —
     /// or `SAUDADE_THEME` — currently calls for.
     themes: Themes,
@@ -1802,6 +1810,11 @@ impl State {
         ctx.dragging_out = self.drag_source.is_some();
         self.root.event(event, &mut ctx);
         self.redraw.update(&mut *self.root, &mut ctx);
+        // A box asked for from an `on_update`: it didn't go through the root,
+        // which shows the others.
+        if let Some(dialog) = &self.dialog {
+            show_requested(dialog, &mut ctx);
+        }
         if ctx.paint_requested {
             self.needs_redraw = true;
             self.mark_popups_dirty();

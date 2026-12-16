@@ -98,10 +98,16 @@ pub enum DialogIcon {
 /// [`Modal`]: it hosts a body that draws an icon, the message, and a single OK
 /// button. The message is word-wrapped to the box's classic width (see
 /// [`Painter::wrap_text`]), and the box grows in height to fit it, so it takes
-/// no line breaks of its own — a `\n` is for starting a new paragraph. The
-/// application owns it (e.g., via `Rc<RefCell<Dialog>>`) as an overlay and
-/// calls `show_warning` / `show_info` / `show_error` to display it; OK, Enter,
-/// Space, Escape, or the window's close button all dismiss it.
+/// no line breaks of its own — a `\n` is for starting a new paragraph. OK,
+/// Enter, Space, Escape, or the window's close button all dismiss it.
+///
+/// A handler that only has something to say needs no `Dialog` of its own:
+/// [`EventCtx::show_info`] and its siblings show the box in the one
+/// [`App`](crate::App) keeps over the root widget. An app that wants more — an
+/// [`on_dismiss`](Dialog::on_dismiss) handler, a [size](Dialog::with_size) of
+/// its own — owns one as an overlay (a [`Shared<Dialog>`](crate::Shared) added
+/// with [`Column::add_overlay`](crate::Column::add_overlay)) and calls
+/// `show_warning` / `show_info` / `show_error` to display it.
 ///
 /// As with any [`Modal`], the dialog opens in a real top-level window
 /// (transient to the main window, with server-side decorations), so no
@@ -122,21 +128,71 @@ pub struct Dialog {
     /// to its message each time it's shown.
     size: Option<Size>,
     /// The box last asked for, until a paint has measured and opened it.
-    pending: Option<Pending>,
+    pending: Option<DialogRequest>,
     /// Showing a box repaints the whole window through it, for the paint
     /// that measures and opens it.
     redraw: Redraw,
 }
 
 /// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, waiting for
-/// a painter to measure its message with.
-struct Pending {
+/// a painter to measure its message with — or one a handler asked for with
+/// [`EventCtx::show_info`] and its siblings, on its way to the app's own
+/// dialog (see [`DialogHost`](crate::widgets::DialogHost)).
+pub(crate) struct DialogRequest {
     title: String,
     icon: DialogIcon,
     message: String,
     /// A confirm box's affirmative button: its label and what it runs. `None`
     /// for a message box, which has just OK.
     confirm: Option<(String, ConfirmHandler)>,
+}
+
+impl DialogRequest {
+    /// A message box with just OK.
+    pub(crate) fn message(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        icon: DialogIcon,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            icon,
+            message: message.into(),
+            confirm: None,
+        }
+    }
+
+    /// A confirmation box: `affirm`, which runs `on_confirm`, and Cancel.
+    pub(crate) fn confirm(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        affirm: impl Into<String>,
+        on_confirm: impl FnMut(&mut EventCtx) + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            icon: DialogIcon::Warning,
+            message: message.into(),
+            confirm: Some((affirm.into(), Box::new(on_confirm))),
+        }
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub(crate) fn message_text(&self) -> &str {
+        &self.message
+    }
+
+    pub(crate) fn icon(&self) -> DialogIcon {
+        self.icon
+    }
+
+    /// The affirmative button's label, for a confirmation box.
+    pub(crate) fn affirm(&self) -> Option<&str> {
+        self.confirm.as_ref().map(|(label, _)| label.as_str())
+    }
 }
 
 impl Dialog {
@@ -164,13 +220,7 @@ impl Dialog {
     }
 
     pub fn show(&mut self, title: impl Into<String>, message: impl Into<String>, icon: DialogIcon) {
-        self.pending = Some(Pending {
-            title: title.into(),
-            icon,
-            message: message.into(),
-            confirm: None,
-        });
-        self.redraw.request_full();
+        self.show_request(DialogRequest::message(title, message, icon));
     }
 
     pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) {
@@ -197,12 +247,12 @@ impl Dialog {
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) {
-        self.pending = Some(Pending {
-            title: title.into(),
-            icon: DialogIcon::Warning,
-            message: message.into(),
-            confirm: Some((affirm.into(), Box::new(on_confirm))),
-        });
+        self.show_request(DialogRequest::confirm(title, message, affirm, on_confirm));
+    }
+
+    /// Show the box `request` describes, in place of any shown before.
+    pub(crate) fn show_request(&mut self, request: DialogRequest) {
+        self.pending = Some(request);
         self.redraw.request_full();
     }
 
@@ -218,7 +268,7 @@ impl Dialog {
     /// Open the box last asked for, if any, now that there is a painter to
     /// measure its message with.
     fn open_pending(&mut self, painter: &Painter, theme: &Theme) {
-        let Some(Pending {
+        let Some(DialogRequest {
             title,
             icon,
             message,

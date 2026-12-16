@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
 use crate::geometry::{Point, Rect, Size};
+use crate::widgets::{DialogIcon, DialogRequest};
 
 /// How many document lines one mouse-wheel detent (notch) scrolls. Matches the
 /// modern desktop default of three lines per notch. The platform backends
@@ -595,6 +596,10 @@ pub struct EventCtx {
     /// Where the caret of a widget that takes text input sits, set when it
     /// calls [`Self::set_ime_area`] — what keeps the input method enabled.
     pub(crate) ime_area: Option<Rect>,
+    /// The message box a handler asked for with [`Self::show_info`] and its
+    /// siblings, for the app's own [`Dialog`](crate::Dialog) to show once the
+    /// dispatch is over.
+    pub(crate) dialog_request: Option<DialogRequest>,
 }
 
 impl EventCtx {
@@ -624,6 +629,7 @@ impl EventCtx {
             modifiers: Modifiers::default(),
             title_request: None,
             ime_area: None,
+            dialog_request: None,
         }
     }
 
@@ -880,6 +886,77 @@ impl EventCtx {
     /// event to its content.
     pub fn is_dismiss_requested(&self) -> bool {
         self.dismiss_requested
+    }
+
+    /// Show a message box with an info icon, `message` and an OK button,
+    /// once the current event is handled — from any handler, with no
+    /// [`Dialog`](crate::Dialog) of the app's own:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let book = Button::fit("Book").on_click(|_, cx| {
+    ///     cx.show_info("Flight booked", "You have booked a one-way flight.");
+    /// });
+    /// ```
+    ///
+    /// The box is the app's own [`Dialog`](crate::Dialog), which
+    /// [`App`](crate::App) keeps over the root widget: a window of its own,
+    /// modal to the app's, which OK, Enter, Space, Escape and its close button
+    /// close. A box asked for while another is up takes its place, and of two
+    /// asked for in one event the second is shown.
+    ///
+    /// Under [`MockBackend`](crate::mock::MockBackend), which has no app to
+    /// keep a dialog, the box is noted rather than shown — see
+    /// [`MockBackend::take_dialog`](crate::mock::MockBackend::take_dialog).
+    pub fn show_info(&mut self, title: impl Into<String>, message: impl Into<String>) {
+        self.show_dialog(title, message, DialogIcon::Info);
+    }
+
+    /// [`Self::show_info`] with a warning icon.
+    pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) {
+        self.show_dialog(title, message, DialogIcon::Warning);
+    }
+
+    /// [`Self::show_info`] with an error icon.
+    pub fn show_error(&mut self, title: impl Into<String>, message: impl Into<String>) {
+        self.show_dialog(title, message, DialogIcon::Error);
+    }
+
+    /// [`Self::show_info`] with the icon `icon` — or none, with
+    /// [`DialogIcon::None`].
+    pub fn show_dialog(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        icon: DialogIcon,
+    ) {
+        self.dialog_request = Some(DialogRequest::message(title, message, icon));
+    }
+
+    /// Ask before doing something consequential: a box with `message`, a
+    /// warning icon, a button labeled `affirm` that runs `on_confirm`, and
+    /// Cancel — the box [`Dialog::show_confirm`](crate::Dialog::show_confirm)
+    /// shows, shown as [`Self::show_info`] shows its own.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let delete = Button::fit("Delete").on_click(|_, cx| {
+    ///     cx.show_confirm("Delete", "Delete the selected file?", "Delete", |cx| {
+    ///         cx.show_info("Deleted", "The file is gone.");
+    ///     });
+    /// });
+    /// ```
+    ///
+    /// Cancel, Enter, Escape and the close button close the box without
+    /// running `on_confirm`.
+    pub fn show_confirm(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        affirm: impl Into<String>,
+        on_confirm: impl FnMut(&mut EventCtx) + 'static,
+    ) {
+        self.dialog_request = Some(DialogRequest::confirm(title, message, affirm, on_confirm));
     }
 
     /// Ask the runtime to resize the window to `width × height` *logical*

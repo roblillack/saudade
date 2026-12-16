@@ -12,6 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Message boxes from any handler: `EventCtx::show_info`, `show_warning`,
+  `show_error`, `show_dialog` and `show_confirm` show a box in a `Dialog` the
+  `App` keeps over the root widget, so an app no longer needs a
+  `Shared<Dialog>` overlay of its own to tell the user something. It works
+  from menu items too, the macOS menu bar's included. `MockBackend`, which
+  has no app around its tree, notes the box instead:
+  `MockBackend::take_dialog` returns what it says, as a `ShownDialog`. The
+  `notepad` and `flight_booker` examples show their boxes this way.
 - Overlay windows: `WindowConfig::with_overlay(Stacking::Normal)` (or
   `Stacking::Below`, `Stacking::Above`) makes the main window a borderless,
   see-through layer over the whole display, for sticky notes and desktop

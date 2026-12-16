@@ -2133,10 +2133,28 @@ its diameter slider in a `Modal` too.
 ### `Dialog`
 
 The ready-made message box, built on `Modal`: an icon, the message, and an
-OK button, in a window with the title given. It is owned the same way — an
-`Shared<Dialog>`, a clone of which is added with
-`Column::add_overlay` — and one `Dialog` can show any
-number of messages in turn.
+OK button, in a window with the title given.
+
+Most apps never make one. Any handler can show a box through its
+`EventCtx`, and the `App` shows it in a `Dialog` of its own, kept over the
+root widget:
+
+```rust
+let save = Button::fit("Save").on_click(|_, cx| {
+    cx.show_info("Information", "Your changes have been saved.");
+});
+// Also: cx.show_warning, cx.show_error, cx.show_dialog(title, message, icon),
+// and cx.show_confirm(title, message, affirm, on_confirm).
+```
+
+A box asked for while another is up takes its place. `MockBackend`, which
+has no app around the tree it is handed, notes the box rather than showing
+it: `MockBackend::take_dialog` tells a test what it says.
+
+An app that wants more — an `on_dismiss` handler, a size of its own — owns a
+`Dialog` the way it owns a `Modal`: a `Shared<Dialog>`, a clone of which is
+added with `Column::add_overlay`. One `Dialog` can show any number of
+messages in turn.
 
 ```rust
 let dialog = Dialog::new().shared();
@@ -2157,9 +2175,9 @@ opens then. OK, Enter, Space, Escape, and the window's close button all
 dismiss it, and `on_dismiss` runs whichever it was: the `picker` example
 closes its main window from there.
 
-`show_confirm` asks before something consequential: a warning icon, the
-message, and two buttons — Cancel, and one labeled as you choose, which
-runs the handler.
+`show_confirm` — on a `Dialog`, or on the `EventCtx` — asks before
+something consequential: a warning icon, the message, and two buttons —
+Cancel, and one labeled as you choose, which runs the handler.
 
 ```rust
 dialog.update(|d| {

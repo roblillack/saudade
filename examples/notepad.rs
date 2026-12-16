@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use saudade::{
-    Accel, App, Column, Dialog, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
-    MenuRole, NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
+    Accel, App, Column, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem, MenuRole,
+    NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
     include_svg, shared,
 };
 
@@ -45,11 +45,6 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
     let editor = shared(editor);
     // Shared because Open / Save As retarget it at runtime.
     let path = shared(initial_path);
-
-    // Shared dialog for "not implemented yet" warnings and the About box.
-    // Menu callbacks update it to show; the OK button inside the dialog calls
-    // `dismiss` itself.
-    let dialog = Dialog::new().shared();
 
     // The Open / Save As file picker, shared so both menu items drive the same
     // overlay. Notepad edits plain text, so it offers a *.txt filter plus a
@@ -111,8 +106,8 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                 }))
                 .with_accel(Accel::primary('s').shift()),
                 MenuItem::separator(),
-                MenuItem::action("Page Set&up...", warn(&dialog, "Page Setup", UNIMPL)),
-                MenuItem::action("&Print...", warn(&dialog, "Print", UNIMPL))
+                MenuItem::action("Page Set&up...", warn("Page Setup", UNIMPL)),
+                MenuItem::action("&Print...", warn("Print", UNIMPL))
                     .with_accel(Accel::primary('p')),
                 MenuItem::separator(),
                 // On a Mac this is "Quit Notepad" (⌘Q) in the application
@@ -153,12 +148,12 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                 }))
                 .with_accel(Accel::primary('v')),
                 MenuItem::separator(),
-                MenuItem::action("&Find...", warn(&dialog, "Find", UNIMPL))
+                MenuItem::action("&Find...", warn("Find", UNIMPL))
                     .with_accel(Accel::primary('f')),
-                MenuItem::action("Find &Next", warn(&dialog, "Find Next", UNIMPL))
+                MenuItem::action("Find &Next", warn("Find Next", UNIMPL))
                     .with_accel(Accel::new(NamedKey::F3)),
-                MenuItem::action("&Replace...", warn(&dialog, "Replace", UNIMPL)),
-                MenuItem::action("&Go To...", warn(&dialog, "Go To Line", UNIMPL)),
+                MenuItem::action("&Replace...", warn("Replace", UNIMPL)),
+                MenuItem::action("&Go To...", warn("Go To Line", UNIMPL)),
                 MenuItem::separator(),
                 MenuItem::action("Select &All", clone!(editor, move |cx| {
                     editor.update(TextEditor::select_all);
@@ -170,8 +165,8 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         .add_menu(Menu::new(
             "F&ormat",
             vec![
-                MenuItem::action("&Word Wrap", warn(&dialog, "Word Wrap", UNIMPL)),
-                MenuItem::action("&Font...", warn(&dialog, "Font", UNIMPL)),
+                MenuItem::action("&Word Wrap", warn("Word Wrap", UNIMPL)),
+                MenuItem::action("&Font...", warn("Font", UNIMPL)),
             ],
         ))
         .add_menu(Menu::new(
@@ -179,15 +174,12 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
             // On a Mac this is "About Notepad", first in the application
             // menu — which leaves Help empty, so there is no Help menu there.
             vec![
-                MenuItem::action("&About Notepad", clone!(dialog, move |cx| {
-                    dialog.update(|d| {
-                        d.show_info(
-                            "About Notepad",
-                            "notepad\n\nA saudade demonstration.\n\nBuilt on saudade — a minimal Win 3.1-styled GUI toolkit in Rust.",
-                        )
-                    });
-                    cx.request_paint();
-                }))
+                MenuItem::action("&About Notepad", |cx| {
+                    cx.show_info(
+                        "About Notepad",
+                        "notepad\n\nA saudade demonstration.\n\nBuilt on saudade — a minimal Win 3.1-styled GUI toolkit in Rust.",
+                    )
+                })
                 .with_role(MenuRole::About),
             ],
         ))
@@ -195,14 +187,15 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         // Without it a Mac shows the executable's name, `notepad`.
         .with_app_name("Notepad");
 
-    // The editor flexes to fill the window; the dialogs float on top as
-    // overlays (no layout slot). The menu bar isn't part of it: `main` hands
+    // The editor flexes to fill the window; the file dialog floats on top as
+    // an overlay (no layout slot). The About box and the warnings need none:
+    // the menu items show them with `cx.show_info` / `cx.show_warning`, in the
+    // dialog the `App` keeps over the window. The menu bar isn't part of it: `main` hands
     // it to the `App`, which on every platform but macOS puts it across the
     // top of the window, above this. The runtime auto-focuses the editor on
     // startup.
     let root = Column::new()
         .add_fill(editor.clone())
-        .add_overlay(dialog.clone())
         .add_overlay(file_dialog.clone());
 
     (
@@ -234,18 +227,9 @@ fn open_dialog_at(file_dialog: &Shared<FileDialog>, path: &Shared<PathBuf>) {
     }
 }
 
-/// Shorthand: turn `(dialog, title, body)` into a menu callback that pops
-/// the warning dialog with that title and body.
-fn warn(
-    dialog: &Shared<Dialog>,
-    title: &'static str,
-    body: &'static str,
-) -> impl FnMut(&mut EventCtx) + 'static {
-    let dialog = dialog.clone();
-    move |cx| {
-        dialog.update(move |d| d.show_warning(title, body));
-        cx.request_paint();
-    }
+/// Shorthand: a menu callback that shows a warning with `title` and `body`.
+fn warn(title: &'static str, body: &'static str) -> impl FnMut(&mut EventCtx) + 'static {
+    move |cx| cx.show_warning(title, body)
 }
 
 const UNIMPL: &str =

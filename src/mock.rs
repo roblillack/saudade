@@ -47,6 +47,7 @@ use crate::painter::Painter;
 use crate::redraw::WindowRedraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widgets::DialogIcon;
 
 /// Offscreen renderer used by snapshot tests.
 pub struct MockBackend {
@@ -94,6 +95,9 @@ pub struct MockBackend {
     /// Where the widgets' [`Redraw`](crate::Redraw) handles take their
     /// requests, as on a live window.
     redraw: WindowRedraw,
+    /// The message box a handler last asked for with
+    /// [`EventCtx::show_info`] and its siblings — see [`Self::take_dialog`].
+    dialog: std::cell::RefCell<Option<ShownDialog>>,
 }
 
 /// Which backdrop the content pass fills behind the widget tree, mirroring the
@@ -135,6 +139,7 @@ impl MockBackend {
             check_damage: crate::damage::checking(),
             rendered: std::cell::Cell::new(false),
             redraw: WindowRedraw::new(false),
+            dialog: std::cell::RefCell::new(None),
         }
     }
 
@@ -205,6 +210,35 @@ impl MockBackend {
     /// [`Self::dispatch`], or `None` if none has.
     pub fn window_title(&self) -> Option<String> {
         self.title.borrow().clone()
+    }
+
+    /// The message box a widget last asked for with
+    /// [`EventCtx::show_info`] and its siblings, while handling an event from
+    /// [`Self::dispatch`] — `None` if none has since the last call, which
+    /// forgets it.
+    ///
+    /// An [`App`](crate::App) shows such a box in a dialog of its own, kept
+    /// over the root widget. A tree handed to the mock has no app around it,
+    /// so the box is noted here instead, for a test to check what it says:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # use saudade::mock::MockBackend;
+    /// let mut root = Container::new(100, 40).add(
+    ///     Button::new(Rect::new(8, 8, 80, 24), "Book")
+    ///         .on_click(|_, cx| cx.show_info("Booked", "Have a nice flight.")),
+    /// );
+    /// let backend = MockBackend::new(100, 40);
+    /// backend.render(&mut root);
+    /// let (pos, button, modifiers) = (Point::new(40, 20), MouseButton::Left, Modifiers::default());
+    /// backend.dispatch(&mut root, &Event::PointerDown { pos, button, modifiers });
+    /// backend.dispatch(&mut root, &Event::PointerUp { pos, button, modifiers });
+    /// let shown = backend.take_dialog().expect("Book shows a box");
+    /// assert_eq!(shown.message, "Have a nice flight.");
+    /// assert_eq!(backend.take_dialog(), None);
+    /// ```
+    pub fn take_dialog(&self) -> Option<ShownDialog> {
+        self.dialog.borrow_mut().take()
     }
 
     /// Pretend the window sits on a display whose usable area is `area`, in the
@@ -421,6 +455,14 @@ impl MockBackend {
         ctx.dragging_out = self.dragging_out.get();
         root.event(event, &mut ctx);
         self.redraw.update(root, &mut ctx);
+        if let Some(request) = ctx.dialog_request.take() {
+            *self.dialog.borrow_mut() = Some(ShownDialog {
+                title: request.title().to_string(),
+                message: request.message_text().to_string(),
+                icon: request.icon(),
+                affirm: request.affirm().map(str::to_string),
+            });
+        }
         if let Some(fullscreen) = ctx.fullscreen_request {
             self.fullscreen.set(fullscreen);
         }
@@ -880,6 +922,19 @@ fn origin_centered(logical: Size, scale: f32, physical: Size) -> (i32, i32) {
     let ox = ((physical.w - content_w) / 2).max(0);
     let oy = ((physical.h - content_h) / 2).max(0);
     (ox, oy)
+}
+
+/// A message box a widget asked for with [`EventCtx::show_info`] and its
+/// siblings, as [`MockBackend::take_dialog`] reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownDialog {
+    pub title: String,
+    pub message: String,
+    pub icon: DialogIcon,
+    /// The affirmative button's label, for a box asked for with
+    /// [`EventCtx::show_confirm`]; `None` for a message box, which has just
+    /// OK.
+    pub affirm: Option<String>,
 }
 
 /// Flags a widget can set on its `EventCtx` after handling an event,
