@@ -234,7 +234,7 @@ impl Modal {
 
     /// The dialog's rectangle in root coordinates, falling back to a freshly
     /// computed centered position when no origin has been frozen yet.
-    fn rect(&self) -> Rect {
+    pub(crate) fn rect(&self) -> Rect {
         let origin = self.frozen_origin.unwrap_or_else(|| self.centered());
         self.rect_at(origin)
     }

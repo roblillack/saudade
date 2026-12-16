@@ -1378,7 +1378,7 @@ impl State {
         if self
             .dialogs
             .as_ref()
-            .is_some_and(|d| d.borrow_mut().update())
+            .is_some_and(|d| d.borrow_mut().update(None))
         {
             self.needs_redraw = true;
             self.mark_popups_dirty();

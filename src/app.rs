@@ -1881,7 +1881,7 @@ impl AppHandler {
         let changed = self
             .dialogs
             .as_ref()
-            .is_some_and(|dialogs| dialogs.borrow_mut().update());
+            .is_some_and(|dialogs| dialogs.borrow_mut().update(None));
         if changed {
             self.needs_redraw = true;
             self.mark_popups_dirty();

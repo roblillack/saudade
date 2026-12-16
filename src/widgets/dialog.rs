@@ -294,6 +294,11 @@ impl Dialog {
         self.modal.is_open()
     }
 
+    /// Where the box's window is, in the root widget's coordinates.
+    pub(crate) fn rect(&self) -> Rect {
+        self.modal.rect()
+    }
+
     /// Cancel the box as Escape would — see [`Modal`].
     pub(crate) fn cancel(&mut self, ctx: &mut EventCtx) {
         self.modal.cancel(ctx);

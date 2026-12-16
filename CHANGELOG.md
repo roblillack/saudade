@@ -22,7 +22,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   opens it. Each hands back a `DialogHandle` with `on_dismiss`, `on_cancel`,
   `with_size`, `with_button` (more actions on a confirmation: Save / Don't
   Save / Cancel), `is_open` and `close`. A dialog opened from a dialog is
-  stacked on it; a box asked for while another is on top waits its turn;
+  that dialog's own — over it, centered on it, and cancelled when it closes,
+  as an overlay in its content was; a box asked for while another is on top
+  waits its turn;
   ticks and other events that aren't input reach the root and every dialog;
   closing the window cancels the dialogs top-down. `MockBackend` keeps the
   same stack over the tree it is handed and lists it with

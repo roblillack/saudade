@@ -995,9 +995,11 @@ impl EventCtx {
     /// take back what it changed. [`DialogHandle::on_dismiss`] runs however it
     /// closed, [`DialogHandle::on_cancel`] when it was cancelled.
     ///
-    /// It opens over whatever dialogs are open, the one whose handler asked
-    /// for it included: a dialog opened from a dialog is stacked on it, and
-    /// the one beneath gets the input back when it closes. What the content
+    /// A dialog opened from a dialog — its content's handler asked for it —
+    /// is that dialog's own, as an overlay in its content would be: it opens
+    /// over it, centered on it, and is cancelled when it closes, and the one
+    /// beneath gets the input back when it closes itself. One the app's root
+    /// asks for is the root's. What the content
     /// changes reaches the rest of the app the way any handler's changes do,
     /// through the [`Shared`](crate::Shared) values its handlers captured.
     /// The widget that opened it doesn't see the event that closes it — the

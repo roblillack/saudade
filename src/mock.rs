@@ -473,7 +473,7 @@ impl MockBackend {
         self.redraw.update(root, &mut ctx);
         // A dialog asked for from an `on_update`, or by code that isn't a
         // handler: what the live runtime opens before it waits again.
-        if self.dialogs.borrow_mut().update() {
+        if self.dialogs.borrow_mut().update(Some(&mut ctx)) {
             ctx.request_paint();
         }
         if let Some(fullscreen) = ctx.fullscreen_request {
@@ -536,7 +536,7 @@ impl MockBackend {
         self.fit(root);
         // What was asked for outside a dispatch — by a test, at startup — is
         // open by the time the live runtime paints.
-        self.dialogs.borrow_mut().update();
+        self.dialogs.borrow_mut().update(None);
         root.layout(Rect::new(0, 0, logical_w, logical_h));
         // A whole frame shows everything as it is now: whatever the widgets'
         // repaint handles asked for is in it, as in the live runtime's first.

@@ -14,16 +14,21 @@
 //! }
 //! ```
 //!
-//! Whatever is asked for is opened in the stack of dialogs the
+//! Whatever is asked for is opened among the dialogs the
 //! [`App`](crate::App) keeps over its root widget — at the end of the event
 //! being handled, or, asked for anywhere else, before the app next waits for
 //! one — and [`MockBackend`](crate::mock::MockBackend) keeps over the tree it
 //! is handed. Each is a window of its own, modal to the windows beneath it:
 //!
-//! * A dialog opens over whatever dialogs are open, and only the one on top
-//!   takes input. Events that aren't input — [`Event::Tick`], the window
-//!   coming to the front — reach the windows beneath, and the app's root, as
-//!   well.
+//! * A dialog asked for while an event is handled in another dialog — by a
+//!   button in it, a timer in it — is that dialog's own, as an overlay in its
+//!   content would be: it opens over it, centered on it, and closes with it.
+//!   Preferences that close take the Add… form they opened along, cancelling
+//!   it. What the app's root, or code outside any event, asks for is the
+//!   root's, and opens over everything open.
+//! * Only the dialog on top takes input. Events that aren't input —
+//!   [`Event::Tick`], the window coming to the front — reach the windows
+//!   beneath, and the app's root, as well.
 //! * A message or confirmation box asked for while another is on top waits
 //!   its turn, and opens once that one is closed: boxes asked for one after
 //!   another show in that order.
@@ -53,7 +58,11 @@ use crate::widgets::{DialogIcon, FileDialog, MessageRequest, ModalRequest};
 thread_local! {
     /// What has been asked for and not yet taken by a stack: see
     /// [`take_queued`].
-    static QUEUE: RefCell<VecDeque<DialogHandle>> = const { RefCell::new(VecDeque::new()) };
+    static QUEUE: RefCell<VecDeque<Queued>> = const { RefCell::new(VecDeque::new()) };
+    /// The dialog an event is being handled in, and the dialogs it is open
+    /// over, root first: whose a dialog asked for now is — see
+    /// [`with_opener`].
+    static OPENER: RefCell<Vec<DialogHandle>> = const { RefCell::new(Vec::new()) };
     /// Whether a [`DialogHandle::close`] is waiting for a stack to act on it.
     static CLOSING: Cell<bool> = const { Cell::new(false) };
 }
@@ -96,6 +105,23 @@ enum Phase {
     Closed,
 }
 
+/// A dialog asked for, and the dialogs that were handling the event it was
+/// asked for in, root first: the one it belongs to is the last of them still
+/// open. Empty for one the app's root, or code outside an event, asked for.
+pub(crate) struct Queued {
+    pub(crate) handle: DialogHandle,
+    pub(crate) openers: Vec<DialogHandle>,
+}
+
+/// Run `f` as code of the dialog at the end of `path` — the dialogs from the
+/// root down to it — so what it asks for is that dialog's own.
+pub(crate) fn with_opener<R>(path: Vec<DialogHandle>, f: impl FnOnce() -> R) -> R {
+    let before = OPENER.replace(path);
+    let result = f();
+    OPENER.set(before);
+    result
+}
+
 /// What a [`DialogHandle`] opens.
 pub(crate) enum Request {
     /// A message or confirmation box.
@@ -117,7 +143,13 @@ impl DialogHandle {
             request: RefCell::new(Some(request)),
             close_requested: Cell::new(false),
         }));
-        QUEUE.with_borrow_mut(|queue| queue.push_back(handle.clone()));
+        let openers = OPENER.with_borrow(Vec::clone);
+        QUEUE.with_borrow_mut(|queue| {
+            queue.push_back(Queued {
+                handle: handle.clone(),
+                openers,
+            })
+        });
         handle
     }
 
@@ -190,8 +222,9 @@ impl DialogHandle {
     }
 
     /// Close the dialog from outside, without running its handlers — as
-    /// [`Modal::dismiss`](crate::Modal::dismiss) does. One that hasn't opened
-    /// yet never does.
+    /// [`Modal::dismiss`](crate::Modal::dismiss) does — and the dialogs it
+    /// opened along with it, without theirs. One that hasn't opened yet never
+    /// does.
     pub fn close(&self) {
         match self.0.phase.get() {
             Phase::Waiting => {
@@ -252,7 +285,7 @@ impl fmt::Debug for DialogHandle {
 
 /// What has been asked for since the last call, in order, and whether a
 /// dialog is to be closed from outside: for the stack to act on.
-pub(crate) fn take_queued() -> (Vec<DialogHandle>, bool) {
+pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
     let queued = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
     (queued, CLOSING.replace(false))
 }

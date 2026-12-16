@@ -2117,11 +2117,14 @@ How the stack behaves:
 
 - What a handler asks for opens at the end of the event it handles; what
   other code asks for, before the app next waits for an event.
-- A dialog opens over whatever is open, the dialog whose handler asked for
-  it included — a form that opens a picker, a preferences dialog whose Add
-  button opens a form — and only the dialog on top takes input. Events that
-  aren't input — ticks, the window coming to the front — reach the root and
-  every dialog, so timers and background polling go on.
+- The dialogs form a tree, as overlays nested in each other's content did.
+  A dialog asked for while an event is handled in another — a preferences
+  dialog whose Add button opens a form, a form that opens a picker — is
+  that dialog's own: it opens over it, centered on it, and is cancelled
+  when it closes. What the root, or code outside any event, asks for is the
+  root's. Only the dialog on top takes input; events that aren't input —
+  ticks, the window coming to the front — reach the root and every dialog,
+  so timers and background polling go on.
 - A message or confirmation box asked for while another is on top waits
   its turn: a handler that reports three problems shows them in order.
 - Closing the app's window cancels the dialogs top-down before the root's
@@ -2132,7 +2135,8 @@ How the stack behaves:
 
 `MockBackend` keeps the same stack over the tree it is handed: the top
 dialog takes the events a test dispatches, and `MockBackend::dialogs` lists
-what is open — the title, and for a box its message, icon and buttons.
+what is open — the title, the dialog it was opened from, and for a box its
+message, icon and buttons.
 
 Dialogs an app owns as overlays (below) still work, but shouldn't be opened
 while a dialog of the stack is up: the stack's dialog takes the input, and
