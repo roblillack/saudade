@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use saudade::mock::MockBackend;
 use saudade::{
-    Column, Dialog, Event, Key, Modal, Modifiers, NamedKey, PopupKind, Rect, Size, Widget,
+    Color, Column, Dialog, Event, FontSet, Key, Modal, Modifiers, NamedKey, Painter, PopupKind,
+    PopupRequest, Rect, Size, Theme, Widget,
 };
 
 const PARENT: Rect = Rect::new(0, 0, 400, 320);
@@ -66,5 +67,75 @@ fn escape_closes_only_the_dialog_on_top() {
     assert!(
         !outer.borrow().is_open(),
         "a second Escape closes that one too"
+    );
+}
+
+/// Fills whatever it is laid out at with one color.
+struct Fill(Color, Rect);
+
+impl Widget for Fill {
+    fn bounds(&self) -> Rect {
+        self.1
+    }
+    fn layout(&mut self, bounds: Rect) {
+        self.1 = bounds;
+    }
+    fn paint(&mut self, painter: &mut Painter, _theme: &Theme) {
+        painter.fill_rect(self.1, self.0);
+    }
+}
+
+#[test]
+fn a_dialog_over_one_of_its_size_paints_only_its_own_window() {
+    // The inner dialog is centered in the outer one's client area, which is
+    // as big as it is: both windows are at the same place.
+    let inner = Rc::new(RefCell::new(Modal::new()));
+    let body = Column::new().add_overlay(inner.clone());
+    let outer = Rc::new(RefCell::new(Modal::new()));
+    let mut root = Column::new().add_overlay(outer.clone());
+    root.layout(PARENT);
+    outer
+        .borrow_mut()
+        .show_sized("Outer", Size::new(200, 100), body);
+    root.layout(PARENT);
+    let red = Color::rgb(255, 0, 0);
+    inner.borrow_mut().show_sized(
+        "Inner",
+        Size::new(200, 100),
+        Fill(red, Rect::new(0, 0, 0, 0)),
+    );
+    root.layout(PARENT);
+
+    let mut popups = Vec::new();
+    root.collect_popups(&mut popups);
+    let [outer_req, inner_req] = popups.as_slice() else {
+        panic!("two dialog windows, got {popups:?}");
+    };
+    assert_eq!(outer_req.rect, inner_req.rect);
+
+    let theme = Theme::default();
+    let pass = |req: &PopupRequest, root: &mut Column| {
+        let mut pixels = vec![0u32; (PARENT.w * PARENT.h) as usize];
+        let painter = Painter::with_popup_anchor(
+            &mut pixels,
+            PARENT.w,
+            PARENT.h,
+            1.0,
+            0,
+            0,
+            FontSet::default(),
+            Some(req.rect),
+        );
+        let mut painter = painter.with_popup_id(req.id);
+        root.paint_overlay(&mut painter, &theme);
+        pixels
+    };
+    assert!(
+        !pass(outer_req, &mut root).contains(&red.0),
+        "the outer window shows none of the inner one's body"
+    );
+    assert!(
+        pass(inner_req, &mut root).contains(&red.0),
+        "the inner window shows its body"
     );
 }

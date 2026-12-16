@@ -688,6 +688,7 @@ impl MockBackend {
                 self.fonts(),
                 Some(req.rect),
             )
+            .with_popup_id(req.id)
             .with_screen(self.screen)
             .with_display_dpi(self.display_dpi);
             painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
@@ -805,6 +806,7 @@ impl MockBackend {
                 self.fonts(),
                 Some(req.rect),
             )
+            .with_popup_id(req.id)
             .with_screen(self.screen)
             .with_display_dpi(self.display_dpi);
             painter.fill(self.theme.background);

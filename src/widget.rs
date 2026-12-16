@@ -25,6 +25,31 @@ pub enum PopupKind {
     Dialog,
 }
 
+/// Which popup a [`PopupRequest`] is: what the runtime keeps a popup's window
+/// open by from one event to the next, and what tells a widget, in the popup
+/// pass, that the [`Painter`] is painting its window
+/// ([`Painter::popup_id`]).
+///
+/// A widget that opens a popup takes a fresh one with [`PopupId::new`] — each
+/// time it opens, for a window that is a new one each time, as a dialog's is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PopupId(u64);
+
+impl PopupId {
+    /// An id no other popup has.
+    pub fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        PopupId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Default for PopupId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A widget asks the runtime to host its popup in a separate top-level
 /// window. The runtime polls `Widget::popup_request` after each event and
 /// matches the request against any existing popup window — opening,
@@ -43,6 +68,10 @@ pub struct PopupRequest {
     /// compositor / WM can label the toplevel; `None` for
     /// [`PopupKind::Popup`], which has no decorations to label.
     pub title: Option<String>,
+    /// Which popup this is. The runtime keeps a popup's window for as long
+    /// as it is asked for with the same id, and paints it with a painter
+    /// whose [`popup_id`](Painter::popup_id) is this.
+    pub id: PopupId,
 }
 
 /// A part of the window a widget asks to have shown on a surface of its own,

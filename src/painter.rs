@@ -429,6 +429,8 @@ pub struct Painter<'a> {
     /// stacked (e.g. a dropdown opened inside a dialog), only into the one
     /// whose anchor matches their own [`Widget::popup_request`].
     popup_anchor: Option<Rect>,
+    /// Which popup's window this pass paints — see [`Self::popup_id`].
+    popup_id: Option<crate::widget::PopupId>,
     /// Physical-pixel clip rectangle. When set, all draws are restricted to
     /// pixels inside this rect. The runtime uses this to keep the popup
     /// pass from leaking widget content past the popup's footprint.
@@ -463,8 +465,9 @@ impl<'a> Painter<'a> {
     /// popup top-level window whose
     /// [`PopupRequest::rect`](crate::PopupRequest::rect) is `anchor`.
     /// `None` means the main window pass (equivalent to [`Painter::new`]).
-    /// Widgets compare `anchor` against their own popup request in
-    /// `paint_overlay` so that, when several popups are stacked, the
+    /// A runtime painting a popup's window also says which popup it is, with
+    /// [`with_popup_id`](Self::with_popup_id): that is what widgets compare
+    /// in `paint_overlay`, so that, when several popups are stacked, the
     /// dropdown / menu / dialog body is drawn only into the surface that
     /// actually hosts it.
     #[allow(clippy::too_many_arguments)]
@@ -488,6 +491,7 @@ impl<'a> Painter<'a> {
             origin_y,
             fonts,
             popup_anchor,
+            popup_id: None,
             clip: None,
             screen: None,
             display_dpi: None,
@@ -542,6 +546,21 @@ impl<'a> Painter<'a> {
     /// — only then should they draw their popup body.
     pub fn popup_anchor(&self) -> Option<Rect> {
         self.popup_anchor
+    }
+
+    /// Paint the window of the popup `id` — see [`Self::popup_id`].
+    pub fn with_popup_id(mut self, id: crate::widget::PopupId) -> Self {
+        self.popup_id = Some(id);
+        self
+    }
+
+    /// Which popup's window this pass paints: the
+    /// [`id`](crate::PopupRequest::id) of the request the window was opened
+    /// for, or `None` in the main window's pass. A widget with a popup paints
+    /// its body in the pass whose id is its own, and nowhere else — several
+    /// popups can be open at once, and the same size, at the same place.
+    pub fn popup_id(&self) -> Option<crate::widget::PopupId> {
+        self.popup_id
     }
 
     /// The part of the display a window may occupy, in the *root widget's*
