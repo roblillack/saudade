@@ -99,7 +99,7 @@ use crate::painter::Painter;
 use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
-use crate::widget::{Pane, PopupKind, PopupRequest, Widget};
+use crate::widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
 use crate::widgets::DialogsHandle;
 
 /// Icon sizes handed to the compositor before it has said which it wants —
@@ -889,6 +889,9 @@ struct PopupState {
     viewport: Option<WpViewport>,
     pool: SlotPool,
     anchor: Rect,
+    /// Which popup the surface is for: what it is kept by, and what its
+    /// painter tells the widgets — see [`PopupRequest::id`].
+    id: PopupId,
     /// Popup surface dimensions, in the compositor's units — the popup's
     /// `anchor` is the same rectangle in saudade pixels. Buffer is
     /// `surface_w * scale` × `surface_h * scale` physical pixels.
@@ -2830,6 +2833,7 @@ impl State {
         // The anchor is in the root widget's saudade pixels, so it reaches
         // buffer pixels through the same `paint_scale` the painter draws with.
         let anchor = p.anchor;
+        let popup_id = p.id;
         let origin_x = content_x - (anchor.x as f32 * paint_scale).round() as i32;
         let origin_y = content_y - (anchor.y as f32 * paint_scale).round() as i32;
         let clip_w = (anchor.w as f32 * paint_scale).round() as i32;
@@ -2863,6 +2867,7 @@ impl State {
                 fonts,
                 Some(anchor),
             )
+            .with_popup_id(popup_id)
             .with_display_dpi(display_dpi);
             painter.set_system_scale(system_scale);
             let theme = self.themes.current();
@@ -2920,7 +2925,9 @@ impl State {
             .popups
             .iter()
             .zip(requests.iter())
-            .take_while(|(p, req)| p.anchor == req.rect && p.surface.kind() == req.kind)
+            .take_while(|(p, req)| {
+                p.id == req.id && p.anchor == req.rect && p.surface.kind() == req.kind
+            })
             .count();
         self.popups.truncate(keep);
 
@@ -3079,6 +3086,7 @@ impl State {
             viewport,
             pool,
             anchor,
+            id: request.id,
             surface_w: surf_w,
             surface_h: surf_h,
             configured: false,

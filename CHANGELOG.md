@@ -215,6 +215,16 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- **Breaking:** `PopupRequest` has an `id`, a `PopupId`, which says which
+  popup it is. The runtime keeps a popup's window by it, and paints it with a
+  `Painter` whose `popup_id` is that id, which is what a widget with a popup
+  checks in its `paint_overlay` — rather than comparing the painter's anchor
+  rectangle with its own. A widget that builds its own `PopupRequest` takes a
+  `PopupId::new()` and keeps it while the popup is open. Two popups of one
+  size at one place — a dialog opened over one as big as it — each paint into
+  their own window now; before, both bodies went into both. A `Modal` takes a
+  fresh id each time it opens, so a dialog that takes the place of another of
+  its size gets a window of its own, titled anew.
 - A `Dialog` measures its message as it is shown, and asks for its window at
   once, rather than at the next paint; until then it took no keys.
 - A `Modal` bigger than the window it opens over is put at that window's

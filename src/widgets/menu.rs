@@ -4,7 +4,7 @@ use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
-use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widget::{PopupId, PopupKind, PopupRequest, Widget};
 use crate::widgets::menu_popup::{self, ITEM_HEIGHT, MenuPopup, SEPARATOR_HEIGHT};
 use crate::widgets::mnemonic::{draw_label_with_mnemonic, parse_label};
 
@@ -246,6 +246,8 @@ struct Cache {
 /// e.g. for snapshot tests that must not drift between hosts.
 pub struct MenuBar {
     rect: Rect,
+    /// Which popup the open menu is.
+    popup_id: PopupId,
     menus: Vec<Menu>,
     scheme: ModifierScheme,
     open: Option<usize>,
@@ -279,6 +281,7 @@ impl MenuBar {
     pub fn new(rect: Rect) -> Self {
         Self {
             rect,
+            popup_id: PopupId::new(),
             menus: Vec::new(),
             scheme: ModifierScheme::native(),
             open: None,
@@ -575,7 +578,7 @@ impl Widget for MenuBar {
         };
         // The cache is populated now; the anchor check has to come after so
         // popup_request can report a rect.
-        if painter.popup_anchor() != self.popup_request().map(|r| r.rect) {
+        if painter.popup_id() != self.popup_request().map(|r| r.id) {
             return;
         }
 
@@ -789,6 +792,7 @@ impl Widget for MenuBar {
             rect: menu_popup::with_shadow(popup),
             kind: PopupKind::Popup,
             title: None,
+            id: self.popup_id,
         })
     }
 }
