@@ -152,6 +152,26 @@ impl Modal {
         self.redraw.request_full();
     }
 
+    /// Open the dialog `request` describes, with its dismiss handler, if it
+    /// has one, in place of this one's.
+    pub(crate) fn open_request(&mut self, request: ModalRequest) {
+        let ModalRequest {
+            title,
+            content,
+            size,
+            on_dismiss,
+        } = request;
+        if let Some(handler) = on_dismiss {
+            self.on_dismiss = Some(handler);
+        }
+        self.open_with(title, size, content);
+    }
+
+    /// The title the dialog was opened with.
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+
     /// Close the dialog without running `on_dismiss`. Use this for a
     /// programmatic close; the usual route is content calling
     /// [`EventCtx::request_dismiss`] (which *does* fire `on_dismiss`).
@@ -347,5 +367,59 @@ impl Widget for Modal {
 
     fn wants_ticks(&self) -> bool {
         self.open && self.content.as_ref().is_some_and(|c| c.wants_ticks())
+    }
+}
+
+/// A dialog a handler asked for with
+/// [`EventCtx::show_modal`](crate::EventCtx::show_modal), to be opened once
+/// the event is handled: what the call hands back, for setting what the
+/// dialog needs beyond its title and content.
+///
+/// ```
+/// # use saudade::*;
+/// let open = Button::fit("Shadow…").on_click(|_, cx| {
+///     let body = Column::new()
+///         .with_padding(16)
+///         .add(Label::fit("Blur:"))
+///         .add(Slider::fit(0, 20))
+///         .add(Button::fit("OK").on_click(|_, cx| cx.request_dismiss()));
+///     cx.show_modal("Shadow", body)
+///         .on_dismiss(|_| { /* keep what the dialog changed */ });
+/// });
+/// ```
+pub struct ModalRequest {
+    title: String,
+    content: Box<dyn Widget>,
+    size: Option<Size>,
+    on_dismiss: Option<DismissHandler>,
+}
+
+impl ModalRequest {
+    pub(crate) fn new(title: String, content: Box<dyn Widget>) -> Self {
+        Self {
+            title,
+            content,
+            size: None,
+            on_dismiss: None,
+        }
+    }
+
+    /// Open the dialog `width × height` logical pixels big, whatever size its
+    /// content is — for content that fills whatever room it gets, as
+    /// [`Modal::show_sized`] does. Without it the dialog is as big as its
+    /// content.
+    pub fn with_size(&mut self, width: i32, height: i32) -> &mut Self {
+        self.size = Some(Size::new(width, height));
+        self
+    }
+
+    /// Run `handler` when the dialog closes, however it closes: the content's
+    /// [`request_dismiss`](EventCtx::request_dismiss), Escape, or the window's
+    /// close button — as [`Modal::on_dismiss`] does. Escape and the close
+    /// button first give the content its [`on_cancel`](Widget::on_cancel),
+    /// to take back what it changed.
+    pub fn on_dismiss(&mut self, handler: impl FnMut(&mut EventCtx) + 'static) -> &mut Self {
+        self.on_dismiss = Some(Box::new(handler));
+        self
     }
 }

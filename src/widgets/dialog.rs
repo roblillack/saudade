@@ -128,7 +128,7 @@ pub struct Dialog {
     /// to its message each time it's shown.
     size: Option<Size>,
     /// The box last asked for, until a paint has measured and opened it.
-    pending: Option<DialogRequest>,
+    pending: Option<MessageRequest>,
     /// Showing a box repaints the whole window through it, for the paint
     /// that measures and opens it.
     redraw: Redraw,
@@ -137,8 +137,8 @@ pub struct Dialog {
 /// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, waiting for
 /// a painter to measure its message with — or one a handler asked for with
 /// [`EventCtx::show_info`] and its siblings, on its way to the app's own
-/// dialog (see [`DialogHost`](crate::widgets::DialogHost)).
-pub(crate) struct DialogRequest {
+/// dialogs (see [`DialogHost`](crate::widgets::DialogHost)).
+pub(crate) struct MessageRequest {
     title: String,
     icon: DialogIcon,
     message: String,
@@ -147,7 +147,7 @@ pub(crate) struct DialogRequest {
     confirm: Option<(String, ConfirmHandler)>,
 }
 
-impl DialogRequest {
+impl MessageRequest {
     /// A message box with just OK.
     pub(crate) fn message(
         title: impl Into<String>,
@@ -220,7 +220,7 @@ impl Dialog {
     }
 
     pub fn show(&mut self, title: impl Into<String>, message: impl Into<String>, icon: DialogIcon) {
-        self.show_request(DialogRequest::message(title, message, icon));
+        self.show_request(MessageRequest::message(title, message, icon));
     }
 
     pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) {
@@ -247,11 +247,11 @@ impl Dialog {
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) {
-        self.show_request(DialogRequest::confirm(title, message, affirm, on_confirm));
+        self.show_request(MessageRequest::confirm(title, message, affirm, on_confirm));
     }
 
     /// Show the box `request` describes, in place of any shown before.
-    pub(crate) fn show_request(&mut self, request: DialogRequest) {
+    pub(crate) fn show_request(&mut self, request: MessageRequest) {
         self.pending = Some(request);
         self.redraw.request_full();
     }
@@ -268,7 +268,7 @@ impl Dialog {
     /// Open the box last asked for, if any, now that there is a painter to
     /// measure its message with.
     fn open_pending(&mut self, painter: &Painter, theme: &Theme) {
-        let Some(DialogRequest {
+        let Some(MessageRequest {
             title,
             icon,
             message,

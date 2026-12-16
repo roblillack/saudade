@@ -12,14 +12,18 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
-- Message boxes from any handler: `EventCtx::show_info`, `show_warning`,
-  `show_error`, `show_message` and `show_confirm` show a box in a `Dialog` the
-  `App` keeps over the root widget, so an app no longer needs a
-  `Shared<Dialog>` overlay of its own to tell the user something. It works
-  from menu items too, the macOS menu bar's included. `MockBackend`, which
-  has no app around its tree, notes the box instead:
-  `MockBackend::take_dialog` returns what it says, as a `ShownDialog`. The
-  `notepad` and `flight_booker` examples show their boxes this way.
+- Dialogs from any handler: `EventCtx::show_info`, `show_warning`,
+  `show_error`, `show_message` and `show_confirm` show a message box, and
+  `EventCtx::show_modal(title, body)` opens a dialog of the app's own, with
+  `on_dismiss` and `with_size` on the `ModalRequest` it returns. The `App`
+  keeps them over the root widget, so an app no longer needs a `Shared<Dialog>`
+  or `Shared<Modal>` overlay, or a handle on one passed to every widget that
+  opens it. A dialog opened from a dialog is stacked on it; a message box
+  asked for while another is on top waits its turn. It works from menu items
+  too, the macOS menu bar's included. `MockBackend` keeps the dialogs over the
+  tree it is handed, sends them the events a test dispatches, and lists them
+  with `MockBackend::dialogs`. The `notepad`, `flight_booker` and
+  `circle_drawer` examples open their dialogs this way.
 - Overlay windows: `WindowConfig::with_overlay(Stacking::Normal)` (or
   `Stacking::Below`, `Stacking::Above`) makes the main window a borderless,
   see-through layer over the whole display, for sticky notes and desktop

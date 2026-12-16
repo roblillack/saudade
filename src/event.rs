@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
 use crate::geometry::{Point, Rect, Size};
-use crate::widgets::{DialogIcon, DialogRequest};
+use crate::widget::Widget;
+use crate::widgets::{DialogIcon, DialogRequest, MessageRequest, ModalRequest};
 
 /// How many document lines one mouse-wheel detent (notch) scrolls. Matches the
 /// modern desktop default of three lines per notch. The platform backends
@@ -596,10 +597,10 @@ pub struct EventCtx {
     /// Where the caret of a widget that takes text input sits, set when it
     /// calls [`Self::set_ime_area`] — what keeps the input method enabled.
     pub(crate) ime_area: Option<Rect>,
-    /// The message box a handler asked for with [`Self::show_info`] and its
-    /// siblings, for the app's own [`Dialog`](crate::Dialog) to show once the
-    /// dispatch is over.
-    pub(crate) dialog_request: Option<DialogRequest>,
+    /// The message boxes and dialogs handlers asked for with
+    /// [`Self::show_info`], [`Self::show_modal`] and their siblings, in the
+    /// order they asked, for the app to open once the dispatch is over.
+    pub(crate) dialog_requests: Vec<DialogRequest>,
 }
 
 impl EventCtx {
@@ -629,7 +630,7 @@ impl EventCtx {
             modifiers: Modifiers::default(),
             title_request: None,
             ime_area: None,
-            dialog_request: None,
+            dialog_requests: Vec::new(),
         }
     }
 
@@ -899,15 +900,17 @@ impl EventCtx {
     /// });
     /// ```
     ///
-    /// The box is the app's own [`Dialog`](crate::Dialog), which
-    /// [`App`](crate::App) keeps over the root widget: a window of its own,
-    /// modal to the app's, which OK, Enter, Space, Escape and its close button
-    /// close. A box asked for while another is up takes its place, and of two
-    /// asked for in one event the second is shown.
+    /// The box is a window of its own, modal to the windows beneath it, which
+    /// OK, Enter, Space, Escape and its close button close. It opens over
+    /// whatever dialogs are open, but a box asked for while another message
+    /// or confirmation box is on top waits its turn, and opens once that one
+    /// is closed — so boxes asked for one after another show in that order.
     ///
-    /// Under [`MockBackend`](crate::mock::MockBackend), which has no app to
-    /// keep a dialog, the box is noted rather than shown — see
-    /// [`MockBackend::take_dialog`](crate::mock::MockBackend::take_dialog).
+    /// [`App`](crate::App) keeps the boxes, and the dialogs
+    /// [`Self::show_modal`] opens, over the root widget;
+    /// [`MockBackend`](crate::mock::MockBackend) keeps them over the tree it
+    /// is handed, and [`MockBackend::dialogs`](crate::mock::MockBackend::dialogs)
+    /// says which are open.
     pub fn show_info(&mut self, title: impl Into<String>, message: impl Into<String>) {
         self.show_message(title, message, DialogIcon::Info);
     }
@@ -930,7 +933,8 @@ impl EventCtx {
         message: impl Into<String>,
         icon: DialogIcon,
     ) {
-        self.dialog_request = Some(DialogRequest::message(title, message, icon));
+        let request = MessageRequest::message(title, message, icon);
+        self.dialog_requests.push(DialogRequest::Message(request));
     }
 
     /// Ask before doing something consequential: a box with `message`, a
@@ -956,7 +960,53 @@ impl EventCtx {
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) {
-        self.dialog_request = Some(DialogRequest::confirm(title, message, affirm, on_confirm));
+        let request = MessageRequest::confirm(title, message, affirm, on_confirm);
+        self.dialog_requests.push(DialogRequest::Message(request));
+    }
+
+    /// Open a dialog of the app's own: `content` in a window titled `title`,
+    /// modal to the windows beneath it, once the current event is handled.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let diameter = shared(30);
+    /// let adjust = Button::fit("Adjust…").on_click(clone!(diameter, move |_, cx| {
+    ///     let slider = Slider::fit(4, 160)
+    ///         .with_value(diameter.get())
+    ///         .on_change(clone!(diameter, move |_, _, d| diameter.set(d)));
+    ///     let ok = Button::fit("OK")
+    ///         .with_default(true)
+    ///         .on_click(|_, cx| cx.request_dismiss());
+    ///     let body = Column::new().with_padding(16).with_spacing(12).add(slider).add(ok);
+    ///     cx.show_modal("Adjust Diameter", body)
+    ///         .on_dismiss(|_| { /* the diameter is final: one undo step */ });
+    /// }));
+    /// ```
+    ///
+    /// The dialog is as big as `content` — see [`Modal`](crate::Modal) for
+    /// what that takes — unless [`with_size`](ModalRequest::with_size) says
+    /// otherwise. `content` closes it with [`Self::request_dismiss`], from an
+    /// OK or Close button; Escape and the window's close button close it too,
+    /// after the content's [`on_cancel`](Widget::on_cancel) has had the
+    /// chance to take back what it changed.
+    /// [`on_dismiss`](ModalRequest::on_dismiss) runs whichever it was.
+    ///
+    /// It opens over whatever dialogs are open, the one whose handler asked
+    /// for it included: a dialog opened from a dialog is stacked on it, and
+    /// the one beneath gets the keyboard back when it closes. What the content
+    /// changes reaches the rest of the app the way any handler's changes do,
+    /// through the [`Shared`](crate::Shared) values its handlers captured.
+    pub fn show_modal(
+        &mut self,
+        title: impl Into<String>,
+        content: impl Widget + 'static,
+    ) -> &mut ModalRequest {
+        let request = ModalRequest::new(title.into(), Box::new(content));
+        self.dialog_requests.push(DialogRequest::Modal(request));
+        match self.dialog_requests.last_mut() {
+            Some(DialogRequest::Modal(request)) => request,
+            _ => unreachable!("the request just pushed is a modal one"),
+        }
     }
 
     /// Ask the runtime to resize the window to `width × height` *logical*

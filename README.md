@@ -54,7 +54,7 @@ Reference apps live under `examples/`. Run any of them with
 | `flight_booker` | <img src="docs/screenshots/flight_booker.png" alt="The flight_booker example" width="300"> | 7GUIs task 3 — a `Dropdown` picks the flight type and reactively enables / disables the return-date field and the Book `Button`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `timer`         | <img src="docs/screenshots/timer.png" alt="The timer example" width="300">                 | 7GUIs task 4 — a `ProgressBar` gauge, a duration `Slider`, and a reset `Button`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `crud`          | <img src="docs/screenshots/crud.png" alt="The crud example" width="300">                   | 7GUIs task 5 — a `List` as a live, prefix-filtered database view with Create / Update / Delete `Button`s that enable themselves reactively.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `circle_drawer` | <img src="docs/screenshots/circle_drawer.png" alt="The circle_drawer example" width="300"> | 7GUIs task 6 — a custom canvas (`Painter::stroke_ellipse` / `fill_ellipse`) with hover selection, a `ContextMenu` right-click menu, a real modal dialog (`Modal`) hosting the diameter `Slider`, and snapshot undo/redo.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `circle_drawer` | <img src="docs/screenshots/circle_drawer.png" alt="The circle_drawer example" width="300"> | 7GUIs task 6 — a custom canvas (`Painter::stroke_ellipse` / `fill_ellipse`) with hover selection, a `ContextMenu` right-click menu, a real modal dialog (`EventCtx::show_modal`) hosting the diameter `Slider`, and snapshot undo/redo.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `cells`         | <img src="docs/screenshots/cells.png" alt="The cells example" width="300">                 | 7GUIs task 7 — a scrollable A–Z / 0–99 spreadsheet `Grid` (built on `ScrollBar` + `TextInput`) with a formula engine: cell refs, `+ - * /`, ranges, `SUM`/`AVG`/…, reactive recompute and cycle detection.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `patterns`      | <img src="docs/screenshots/patterns.png" alt="The patterns example" width="300">           | Previews the window background patterns (`none`, `solid`, `dots`, `lines`, `diagonal`, `cross-stitch`): press `p` to cycle the pattern and `c` to cycle the color. Every app draws one behind its widgets — default `diagonal`, in `superlight` on the light theme and a shade just off the background on the dark one, overridable with `SAUDADE_WINDOW_PATTERN` / `SAUDADE_WINDOW_PATTERN_COLOR` (e.g. `SAUDADE_WINDOW_PATTERN=dots SAUDADE_WINDOW_PATTERN_COLOR=light`).                                                                                                                                                                              |
 | `fonts`         | <img src="docs/screenshots/fonts.png" alt="The fonts example" width="300">                 | A type specimen: all twelve faces — sans / serif / monospace, each in regular, bold, italic and bold-italic — drawn at nine sizes in one large scrolling table (`Painter::text_styled`, columns sized from `measure_text_styled`, size header and style column frozen). The column matching `Theme::font_size` is highlighted; a family the host has no font for says so in place of its four rows.                                                                                                                                                                                                                                                      |
@@ -2079,9 +2079,35 @@ draws its title bar and close button (or saudade does, on a Wayland
 compositor that leaves that to the program), and it belongs to the window beneath
 the way a native dialog does (see "Backends").
 
-A `Modal` sits in the widget tree as an overlay of the root `Column`,
-painting nothing until it is shown. Whatever opens it — a button, a menu
-item — needs a handle on it too, so hold it in a `Shared<Modal>` and add a
+Most dialogs are opened from a handler, and the handler's `EventCtx` opens
+them: `show_modal(title, body)` puts the body in a dialog the `App` keeps
+over the root widget, with no `Modal` of the app's own.
+
+```rust
+let open = Button::fit("Set value…").on_click(|_, cx| {
+    let body = Column::new()
+        .with_padding(16)
+        .with_spacing(8)
+        .add(Slider::fit(0, 100))
+        .add(Button::fit("OK").with_default(true).on_click(|_, cx| cx.request_dismiss()));
+    cx.show_modal("Set value", body)
+        .on_dismiss(|_| { /* runs however the dialog closes: commit what it edited */ });
+    // .with_size(w, h) for a body with no size of its own
+});
+```
+
+A dialog opened from inside another one is stacked on it, and the one
+beneath gets the keyboard back when it closes — a form that opens a picker,
+a preferences dialog whose Add button opens a form of its own. The body is
+any widget, so a dialog used in several places is a function that builds
+its body (or a widget type of the app's own) and a `show_modal` where it is
+opened; what the body changes reaches the app through the `Shared` values
+its handlers captured.
+
+A `Modal` can also be owned, for a dialog the app keeps and reopens, or
+closes from outside with `Modal::dismiss`. It sits in the widget tree as an
+overlay of the root `Column`, painting nothing until it is shown. Whatever
+opens it needs a handle on it too, so hold it in a `Shared<Modal>` and add a
 clone of that to the tree — a `Shared<W>` of any widget is a widget:
 
 ```rust
@@ -2147,9 +2173,15 @@ let save = Button::fit("Save").on_click(|_, cx| {
 // and cx.show_confirm(title, message, affirm, on_confirm).
 ```
 
-A box asked for while another is up takes its place. `MockBackend`, which
-has no app around the tree it is handed, notes the box rather than showing
-it: `MockBackend::take_dialog` tells a test what it says.
+Boxes take turns: one asked for while another message or confirmation box
+is on top opens once that one is closed, so a handler that reports three
+problems shows them in order. A box asked for from inside a dialog opened
+with `show_modal` opens over it at once.
+
+`MockBackend` keeps these dialogs over the tree it is handed, as the `App`
+keeps them over its root: the top one takes the events a test dispatches,
+and `MockBackend::dialogs` lists what is open, with the title, and the
+message and icon of a box.
 
 An app that wants more — an `on_dismiss` handler, a size of its own — owns a
 `Dialog` the way it owns a `Modal`: a `Shared<Dialog>`, a clone of which is

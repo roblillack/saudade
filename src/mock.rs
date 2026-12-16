@@ -47,7 +47,8 @@ use crate::painter::Painter;
 use crate::redraw::WindowRedraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
-use crate::widgets::DialogIcon;
+pub use crate::widgets::ShownDialog;
+use crate::widgets::{DialogHost, Dialogs, DialogsHandle, show_requested};
 
 /// Offscreen renderer used by snapshot tests.
 pub struct MockBackend {
@@ -95,9 +96,11 @@ pub struct MockBackend {
     /// Where the widgets' [`Redraw`](crate::Redraw) handles take their
     /// requests, as on a live window.
     redraw: WindowRedraw,
-    /// The message box a handler last asked for with
-    /// [`EventCtx::show_info`] and its siblings — see [`Self::take_dialog`].
-    dialog: std::cell::RefCell<Option<ShownDialog>>,
+    /// The dialogs handlers opened with [`EventCtx::show_info`],
+    /// [`EventCtx::show_modal`] and their siblings, kept over the tree each
+    /// call is handed, as an [`App`](crate::App) keeps them over its root —
+    /// see [`Self::dialogs`].
+    dialogs: DialogsHandle,
 }
 
 /// Which backdrop the content pass fills behind the widget tree, mirroring the
@@ -139,7 +142,7 @@ impl MockBackend {
             check_damage: crate::damage::checking(),
             rendered: std::cell::Cell::new(false),
             redraw: WindowRedraw::new(false),
-            dialog: std::cell::RefCell::new(None),
+            dialogs: Dialogs::handle(),
         }
     }
 
@@ -212,14 +215,15 @@ impl MockBackend {
         self.title.borrow().clone()
     }
 
-    /// The message box a widget last asked for with
-    /// [`EventCtx::show_info`] and its siblings, while handling an event from
-    /// [`Self::dispatch`] — `None` if none has since the last call, which
-    /// forgets it.
+    /// The dialogs open over the tree, bottom to top: the message boxes and
+    /// dialogs handlers opened with [`EventCtx::show_info`],
+    /// [`EventCtx::show_modal`] and their siblings.
     ///
-    /// An [`App`](crate::App) shows such a box in a dialog of its own, kept
-    /// over the root widget. A tree handed to the mock has no app around it,
-    /// so the box is noted here instead, for a test to check what it says:
+    /// The mock keeps them as an [`App`](crate::App) keeps them over its root
+    /// widget: over the tree each call is handed, the top one taking the
+    /// events [`Self::dispatch`] sends — a key into the field of a dialog, a
+    /// click on its OK — and [`Self::render`] opening the windows they show
+    /// in. A dialog that closes is gone from here.
     ///
     /// ```
     /// # use saudade::*;
@@ -233,12 +237,18 @@ impl MockBackend {
     /// let (pos, button, modifiers) = (Point::new(40, 20), MouseButton::Left, Modifiers::default());
     /// backend.dispatch(&mut root, &Event::PointerDown { pos, button, modifiers });
     /// backend.dispatch(&mut root, &Event::PointerUp { pos, button, modifiers });
-    /// let shown = backend.take_dialog().expect("Book shows a box");
-    /// assert_eq!(shown.message, "Have a nice flight.");
-    /// assert_eq!(backend.take_dialog(), None);
+    ///
+    /// let shown = backend.dialogs();
+    /// assert_eq!(shown[0].message.as_deref(), Some("Have a nice flight."));
+    ///
+    /// // A box measures its message in the paint that opens its window.
+    /// backend.render(&mut root);
+    /// let escape = Event::KeyDown { key: Key::Named(NamedKey::Escape), modifiers };
+    /// backend.dispatch(&mut root, &escape);
+    /// assert!(backend.dialogs().is_empty());
     /// ```
-    pub fn take_dialog(&self) -> Option<ShownDialog> {
-        self.dialog.borrow_mut().take()
+    pub fn dialogs(&self) -> Vec<ShownDialog> {
+        self.dialogs.borrow().shown()
     }
 
     /// Pretend the window sits on a display whose usable area is `area`, in the
@@ -352,6 +362,8 @@ impl MockBackend {
     /// With [`Self::with_damage_check`] on, panics if the repaint the event
     /// asked for misses something it changed.
     pub fn dispatch(&self, root: &mut dyn Widget, event: &Event) -> DispatchOutcome {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        let root: &mut dyn Widget = &mut root;
         let before =
             (self.check_damage && self.rendered.get()).then(|| self.paint_as_laid_out(root));
         let outcome = self.dispatch_unchecked(root, event);
@@ -375,7 +387,7 @@ impl MockBackend {
         }
         let mut repainted = before;
         if !damage.is_empty() {
-            self.repaint(root, &mut repainted, damage);
+            self.repaint_hosted(root, &mut repainted, damage);
         }
         let after = self.paint_as_laid_out(root);
         let area = (0, 0, after.width, after.height);
@@ -434,6 +446,8 @@ impl MockBackend {
     /// widget is sent the composition in progress as an
     /// [`Ime::Preedit`](crate::Ime::Preedit), an empty one when there is none.
     pub fn probe_ime(&self, root: &mut dyn Widget) -> DispatchOutcome {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        let root: &mut dyn Widget = &mut root;
         let probe = self.ime.borrow().probe();
         let ctx = self.dispatch_once(root, &probe);
         self.ime.borrow_mut().probed(ctx.ime_area);
@@ -455,14 +469,9 @@ impl MockBackend {
         ctx.dragging_out = self.dragging_out.get();
         root.event(event, &mut ctx);
         self.redraw.update(root, &mut ctx);
-        if let Some(request) = ctx.dialog_request.take() {
-            *self.dialog.borrow_mut() = Some(ShownDialog {
-                title: request.title().to_string(),
-                message: request.message_text().to_string(),
-                icon: request.icon(),
-                affirm: request.affirm().map(str::to_string),
-            });
-        }
+        // A dialog asked for from an `on_update`: it didn't go through the
+        // root, which opens the others.
+        show_requested(&self.dialogs, &mut ctx);
         if let Some(fullscreen) = ctx.fullscreen_request {
             self.fullscreen.set(fullscreen);
         }
@@ -490,6 +499,8 @@ impl MockBackend {
     /// composited on top of the main pass so the snapshot looks the same
     /// as what the user sees on-screen.
     pub fn render(&self, root: &mut dyn Widget) -> Snapshot {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        let root: &mut dyn Widget = &mut root;
         // The bare client-area pass stays plain, like the live popup/dialog
         // pass; the window background pattern is reserved for the framed,
         // regular-window path (see [`Self::render_framed`]).
@@ -545,6 +556,12 @@ impl MockBackend {
     /// Comparing the result with a fresh [`Self::render`] tells whether a
     /// widget's damage covers everything it changed.
     pub fn repaint(&self, root: &mut dyn Widget, snapshot: &mut Snapshot, damage: &Damage) {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        self.repaint_hosted(&mut root, snapshot, damage);
+    }
+
+    /// [`Self::repaint`] of a tree with the dialogs over it already.
+    fn repaint_hosted(&self, root: &mut dyn Widget, snapshot: &mut Snapshot, damage: &Damage) {
         let physical = Size::new(snapshot.width, snapshot.height);
         if damage.is_full() {
             self.paint_pass(
@@ -703,6 +720,8 @@ impl MockBackend {
     /// [`WindowFrame::Fixed`]: crate::WindowFrame::Fixed
     /// [`WindowFrame::Dialog`]: crate::WindowFrame::Dialog
     pub fn render_framed(&self, root: &mut dyn Widget, chrome: &WindowChrome) -> Snapshot {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        let root: &mut dyn Widget = &mut root;
         let content = self.render_backdrop(root, Backdrop::for_chrome(chrome), true);
         if self.is_fullscreen() {
             return content;
@@ -731,6 +750,8 @@ impl MockBackend {
         root: &mut dyn Widget,
         chrome: &WindowChrome,
     ) {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        let root: &mut dyn Widget = &mut root;
         let content = self.render_backdrop(root, Backdrop::for_chrome(chrome), false);
         self.place(desktop, at, &content, chrome);
     }
@@ -743,6 +764,8 @@ impl MockBackend {
     ///
     /// Returns `false`, placing nothing, if `root` has no dialog open.
     pub fn place_dialog(&self, desktop: &mut Desktop, at: Point, root: &mut dyn Widget) -> bool {
+        let mut root = DialogHost::new(root, self.dialogs.clone());
+        let root: &mut dyn Widget = &mut root;
         // The main pass first, as the live runtime paints the main window
         // before its popups: it lays the tree out for the dialog to find its
         // size in.
@@ -922,19 +945,6 @@ fn origin_centered(logical: Size, scale: f32, physical: Size) -> (i32, i32) {
     let ox = ((physical.w - content_w) / 2).max(0);
     let oy = ((physical.h - content_h) / 2).max(0);
     (ox, oy)
-}
-
-/// A message box a widget asked for with [`EventCtx::show_info`] and its
-/// siblings, as [`MockBackend::take_dialog`] reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShownDialog {
-    pub title: String,
-    pub message: String,
-    pub icon: DialogIcon,
-    /// The affirmative button's label, for a box asked for with
-    /// [`EventCtx::show_confirm`]; `None` for a message box, which has just
-    /// OK.
-    pub affirm: Option<String>,
 }
 
 /// Flags a widget can set on its `EventCtx` after handling an event,

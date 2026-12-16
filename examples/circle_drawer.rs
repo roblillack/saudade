@@ -21,9 +21,9 @@
 //! [`Painter::fill_ellipse`] — pointer-driven *hover* selection, an undo/redo
 //! history, and a real modal dialog.
 //!
-//! The "another frame with a slider" is a genuine modal dialog ([`Modal`]): a
-//! separate top-level window hosting a [`Slider`] over the selected circle's
-//! diameter. While the dialog is open the slider edits a shared *working*
+//! The "another frame with a slider" is a genuine modal dialog, opened with
+//! [`EventCtx::show_modal`]: a separate top-level window hosting a [`Slider`]
+//! over the selected circle's diameter. While the dialog is open the slider edits a shared *working*
 //! diameter that the canvas reads live (so the circle resizes immediately in
 //! the main window); closing the dialog commits that diameter as a single
 //! undo/redo step — so every drag made while it was open collapses into one
@@ -33,7 +33,7 @@
 //! own.
 
 use saudade::{
-    Align, App, Button, Canvas, Color, Column, Drawing, Event, EventCtx, Label, MenuItem, Modal,
+    Align, App, Button, Canvas, Color, Column, Drawing, Event, EventCtx, Label, MenuItem,
     MouseButton, Painter, Point, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig,
     clone, shared,
 };
@@ -54,7 +54,6 @@ fn selected_fill(theme: &Theme) -> Color {
 // Shared-handle aliases for the state the widgets pass around.
 type SharedDoc = Shared<Doc>;
 type SharedAdjust = Shared<Option<Adjust>>;
-type SharedModalHandle = Shared<Modal>;
 
 fn main() {
     let (config, root) = window();
@@ -64,31 +63,18 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let (_doc, _adjust, _modal, root) = build_app();
+    let (_doc, _adjust, root) = build_app();
     (WindowConfig::new("Circle Drawer").with_size(W, H), root)
 }
 
 /// Build the whole widget tree plus the shared state behind it. Returns the
 /// shared handles too so tests can drive and inspect the same tree the mock
 /// backend renders.
-fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
+fn build_app() -> (SharedDoc, SharedAdjust, Column) {
     let doc = shared(Doc::new());
     // The live diameter being edited while the dialog is open (`None` when it
     // is closed). The dialog's slider writes it; the canvas reads it.
     let adjust: Shared<Option<Adjust>> = shared(None);
-
-    // Closing the dialog commits the working diameter as one undo step.
-    let modal = Modal::new()
-        .on_dismiss(clone!(doc, adjust, move |_| {
-            if let Some(a) = adjust.get() {
-                adjust.set(None);
-                let current = doc.with(|d| d.circles().get(a.target).map(|c| c.d));
-                if current != Some(a.diameter) {
-                    doc.update(move |d| d.set_diameter(a.target, a.diameter));
-                }
-            }
-        }))
-        .shared();
 
     // The buttons pull their enabled flags from the history whenever it changes.
     let undo = Button::fit("Undo")
@@ -106,7 +92,6 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     let canvas = Canvas::new(Circles {
         doc: doc.clone(),
         adjust: adjust.clone(),
-        modal: modal.clone(),
         pointer: None,
         menu_target: None,
     })
@@ -127,16 +112,15 @@ fn build_app() -> (SharedDoc, SharedAdjust, SharedModalHandle, Column) {
     // buttons: its context menu reads the keyboard as an accelerator, and a
     // container only passes keys on to its children while it holds the focus —
     // which, with both buttons disabled until there is something to undo,
-    // nothing here does. The modal floats as an overlay so the runtime can host
-    // it in its own top-level window via PopupRequest.
+    // nothing here does. The diameter dialog needs no place in it: the menu
+    // item opens it with `cx.show_modal`, over the window.
     let root = Column::new()
         .with_padding(12)
         .with_spacing(10)
         .add(toolbar)
-        .add_fill(canvas)
-        .add_overlay(modal.clone());
+        .add_fill(canvas);
 
-    (doc, adjust, modal, root)
+    (doc, adjust, root)
 }
 
 // ============================================================================
@@ -272,8 +256,8 @@ fn highlighted(
 
 // ============================================================================
 // Circles — what the canvas draws, and how it answers the pointer. Its
-// right-click menu comes from `with_context_menu`, the diameter editor from a
-// separate `Modal`.
+// right-click menu comes from `with_context_menu`, the diameter editor from
+// `EventCtx::show_modal`.
 // ============================================================================
 
 /// The circles on the canvas. Their centers are in window coordinates, the
@@ -281,7 +265,6 @@ fn highlighted(
 struct Circles {
     doc: SharedDoc,
     adjust: SharedAdjust,
-    modal: SharedModalHandle,
     /// Last pointer position inside the canvas, for hover selection.
     pointer: Option<Point>,
     /// Circle the open menu acts on — the one drawn gray while it is up.
@@ -296,9 +279,9 @@ impl Circles {
     fn menu_at(&mut self, pos: Point) -> Option<Vec<MenuItem>> {
         let target = self.doc.with(|d| pick(d.circles(), Some(pos)))?;
         self.menu_target = Some(target);
-        let (doc, adjust, modal) = (self.doc.clone(), self.adjust.clone(), self.modal.clone());
-        Some(vec![MenuItem::action("&Adjust diameter..", move |_| {
-            open_dialog(&doc, &adjust, &modal, target)
+        let (doc, adjust) = (self.doc.clone(), self.adjust.clone());
+        Some(vec![MenuItem::action("&Adjust diameter..", move |cx| {
+            open_dialog(cx, &doc, &adjust, target)
         })])
     }
 }
@@ -306,9 +289,10 @@ impl Circles {
 /// Open the diameter dialog for `target`, seeding the working diameter from
 /// the circle's current size. The dialog body is a column of standard widgets
 /// — a label, the diameter slider (which writes the working diameter live),
-/// and a default OK button that dismisses (closing commits the edit) — and the
-/// dialog is as big as the column.
-fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle, target: usize) {
+/// and a default OK button that dismisses — and the dialog is as big as the
+/// column. However it closes, that commits the working diameter as one undo
+/// step: every drag made while it was open is one change.
+fn open_dialog(cx: &mut EventCtx, doc: &SharedDoc, adjust: &SharedAdjust, target: usize) {
     let current = doc
         .with(|d| d.circles().get(target).map(|c| c.d))
         .unwrap_or(DEFAULT_DIAMETER);
@@ -338,7 +322,16 @@ fn open_dialog(doc: &SharedDoc, adjust: &SharedAdjust, modal: &SharedModalHandle
         .add(slider)
         .add(ok);
 
-    modal.update(move |m| m.show("Adjust diameter", body));
+    cx.show_modal("Adjust diameter", body)
+        .on_dismiss(clone!(doc, adjust, move |_| {
+            if let Some(a) = adjust.get() {
+                adjust.set(None);
+                let current = doc.with(|d| d.circles().get(a.target).map(|c| c.d));
+                if current != Some(a.diameter) {
+                    doc.update(move |d| d.set_diameter(a.target, a.diameter));
+                }
+            }
+        }));
 }
 
 impl Drawing for Circles {
@@ -491,7 +484,7 @@ mod tests {
             popups.iter().any(|p| p.kind == PopupKind::Popup)
         }
 
-        let (doc, _adjust, modal, mut root) = build_app();
+        let (doc, _adjust, mut root) = build_app();
         let backend = MockBackend::new(W, H);
         // As the runtime does on startup.
         root.focus_first();
@@ -507,8 +500,9 @@ mod tests {
         key(&mut root, &backend, NamedKey::Down);
         key(&mut root, &backend, NamedKey::Enter);
         assert!(!menu_open(&root));
-        assert!(
-            modal.with(Modal::is_open),
+        assert_eq!(
+            backend.dialogs().len(),
+            1,
             "Enter fires 'Adjust diameter..'"
         );
     }
@@ -535,7 +529,7 @@ mod tests {
                 backend.dispatch(root, &event);
             }
         };
-        let (doc, _adjust, _modal, mut root) = build_app();
+        let (doc, _adjust, mut root) = build_app();
         // Panics on any pixel a dispatch changed but didn't repaint.
         let backend = MockBackend::new(W, H).with_damage_check(true);
         backend.render(&mut root);
@@ -548,7 +542,8 @@ mod tests {
     // Drive the whole create → hover → right-click menu → modal dialog →
     // slider drag → dismiss → undo flow through the mock backend, rendering at
     // each step. This exercises the `ContextMenu` and its popup window, the real
-    // modal dialog (its popup-pass painting and event routing through `Modal`),
+    // modal dialog (its popup-pass painting and event routing through the
+    // dialogs the mock keeps over the window, as the app does),
     // the shared working-diameter state, and the commit-on-close undo batching.
     #[test]
     fn interactive_flow_renders_without_panicking() {
@@ -562,7 +557,7 @@ mod tests {
             }
         }
 
-        let (doc, adjust, modal, mut root) = build_app();
+        let (doc, adjust, mut root) = build_app();
         let backend = MockBackend::new(W, H);
         backend.render(&mut root);
 
@@ -582,7 +577,7 @@ mod tests {
         backend.render(&mut root);
         backend.dispatch(&mut root, &down(210, 210, MouseButton::Left));
         backend.render(&mut root); // renders the dialog via the popup pass
-        assert!(modal.with(Modal::is_open));
+        assert_eq!(backend.dialogs()[0].title, "Adjust diameter");
         assert!(adjust.with(Option::is_some));
 
         // Drag the dialog's slider (it lives at the dialog's centered rect).
@@ -613,7 +608,7 @@ mod tests {
             },
         );
         backend.render(&mut root);
-        assert!(!modal.with(Modal::is_open));
+        assert!(backend.dialogs().is_empty());
         doc.with(|d| {
             assert_eq!(d.circles().len(), 1);
             let diameter = d.circles()[0].d;

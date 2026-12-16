@@ -43,12 +43,11 @@ use crate::ime::ImeTracker;
 use crate::painter::Painter;
 use crate::present::{Alpha, Surface};
 use crate::redraw::WindowRedraw;
-use crate::shared::Shared;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::waker::Waker;
 use crate::widget::{PopupKind, PopupRequest, Widget};
-use crate::widgets::{Dialog, DialogHost, MenuBar, show_requested};
+use crate::widgets::{DialogHost, Dialogs, DialogsHandle, MenuBar, show_requested};
 // The main window's own drop target, where saudade has one: see
 // `AppHandler::flush_os_drags`.
 #[cfg(windows)]
@@ -303,10 +302,11 @@ pub struct App {
     waker: Waker,
     menu_bar: Option<MenuBar>,
     repaint_after_handlers: bool,
-    /// The message box over `root` that shows the boxes handlers ask for with
-    /// [`EventCtx::show_info`](crate::EventCtx::show_info) and its siblings:
-    /// set as [`run`](Self::run) puts it there — see [`DialogHost`].
-    dialog: Option<Shared<Dialog>>,
+    /// The dialogs over `root` that handlers open with
+    /// [`EventCtx::show_info`](crate::EventCtx::show_info),
+    /// [`EventCtx::show_modal`](crate::EventCtx::show_modal) and their
+    /// siblings: set as [`run`](Self::run) puts them there — see [`DialogHost`].
+    dialogs: Option<DialogsHandle>,
 }
 
 impl App {
@@ -320,7 +320,7 @@ impl App {
             waker: Waker::default(),
             menu_bar: None,
             repaint_after_handlers: false,
-            dialog: None,
+            dialogs: None,
         }
     }
 
@@ -488,14 +488,16 @@ impl App {
         self
     }
 
-    /// Float the app's own message box over the root — over the menu bar
-    /// too, where it is in the window — for handlers to show boxes in with
-    /// [`EventCtx::show_info`](crate::EventCtx::show_info) and its siblings.
+    /// Float the app's own dialogs over the root — over the menu bar too,
+    /// where it is in the window — for handlers to open with
+    /// [`EventCtx::show_info`](crate::EventCtx::show_info),
+    /// [`EventCtx::show_modal`](crate::EventCtx::show_modal) and their
+    /// siblings.
     fn with_dialog_host(self) -> Self {
-        let host = DialogHost::new(self.root);
+        let dialogs = Dialogs::handle();
         Self {
-            dialog: Some(host.handle()),
-            root: Box::new(host),
+            root: Box::new(DialogHost::new(self.root, dialogs.clone())),
+            dialogs: Some(dialogs),
             ..self
         }
     }
@@ -550,11 +552,11 @@ impl App {
             .expect("saudade: event loop error");
     }
 
-    /// The message box [`run`](Self::run) put over the root — see
+    /// The dialogs [`run`](Self::run) put over the root — see
     /// [`DialogHost`].
     #[cfg(all(unix, not(target_os = "macos")))]
-    pub(crate) fn dialog(&self) -> Option<Shared<Dialog>> {
-        self.dialog.clone()
+    pub(crate) fn dialogs(&self) -> Option<DialogsHandle> {
+        self.dialogs.clone()
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -774,10 +776,10 @@ struct AppHandler {
     /// What the input method is composing, and whether the focused widget
     /// takes text — see [`Self::apply_ime`].
     ime: ImeTracker,
-    /// The app's own message box, which the root holds: what shows a box a
+    /// The app's own dialogs, which the root holds: what opens a dialog a
     /// handler asked for outside an event dispatched through the root — see
     /// [`DialogHost`].
-    dialog: Option<Shared<Dialog>>,
+    dialogs: Option<DialogsHandle>,
     /// The window the input method is allowed on, and the caret area it was
     /// last given there, in that window's physical pixels. `None` while it is
     /// allowed nowhere.
@@ -991,7 +993,7 @@ impl AppHandler {
             #[cfg(target_os = "macos")]
             menu_waker: None,
             ime: ImeTracker::default(),
-            dialog: app.dialog,
+            dialogs: app.dialogs,
             ime_on: None,
         }
     }
@@ -2044,10 +2046,10 @@ impl AppHandler {
     /// menu item's callback, on macOS — through `ctx`.
     fn apply_ctx(&mut self, ctx: &mut EventCtx, event_loop: &ActiveEventLoop) {
         self.redraw.update(&mut *self.root, ctx);
-        // A box asked for from an `on_update`, or an item of the macOS menu
-        // bar: neither went through the root, which shows the others.
-        if let Some(dialog) = &self.dialog {
-            show_requested(dialog, ctx);
+        // A dialog asked for from an `on_update`, or an item of the macOS
+        // menu bar: neither went through the root, which opens the others.
+        if let Some(dialogs) = &self.dialogs {
+            show_requested(dialogs, ctx);
         }
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
