@@ -40,7 +40,7 @@ Reference apps live under `examples/`. Run any of them with
 
 | Example         | Screenshot                                                                                 | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notepad`       | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300">             | Editor window with menu bar (`MenuBar`, `TextEditor`); File → Open / Save As drive a `FileDialog`. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::with_icon`, so it shows the desktop's own icon slot filled.                                                                                                                                                                                                                         |
+| `notepad`       | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300">             | Editor window with menu bar (`MenuBar`, `TextEditor`); File → Open / Save As open a `FileDialog` with `EventCtx::show_open` / `show_save`, and About and the unfinished items show message boxes. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::with_icon`, so it shows the desktop's own icon slot filled.                                                                                                                                                                                                                         |
 | `filer`         | <img src="docs/screenshots/filer.png" alt="The filer example" width="300">                 | Filesystem browser using `List` with folder/file icons. Drag an entry out of the window to drop it onto another app (drag _source_ via `EventCtx::start_drag`; Wayland only).                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dnd`           | <img src="docs/screenshots/dnd.png" alt="The dnd example" width="300">                     | A drop zone that highlights while a drag hovers and shows what is dropped onto it, form by form: files by path, links, and files by their contents, with a thumbnail of a PNG image. Demonstrates OS drag-and-drop (`DragEnter` / `DragMove` / `DragLeave` / `Drop`) across macOS, Windows, X11, and Wayland.                                                                                                                                                                                                                                                                                                                                            |
 | `overlay`       | | Three cards on the desktop, dragged about on a see-through, click-through layer over the whole display (`WindowConfig::with_overlay`, `Stacking`) that stacks like a window. Run with `-- --below` or `-- --above` to keep them under or over the other windows. |
@@ -155,6 +155,7 @@ to an object-oriented UI framework.
 | font       | `Font`, `FontSet`, `FontFamily`, `FontStyle` — system font lookup + glyph rasterization                                                                                                                                                                                                                     |
 | widget     | `Widget` trait (paint / event / focus / overlay hooks)                                                                                                                                                                                                                                                      |
 | widgets    | `Container`, `Column`, `Row`, `Label`, `FocusLabel`, `Button`, `ButtonGroup`, `Checkbox`, `Bevel`, `Image`, `MenuBar`, `Menu`, `MenuItem`, `MenuRole`, `ContextMenu`, `ScrollBar`, `Slider`, `SpinButton`, `ProgressBar`, `List`, `Dropdown`, `Modal`, `Dialog`, `FileDialog`, `TextInput`, `NumberInput`, `TextEditor` |
+| dialogs    | `show_info`, `show_confirm`, `show_modal`, `show_open`, … and `DialogHandle` — dialogs opened from anywhere, kept in a stack over the root                                                                                                                                                                              |
 | app        | `App`, `WindowConfig` — runtime entry point                                                                                                                                                                                                                                                                 |
 | icon       | turns `WindowConfig::with_icon` into what each platform's title bar, taskbar or dock wants                                                                                                                                                                                                                  |
 | mock       | `MockBackend`, `Snapshot`, `Desktop` — offscreen rendering to a pixel buffer / PNG                                                                                                                                                                                                                          |
@@ -2070,6 +2071,73 @@ instead. Once the list closes, Enter fires the default button again. The flight
 booker relies on this: its Book button is the default action _and_ lives next to
 the flight-type dropdown.
 
+### Dialogs from anywhere
+
+Message boxes, confirmations, file dialogs and dialogs of the app's own are
+opened by asking for them: a handler through its `EventCtx`, any other code
+on the UI thread through the `saudade::dialogs` functions of the same names.
+The `App` keeps them in a stack over the root widget, so the app needs no
+`Dialog`, `Modal` or `FileDialog` of its own, and no handle on one passed to
+every widget that opens it.
+
+```rust
+let delete = Button::fit("Delete").on_click(|_, cx| {
+    cx.show_confirm("Delete", "Delete the selected file?", "Delete", |cx| {
+        cx.show_info("Deleted", "The file is gone.");
+    })
+    .on_cancel(|_| { /* kept */ });
+});
+
+// A model method, the startup, a test: no handler, same dialogs.
+fn save(path: &Path, text: &str) {
+    if let Err(e) = std::fs::write(path, text) {
+        dialogs::show_error("Save", format!("The file couldn't be saved: {e}"));
+    }
+}
+```
+
+| Asked for with                                  | Opens                                                      |
+| ----------------------------------------------- | ---------------------------------------------------------- |
+| `show_info` / `show_warning` / `show_error`     | a message box with that icon and OK                        |
+| `show_message(title, message, icon)`            | a message box with any `DialogIcon`, `None` included       |
+| `show_confirm(title, message, affirm, handler)` | a confirmation: `affirm`, then Cancel                      |
+| `show_modal(title, body)`                       | a dialog of the app's own: any widget as its body          |
+| `show_open(file_dialog, handler)`               | a `FileDialog` to pick a file to open                      |
+| `show_save(file_dialog, name, handler)`         | a `FileDialog` to choose where to save, `name` filled in   |
+
+Each hands back a `DialogHandle`, to chain what the dialog needs beyond
+that: `on_dismiss` (runs however it closes), `on_cancel` (Escape, the close
+button, a confirmation's Cancel), `with_size(w, h)`, and, on a confirmation,
+`with_button(label, handler)` for more actions before Cancel — "Save",
+"Don't Save", "Cancel". Kept, the handle tells whether the dialog is still
+`is_open()`, and `close()`s it from outside: a "Working…" dialog when the
+work is done.
+
+How the stack behaves:
+
+- What a handler asks for opens at the end of the event it handles; what
+  other code asks for, before the app next waits for an event.
+- A dialog opens over whatever is open, the dialog whose handler asked for
+  it included — a form that opens a picker, a preferences dialog whose Add
+  button opens a form — and only the dialog on top takes input. Events that
+  aren't input — ticks, the window coming to the front — reach the root and
+  every dialog, so timers and background polling go on.
+- A message or confirmation box asked for while another is on top waits
+  its turn: a handler that reports three problems shows them in order.
+- Closing the app's window cancels the dialogs top-down before the root's
+  `on_cancel`, so a dialog previewing its edits live takes them back.
+- The widget that opened a dialog doesn't see the event that closes it —
+  the dialog takes it. It learns of the change in `on_dismiss`, or pulls it
+  with `update_with`, which runs after whichever event changed it.
+
+`MockBackend` keeps the same stack over the tree it is handed: the top
+dialog takes the events a test dispatches, and `MockBackend::dialogs` lists
+what is open — the title, and for a box its message, icon and buttons.
+
+Dialogs an app owns as overlays (below) still work, but shouldn't be opened
+while a dialog of the stack is up: the stack's dialog takes the input, and
+the overlay's would sit beneath it out of reach.
+
 ### `Modal`
 
 The general-purpose modal dialog: it hosts any widget as the body of a
@@ -2079,9 +2147,8 @@ draws its title bar and close button (or saudade does, on a Wayland
 compositor that leaves that to the program), and it belongs to the window beneath
 the way a native dialog does (see "Backends").
 
-Most dialogs are opened from a handler, and the handler's `EventCtx` opens
-them: `show_modal(title, body)` puts the body in a dialog the `App` keeps
-over the root widget, with no `Modal` of the app's own.
+Most dialogs are opened with `show_modal(title, body)` (see "Dialogs from
+anywhere"), which puts the body in a `Modal` of the stack:
 
 ```rust
 let open = Button::fit("Set value…").on_click(|_, cx| {
@@ -2091,22 +2158,19 @@ let open = Button::fit("Set value…").on_click(|_, cx| {
         .add(Slider::fit(0, 100))
         .add(Button::fit("OK").with_default(true).on_click(|_, cx| cx.request_dismiss()));
     cx.show_modal("Set value", body)
-        .on_dismiss(|_| { /* runs however the dialog closes: commit what it edited */ });
+        .on_dismiss(|_| { /* runs however the dialog closes: commit what it edited */ })
+        .on_cancel(|_| { /* Escape or the close button: take it back */ });
     // .with_size(w, h) for a body with no size of its own
 });
 ```
 
-A dialog opened from inside another one is stacked on it, and the one
-beneath gets the keyboard back when it closes — a form that opens a picker,
-a preferences dialog whose Add button opens a form of its own. The body is
-any widget, so a dialog used in several places is a function that builds
-its body (or a widget type of the app's own) and a `show_modal` where it is
-opened; what the body changes reaches the app through the `Shared` values
-its handlers captured.
+The body is any widget, so a dialog used in several places is a function
+that builds its body (or a widget type of the app's own) and a `show_modal`
+where it is opened; what the body changes reaches the app through the
+`Shared` values its handlers captured.
 
-A `Modal` can also be owned, for a dialog the app keeps and reopens, or
-closes from outside with `Modal::dismiss`. It sits in the widget tree as an
-overlay of the root `Column`, painting nothing until it is shown. Whatever
+A `Modal` can also be owned and kept, as an overlay of the root `Column`,
+painting nothing until it is shown. Whatever
 opens it needs a handle on it too, so hold it in a `Shared<Modal>` and add a
 clone of that to the tree — a `Shared<W>` of any widget is a widget:
 
@@ -2147,46 +2211,33 @@ Closing it:
   body consumes that Escape first. The body's `Widget::on_cancel` runs
   before the dialog goes away, so a dialog that previews its edits live
   can roll them back there.
-- `on_dismiss` runs after either of those. `dismiss()` closes the dialog
-  from code without running it.
+- `on_cancel` runs when it was cancelled, after the body's own, and
+  `on_dismiss` after either. `dismiss()` closes the dialog from code
+  without running them.
 
 A body can open popups of its own: a `Dropdown` in it drops its list in a
 window nested inside the dialog's. `examples/dialogs.rs` has a custom
 dialog that previews a slider's value live, keeps it on OK, and reverts it
-on Cancel, Escape, or the close button; the `circle_drawer` example hosts
-its diameter slider in a `Modal` too.
+on Cancel, Escape, or the close button; the `circle_drawer` example opens
+its diameter slider with `show_modal`.
 
 ### `Dialog`
 
 The ready-made message box, built on `Modal`: an icon, the message, and an
 OK button, in a window with the title given.
 
-Most apps never make one. Any handler can show a box through its
-`EventCtx`, and the `App` shows it in a `Dialog` of its own, kept over the
-root widget:
+Most apps never make one: `show_info` and its siblings (see "Dialogs from
+anywhere") show the box in a `Dialog` of the stack.
 
 ```rust
 let save = Button::fit("Save").on_click(|_, cx| {
     cx.show_info("Information", "Your changes have been saved.");
 });
-// Also: cx.show_warning, cx.show_error, cx.show_message(title, message, icon),
-// and cx.show_confirm(title, message, affirm, on_confirm).
 ```
 
-Boxes take turns: one asked for while another message or confirmation box
-is on top opens once that one is closed, so a handler that reports three
-problems shows them in order. A box asked for from inside a dialog opened
-with `show_modal` opens over it at once.
-
-`MockBackend` keeps these dialogs over the tree it is handed, as the `App`
-keeps them over its root: the top one takes the events a test dispatches,
-and `MockBackend::dialogs` lists what is open, with the title, and the
-message and icon of a box.
-
-An app that wants more — an `on_dismiss` handler, a size of its own — owns a
-`Dialog` the way it owns a `Modal`: a `Shared<Dialog>`, a clone of which is
-added with `Column::add_overlay`. One `Dialog` can show any number of
-messages in turn.
+An app can still own one the way it owns a `Modal`: a `Shared<Dialog>`, a
+clone of which is added with `Column::add_overlay`. One `Dialog` can show
+any number of messages in turn.
 
 ```rust
 let dialog = Dialog::new().shared();
@@ -2201,15 +2252,15 @@ The box keeps the classic width, word-wraps the message to it the way a
 `Label` wraps, and grows in height to fit the lines that takes — a `\n` is
 only needed to start a new paragraph. `with_size` pins the box to a size of
 your choosing instead; the message then wraps to that width and is cut off
-above the buttons if it doesn't fit. As its size depends on the font, the
-box measures itself on the first paint after it is shown, and its window
-opens then. OK, Enter, Space, Escape, and the window's close button all
-dismiss it, and `on_dismiss` runs whichever it was: the `picker` example
-closes its main window from there.
+above the buttons if it doesn't fit. The box measures its message as it is
+shown, with the fonts the windows paint with, and asks for its window at
+once. OK, Enter, Space, Escape, and the window's close button all dismiss
+it, and `on_dismiss` runs whichever it was: the `picker` example closes its
+main window from there.
 
-`show_confirm` — on a `Dialog`, or on the `EventCtx` — asks before
-something consequential: a warning icon, the message, and two buttons —
-Cancel, and one labeled as you choose, which runs the handler.
+`show_confirm` — on a `Dialog`, on the `EventCtx`, or in `dialogs` — asks
+before something consequential: a warning icon, the message, and two
+buttons — Cancel, and one labeled as you choose, which runs the handler.
 
 ```rust
 dialog.update(|d| {
@@ -2224,9 +2275,11 @@ dialog.update(|d| {
 
 Cancel is the default button and starts out with the focus, so Enter — like
 Escape and the close button — backs out without running the handler; only
-the affirmative button confirms. `on_dismiss` still runs on every close,
-so to tell the two apart, have the handler note that it ran (the `dialogs`
-example sets an `Rc<Cell<bool>>`).
+the affirmative button confirms. Asked for through the stack, the box's
+`DialogHandle` takes an `on_cancel` for the way out, and more actions with
+`with_button`; an owned `Dialog` runs only its `on_dismiss` on every close,
+so to tell the two apart there, have the handler note that it ran (the
+`dialogs` example sets an `Rc<Cell<bool>>`).
 
 ### `FileDialog`
 
@@ -2239,10 +2292,23 @@ layout modern KDE / Windows pickers use, rather than the Win 3.1 two-column
 focuses its control: **Alt+L** ("Location") the list, **Alt+N** the File name
 field, **Alt+T** the File types filter.
 
-Own it as an overlay (`Shared<FileDialog>` added with
-`Column::add_overlay`, exactly like `Dialog`) and open it with `show_open` or
-`show_save`, passing a callback that receives the chosen `Path` on confirm.
-Cancel / Escape / the window's close button just close it.
+Build one with the filters and starting directory you want and hand it to
+`show_open` or `show_save` (see "Dialogs from anywhere"), with a callback
+that receives the chosen `Path` on confirm. Cancel / Escape / the window's
+close button just close it.
+
+```rust
+// From a menu / button handler:
+let dialog = FileDialog::new().with_filters(vec![
+    FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+    FileFilter::all_files(),
+]);
+cx.show_open(dialog, |cx, path| { /* load `path` … */ });
+```
+
+It can also be owned as an overlay (`Shared<FileDialog>` added with
+`Column::add_overlay`, exactly like `Dialog`) and opened with its own
+`show_open` or `show_save`:
 
 ```rust
 let dialog = FileDialog::new()

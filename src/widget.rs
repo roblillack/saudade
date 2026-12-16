@@ -454,7 +454,13 @@ pub(crate) fn fit_tree(widget: &mut dyn Widget, painter: &Painter, theme: &Theme
 thread_local! {
     /// The theme the app fits its widgets with: see [`set_fit_theme`].
     static FIT_THEME: RefCell<Option<Theme>> = const { RefCell::new(None) };
+    /// The fonts widgets are fit with outside a paint, in place of the
+    /// system's: see [`set_fit_fonts`].
+    static FIT_FONTS: RefCell<Option<FitFonts>> = const { RefCell::new(None) };
 }
+
+/// Sans, serif and mono, as [`set_fit_fonts`] takes them.
+pub(crate) type FitFonts = [Option<std::rc::Rc<crate::font::Font>>; 3];
 
 /// Fit widgets with `theme` from now on — the app's light theme, which it fits
 /// its root with — wherever they are fit after the window opens: in a
@@ -463,24 +469,43 @@ pub(crate) fn set_fit_theme(theme: Theme) {
     FIT_THEME.set(Some(theme));
 }
 
-/// [Fit](Widget::fit) `widget` and everything in it with the fonts every
-/// window paints with, and the theme the app fits with (the default theme
-/// before an app runs).
-pub(crate) fn fit_with_system_fonts(widget: &mut dyn Widget) {
+/// Fit widgets with `fonts` from now on, where they are fit outside a paint,
+/// rather than with the system's: the fonts a
+/// [`MockBackend`](crate::mock::MockBackend) paints with, so what it shows
+/// later is measured with the fonts it is drawn in.
+pub(crate) fn set_fit_fonts(fonts: FitFonts) {
+    FIT_FONTS.set(Some(fonts));
+}
+
+/// Run `f` with a painter that measures as the windows paint — with the
+/// system's fonts, or those [`set_fit_fonts`] gave — and the theme the app
+/// fits with (the default theme before an app runs): for widgets measured
+/// outside a paint, when they are shown.
+pub(crate) fn with_fit_painter<R>(f: impl FnOnce(&Painter, &Theme) -> R) -> R {
     use crate::font::{Font, FontFamily, FontSet};
-    let [sans, serif, mono] =
-        [FontFamily::Sans, FontFamily::Serif, FontFamily::Mono].map(Font::system);
-    let fonts = FontSet {
+    let fonts = FIT_FONTS
+        .with_borrow(|fonts| fonts.clone())
+        .unwrap_or_else(|| {
+            [FontFamily::Sans, FontFamily::Serif, FontFamily::Mono].map(Font::system)
+        });
+    let [sans, serif, mono] = &fonts;
+    let set = FontSet {
         sans: sans.as_deref(),
         serif: serif.as_deref(),
         mono: mono.as_deref(),
     };
     let mut nothing: [u32; 0] = [];
-    let painter = Painter::new(&mut nothing, 0, 0, 1.0, 0, 0, fonts);
+    let painter = Painter::new(&mut nothing, 0, 0, 1.0, 0, 0, set);
     let theme = FIT_THEME
         .with_borrow(|theme| theme.clone())
         .unwrap_or_default();
-    fit_tree(widget, &painter, &theme);
+    f(&painter, &theme)
+}
+
+/// [Fit](Widget::fit) `widget` and everything in it outside a paint — see
+/// [`with_fit_painter`].
+pub(crate) fn fit_with_system_fonts(widget: &mut dyn Widget) {
+    with_fit_painter(|painter, theme| fit_tree(widget, painter, theme));
 }
 
 /// Paint `root` the way a window that has no surfaces to give its panes shows

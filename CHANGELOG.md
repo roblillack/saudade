@@ -12,18 +12,25 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
-- Dialogs from any handler: `EventCtx::show_info`, `show_warning`,
-  `show_error`, `show_message` and `show_confirm` show a message box, and
-  `EventCtx::show_modal(title, body)` opens a dialog of the app's own, with
-  `on_dismiss` and `with_size` on the `ModalRequest` it returns. The `App`
-  keeps them over the root widget, so an app no longer needs a `Shared<Dialog>`
-  or `Shared<Modal>` overlay, or a handle on one passed to every widget that
-  opens it. A dialog opened from a dialog is stacked on it; a message box
-  asked for while another is on top waits its turn. It works from menu items
-  too, the macOS menu bar's included. `MockBackend` keeps the dialogs over the
-  tree it is handed, sends them the events a test dispatches, and lists them
-  with `MockBackend::dialogs`. The `notepad`, `flight_booker` and
-  `circle_drawer` examples open their dialogs this way.
+- Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
+  `show_message`, `show_confirm`, `show_modal(title, body)`, `show_open` and
+  `show_save` — and the `saudade::dialogs` functions of the same names, for
+  code that isn't a handler — open a message box, a confirmation, a dialog of
+  the app's own or a file dialog in a stack the `App` keeps over the root
+  widget. An app no longer needs a `Shared<Dialog>`, `Shared<Modal>` or
+  `Shared<FileDialog>` overlay, or a handle on one passed to every widget that
+  opens it. Each hands back a `DialogHandle` with `on_dismiss`, `on_cancel`,
+  `with_size`, `with_button` (more actions on a confirmation: Save / Don't
+  Save / Cancel), `is_open` and `close`. A dialog opened from a dialog is
+  stacked on it; a box asked for while another is on top waits its turn;
+  ticks and other events that aren't input reach the root and every dialog;
+  closing the window cancels the dialogs top-down. `MockBackend` keeps the
+  same stack over the tree it is handed and lists it with
+  `MockBackend::dialogs`. The `notepad`, `flight_booker` and `circle_drawer`
+  examples open their dialogs this way.
+- `Modal::on_cancel`: runs when a dialog is closed with Escape or its
+  window's close button rather than by its content.
+
 - Overlay windows: `WindowConfig::with_overlay(Stacking::Normal)` (or
   `Stacking::Below`, `Stacking::Above`) makes the main window a borderless,
   see-through layer over the whole display, for sticky notes and desktop
@@ -206,6 +213,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- A `Dialog` measures its message as it is shown, and asks for its window at
+  once, rather than at the next paint; until then it took no keys.
+- A `Modal` bigger than the window it opens over is put at that window's
+  corner rather than at the root's, so two dialogs of one size stacked over
+  each other keep windows of their own.
 - **Breaking:** `WindowConfig::new` takes only the title and opens the
   window as big as its root widget; `with_size(w, h)` gives it a size of its
   own, and `WindowConfig::size` is an `Option`. The other settings are named

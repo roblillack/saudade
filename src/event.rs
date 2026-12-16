@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
+use crate::dialogs::{self, DialogHandle};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
-use crate::widgets::{DialogIcon, DialogRequest, MessageRequest, ModalRequest};
+use crate::widgets::{DialogIcon, FileDialog};
 
 /// How many document lines one mouse-wheel detent (notch) scrolls. Matches the
 /// modern desktop default of three lines per notch. The platform backends
@@ -597,10 +598,6 @@ pub struct EventCtx {
     /// Where the caret of a widget that takes text input sits, set when it
     /// calls [`Self::set_ime_area`] — what keeps the input method enabled.
     pub(crate) ime_area: Option<Rect>,
-    /// The message boxes and dialogs handlers asked for with
-    /// [`Self::show_info`], [`Self::show_modal`] and their siblings, in the
-    /// order they asked, for the app to open once the dispatch is over.
-    pub(crate) dialog_requests: Vec<DialogRequest>,
 }
 
 impl EventCtx {
@@ -630,7 +627,6 @@ impl EventCtx {
             modifiers: Modifiers::default(),
             title_request: None,
             ime_area: None,
-            dialog_requests: Vec::new(),
         }
     }
 
@@ -903,26 +899,34 @@ impl EventCtx {
     /// The box is a window of its own, modal to the windows beneath it, which
     /// OK, Enter, Space, Escape and its close button close. It opens over
     /// whatever dialogs are open, but a box asked for while another message
-    /// or confirmation box is on top waits its turn, and opens once that one
-    /// is closed — so boxes asked for one after another show in that order.
-    ///
-    /// [`App`](crate::App) keeps the boxes, and the dialogs
-    /// [`Self::show_modal`] opens, over the root widget;
-    /// [`MockBackend`](crate::mock::MockBackend) keeps them over the tree it
-    /// is handed, and [`MockBackend::dialogs`](crate::mock::MockBackend::dialogs)
-    /// says which are open.
-    pub fn show_info(&mut self, title: impl Into<String>, message: impl Into<String>) {
-        self.show_message(title, message, DialogIcon::Info);
+    /// or confirmation box is on top waits its turn — see
+    /// [`dialogs`](crate::dialogs), which also opens boxes where there is no
+    /// handler. The [`DialogHandle`] it hands back sets what runs when it
+    /// closes.
+    pub fn show_info(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> DialogHandle {
+        dialogs::show_info(title, message)
     }
 
     /// [`Self::show_info`] with a warning icon.
-    pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) {
-        self.show_message(title, message, DialogIcon::Warning);
+    pub fn show_warning(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> DialogHandle {
+        dialogs::show_warning(title, message)
     }
 
     /// [`Self::show_info`] with an error icon.
-    pub fn show_error(&mut self, title: impl Into<String>, message: impl Into<String>) {
-        self.show_message(title, message, DialogIcon::Error);
+    pub fn show_error(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> DialogHandle {
+        dialogs::show_error(title, message)
     }
 
     /// [`Self::show_info`] with the icon `icon` — or none, with
@@ -932,9 +936,8 @@ impl EventCtx {
         title: impl Into<String>,
         message: impl Into<String>,
         icon: DialogIcon,
-    ) {
-        let request = MessageRequest::message(title, message, icon);
-        self.dialog_requests.push(DialogRequest::Message(request));
+    ) -> DialogHandle {
+        dialogs::show_message(title, message, icon)
     }
 
     /// Ask before doing something consequential: a box with `message`, a
@@ -952,16 +955,17 @@ impl EventCtx {
     /// ```
     ///
     /// Cancel, Enter, Escape and the close button close the box without
-    /// running `on_confirm`.
+    /// running `on_confirm`, and run [`DialogHandle::on_cancel`] instead.
+    /// [`DialogHandle::with_button`] adds more actions before Cancel — "Save",
+    /// "Don't Save", "Cancel".
     pub fn show_confirm(
         &mut self,
         title: impl Into<String>,
         message: impl Into<String>,
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
-    ) {
-        let request = MessageRequest::confirm(title, message, affirm, on_confirm);
-        self.dialog_requests.push(DialogRequest::Message(request));
+    ) -> DialogHandle {
+        dialogs::show_confirm(title, message, affirm, on_confirm)
     }
 
     /// Open a dialog of the app's own: `content` in a window titled `title`,
@@ -984,29 +988,63 @@ impl EventCtx {
     /// ```
     ///
     /// The dialog is as big as `content` — see [`Modal`](crate::Modal) for
-    /// what that takes — unless [`with_size`](ModalRequest::with_size) says
-    /// otherwise. `content` closes it with [`Self::request_dismiss`], from an
-    /// OK or Close button; Escape and the window's close button close it too,
-    /// after the content's [`on_cancel`](Widget::on_cancel) has had the
-    /// chance to take back what it changed.
-    /// [`on_dismiss`](ModalRequest::on_dismiss) runs whichever it was.
+    /// what that takes — unless [`DialogHandle::with_size`] says otherwise.
+    /// `content` closes it with [`Self::request_dismiss`], from an OK or
+    /// Close button; Escape and the window's close button cancel it, after
+    /// the content's [`on_cancel`](Widget::on_cancel) has had the chance to
+    /// take back what it changed. [`DialogHandle::on_dismiss`] runs however it
+    /// closed, [`DialogHandle::on_cancel`] when it was cancelled.
     ///
     /// It opens over whatever dialogs are open, the one whose handler asked
     /// for it included: a dialog opened from a dialog is stacked on it, and
-    /// the one beneath gets the keyboard back when it closes. What the content
+    /// the one beneath gets the input back when it closes. What the content
     /// changes reaches the rest of the app the way any handler's changes do,
     /// through the [`Shared`](crate::Shared) values its handlers captured.
+    /// The widget that opened it doesn't see the event that closes it — the
+    /// dialog takes it — so a widget showing what the dialog changed learns of
+    /// it in [`on_dismiss`](DialogHandle::on_dismiss), or pulls it with
+    /// [`update_with`](crate::WidgetExt::update_with), which runs after
+    /// whichever event changed it.
     pub fn show_modal(
         &mut self,
         title: impl Into<String>,
         content: impl Widget + 'static,
-    ) -> &mut ModalRequest {
-        let request = ModalRequest::new(title.into(), Box::new(content));
-        self.dialog_requests.push(DialogRequest::Modal(request));
-        match self.dialog_requests.last_mut() {
-            Some(DialogRequest::Modal(request)) => request,
-            _ => unreachable!("the request just pushed is a modal one"),
-        }
+    ) -> DialogHandle {
+        dialogs::show_modal(title, content)
+    }
+
+    /// Ask for a file to open, in a file dialog with `dialog`'s filters and
+    /// starting directory: `on_open` runs with the path the user picks. Cancel
+    /// and Escape close it without calling back.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let open = Button::fit("Open…").on_click(|_, cx| {
+    ///     let dialog = FileDialog::new().with_filters(vec![
+    ///         FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+    ///         FileFilter::all_files(),
+    ///     ]);
+    ///     cx.show_open(dialog, |_, path| println!("open {}", path.display()));
+    /// });
+    /// ```
+    pub fn show_open(
+        &mut self,
+        dialog: FileDialog,
+        on_open: impl FnMut(&mut EventCtx, &std::path::Path) + 'static,
+    ) -> DialogHandle {
+        dialogs::show_open(dialog, on_open)
+    }
+
+    /// Ask where to save a file, in a file dialog with `dialog`'s filters and
+    /// starting directory and `suggested_name` filled in: `on_save` runs with
+    /// the path the user chooses, which need not exist yet.
+    pub fn show_save(
+        &mut self,
+        dialog: FileDialog,
+        suggested_name: impl Into<String>,
+        on_save: impl FnMut(&mut EventCtx, &std::path::Path) + 'static,
+    ) -> DialogHandle {
+        dialogs::show_save(dialog, suggested_name, on_save)
     }
 
     /// Ask the runtime to resize the window to `width × height` *logical*

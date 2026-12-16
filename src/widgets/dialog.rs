@@ -1,13 +1,15 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::event::{Event, EventCtx};
 use crate::font::FontFamily;
 use crate::geometry::{Rect, Size};
 use crate::include_svg;
 use crate::painter::Painter;
-use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
-use crate::widgets::modal::Modal;
+use crate::widgets::modal::{Modal, ModalRequest};
 use crate::widgets::{Button, Container, Label};
 
 const BUTTON_W: i32 = 70;
@@ -96,29 +98,29 @@ pub enum DialogIcon {
 ///
 /// `Dialog` is the ready-made message box built on the general-purpose
 /// [`Modal`]: it hosts a body that draws an icon, the message, and a single OK
-/// button. The message is word-wrapped to the box's classic width (see
-/// [`Painter::wrap_text`]), and the box grows in height to fit it, so it takes
-/// no line breaks of its own — a `\n` is for starting a new paragraph. OK,
-/// Enter, Space, Escape, or the window's close button all dismiss it.
+/// button — or, as a [confirmation](Self::show_confirm), a row of buttons
+/// ending in Cancel. The message is word-wrapped to the box's classic width
+/// (see [`Painter::wrap_text`]), and the box grows in height to fit it, so it
+/// takes no line breaks of its own — a `\n` is for starting a new paragraph.
+/// OK, Enter, Space, Escape, or the window's close button all dismiss it.
 ///
-/// A handler that only has something to say needs no `Dialog` of its own:
-/// [`EventCtx::show_info`] and its siblings show the box in the one
-/// [`App`](crate::App) keeps over the root widget. An app that wants more — an
-/// [`on_dismiss`](Dialog::on_dismiss) handler, a [size](Dialog::with_size) of
-/// its own — owns one as an overlay (a [`Shared<Dialog>`](crate::Shared) added
-/// with [`Column::add_overlay`](crate::Column::add_overlay)) and calls
-/// `show_warning` / `show_info` / `show_error` to display it.
+/// Most apps never own one: [`EventCtx::show_info`] and its siblings — or
+/// [`dialogs::show_info`](crate::dialogs::show_info) and its siblings, where
+/// there is no handler — show the box in the stack of dialogs the
+/// [`App`](crate::App) keeps over the root widget, and hand back a
+/// [`DialogHandle`](crate::dialogs::DialogHandle) for its handlers and size.
+/// An app can still own one as an overlay (a [`Shared<Dialog>`](crate::Shared)
+/// added with [`Column::add_overlay`](crate::Column::add_overlay)) and call
+/// `show_warning` / `show_info` / `show_error` to display it; it shouldn't open
+/// one that way while a dialog of the stack is up, which would take the events
+/// meant for it.
 ///
 /// As with any [`Modal`], the dialog opens in a real top-level window
 /// (transient to the main window, with server-side decorations), so no
 /// client-side title bar is drawn — the title rides along on the
-/// [`PopupRequest`] and becomes the OS window title.
-///
-/// How big that window has to be depends on how the message wraps, which
-/// takes a font to work out, so the box measures itself on the first paint
-/// after it is shown and opens its window then — like a
-/// [`ContextMenu`](crate::ContextMenu) does. It counts as open from the moment
-/// it is shown.
+/// [`PopupRequest`] and becomes the OS window title. How big the window is
+/// depends on how the message wraps, which the box works out as it is shown,
+/// with the fonts the windows paint with.
 ///
 /// To run code when the dialog closes (the classic "OK closes the window"),
 /// install an [`on_dismiss`](Dialog::on_dismiss) handler.
@@ -127,24 +129,28 @@ pub struct Dialog {
     /// Explicit size set via [`with_size`]; `None` lets the dialog size itself
     /// to its message each time it's shown.
     size: Option<Size>,
-    /// The box last asked for, until a paint has measured and opened it.
-    pending: Option<MessageRequest>,
-    /// Showing a box repaints the whole window through it, for the paint
-    /// that measures and opens it.
-    redraw: Redraw,
 }
 
-/// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, waiting for
-/// a painter to measure its message with — or one a handler asked for with
-/// [`EventCtx::show_info`] and its siblings, on its way to the app's own
-/// dialogs (see [`DialogHost`](crate::widgets::DialogHost)).
+type Handler = Box<dyn FnMut(&mut EventCtx)>;
+
+/// What the cancel handler of the box on show is kept in: Escape and the
+/// close button reach it through the [`Modal`], the Cancel button directly.
+type SharedHandler = Rc<RefCell<Option<Handler>>>;
+
+/// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, or one asked
+/// for with [`show_info`](crate::dialogs::show_info) and its siblings, on its
+/// way to the stack an app keeps over its root (see
+/// [`DialogHost`](crate::widgets::DialogHost)).
 pub(crate) struct MessageRequest {
     title: String,
     icon: DialogIcon,
     message: String,
-    /// A confirm box's affirmative button: its label and what it runs. `None`
-    /// for a message box, which has just OK.
-    confirm: Option<(String, ConfirmHandler)>,
+    /// The buttons of a confirmation box but Cancel, which comes last — each
+    /// label with what it runs. Empty for a message box, which has just OK.
+    buttons: Vec<(String, Handler)>,
+    size: Option<Size>,
+    on_dismiss: Option<Handler>,
+    on_cancel: Option<Handler>,
 }
 
 impl MessageRequest {
@@ -158,7 +164,10 @@ impl MessageRequest {
             title: title.into(),
             icon,
             message: message.into(),
-            confirm: None,
+            buttons: Vec::new(),
+            size: None,
+            on_dismiss: None,
+            on_cancel: None,
         }
     }
 
@@ -170,10 +179,8 @@ impl MessageRequest {
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) -> Self {
         Self {
-            title: title.into(),
-            icon: DialogIcon::Warning,
-            message: message.into(),
-            confirm: Some((affirm.into(), Box::new(on_confirm))),
+            buttons: vec![(affirm.into(), Box::new(on_confirm))],
+            ..Self::message(title, message, DialogIcon::Warning)
         }
     }
 
@@ -189,9 +196,34 @@ impl MessageRequest {
         self.icon
     }
 
-    /// The affirmative button's label, for a confirmation box.
-    pub(crate) fn affirm(&self) -> Option<&str> {
-        self.confirm.as_ref().map(|(label, _)| label.as_str())
+    /// The labels of the buttons the box shows, left to right.
+    pub(crate) fn button_labels(&self) -> Vec<String> {
+        if self.buttons.is_empty() {
+            return vec!["OK".to_string()];
+        }
+        let mut labels: Vec<String> = self.buttons.iter().map(|(l, _)| l.clone()).collect();
+        labels.push(CANCEL_LABEL.to_string());
+        labels
+    }
+
+    /// Another button for a confirmation box, before Cancel. A message box
+    /// keeps just its OK.
+    pub(crate) fn add_button(&mut self, label: String, handler: Handler) {
+        if !self.buttons.is_empty() {
+            self.buttons.push((label, handler));
+        }
+    }
+
+    pub(crate) fn set_size(&mut self, size: Size) {
+        self.size = Some(size);
+    }
+
+    pub(crate) fn set_on_dismiss(&mut self, handler: Handler) {
+        self.on_dismiss = Some(handler);
+    }
+
+    pub(crate) fn set_on_cancel(&mut self, handler: Handler) {
+        self.on_cancel = Some(handler);
     }
 }
 
@@ -200,8 +232,6 @@ impl Dialog {
         Self {
             modal: Modal::new(),
             size: None,
-            pending: None,
-            redraw: Redraw::new(),
         }
     }
 
@@ -210,7 +240,7 @@ impl Dialog {
     /// still wraps to the width this leaves it, and is cut off above the
     /// buttons if it doesn't fit.
     pub fn with_size(mut self, width: i32, height: i32) -> Self {
-        self.size = Some(Size::new(width.max(120), height.max(60)));
+        self.size = Some(Size::new(width, height));
         self
     }
 
@@ -250,55 +280,75 @@ impl Dialog {
         self.show_request(MessageRequest::confirm(title, message, affirm, on_confirm));
     }
 
-    /// Show the box `request` describes, in place of any shown before.
+    /// Show the box `request` describes, in place of any shown before. It is
+    /// measured, and its window asked for, at once.
     pub(crate) fn show_request(&mut self, request: MessageRequest) {
-        self.pending = Some(request);
-        self.redraw.request_full();
+        crate::widget::with_fit_painter(|painter, theme| self.open(request, painter, theme));
     }
 
     pub fn dismiss(&mut self) {
-        self.pending = None;
         self.modal.dismiss();
     }
 
     pub fn is_open(&self) -> bool {
-        self.pending.is_some() || self.modal.is_open()
+        self.modal.is_open()
     }
 
-    /// Open the box last asked for, if any, now that there is a painter to
-    /// measure its message with.
-    fn open_pending(&mut self, painter: &Painter, theme: &Theme) {
-        let Some(MessageRequest {
+    /// Cancel the box as Escape would — see [`Modal`].
+    pub(crate) fn cancel(&mut self, ctx: &mut EventCtx) {
+        self.modal.cancel(ctx);
+    }
+
+    /// Open the box `request` describes, measured with `painter`.
+    fn open(&mut self, request: MessageRequest, painter: &Painter, theme: &Theme) {
+        let MessageRequest {
             title,
             icon,
             message,
-            confirm,
-        }) = self.pending.take()
-        else {
-            return;
-        };
+            buttons,
+            size,
+            on_dismiss,
+            on_cancel,
+        } = request;
         let message = Label::new(Rect::new(0, 0, 0, 0), message);
-        let (size, body): (Size, Box<dyn Widget>) = match confirm {
-            None => {
-                let size = self
-                    .size
-                    .unwrap_or_else(|| fit(painter, theme, &message, icon, BUTTON_W));
-                (size, Box::new(MessageBody::new(icon, message)))
-            }
-            Some((affirm, on_confirm)) => {
-                let widths = (
-                    confirm_button_w(painter, theme, &affirm),
-                    confirm_button_w(painter, theme, CANCEL_LABEL),
-                );
-                let size = self.size.unwrap_or_else(|| {
-                    let buttons_w = widths.0 + CONFIRM_BTN_GAP + widths.1;
-                    fit(painter, theme, &message, icon, buttons_w)
-                });
-                let body = ConfirmBody::new(icon, message, affirm, widths, on_confirm, size);
-                (size, Box::new(body))
-            }
+        let size = size.or(self.size);
+        let cancel: SharedHandler = Rc::new(RefCell::new(on_cancel));
+        let body: Box<dyn Widget>;
+        let size = if buttons.is_empty() {
+            let size = size.unwrap_or_else(|| fit(painter, theme, &message, icon, BUTTON_W));
+            body = Box::new(MessageBody::new(icon, message));
+            size
+        } else {
+            let mut row: Vec<(String, i32, Option<Handler>)> = buttons
+                .into_iter()
+                .map(|(label, handler)| {
+                    let w = confirm_button_w(painter, theme, &label);
+                    (label, w, Some(handler))
+                })
+                .collect();
+            let cancel_w = confirm_button_w(painter, theme, CANCEL_LABEL);
+            row.push((CANCEL_LABEL.to_string(), cancel_w, None));
+            let size = size.unwrap_or_else(|| {
+                let total: i32 = row.iter().map(|(_, w, _)| w).sum();
+                let gaps = CONFIRM_BTN_GAP * (row.len() as i32 - 1);
+                fit(painter, theme, &message, icon, total + gaps)
+            });
+            body = Box::new(ConfirmBody::new(icon, message, row, cancel.clone(), size));
+            size
         };
-        self.modal.open_with(title, Some(size), body);
+        self.modal.set_on_cancel(move |ctx| {
+            if let Some(handler) = cancel.borrow_mut().as_mut() {
+                handler(ctx);
+            }
+        });
+        let request = ModalRequest {
+            on_dismiss,
+            ..ModalRequest::new(title, body)
+        };
+        self.modal.open_request(ModalRequest {
+            size: Some(Size::new(size.w.max(120), size.h.max(60))),
+            ..request
+        });
     }
 }
 
@@ -309,8 +359,7 @@ impl Default for Dialog {
 }
 
 // `Dialog` is a `Modal` with a fixed body, so every `Widget` method delegates
-// straight through — once the box is open. Until then it measures itself in
-// whichever paint comes first, and holds on to the input meanwhile.
+// straight through.
 impl Widget for Dialog {
     fn bounds(&self) -> Rect {
         self.modal.bounds()
@@ -319,38 +368,22 @@ impl Widget for Dialog {
         self.modal.layout(bounds);
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        painter.track(&self.redraw, self.paint_bounds());
-        self.open_pending(painter, theme);
         self.modal.paint(painter, theme);
     }
     fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        // A dialog shown from inside another one is only painted in that
-        // one's pass, which comes through here.
-        self.open_pending(painter, theme);
         self.modal.paint_overlay(painter, theme);
     }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        if self.pending.is_some() {
-            // Shown, but not measured yet: make sure a paint comes to measure
-            // it in, even if whatever showed it didn't ask for one, and keep
-            // the input from the widgets behind it as the open box will.
-            ctx.request_paint();
-            ctx.consume_event();
-            return;
-        }
         self.modal.event(event, ctx);
-    }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
     }
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         f(&mut self.modal);
     }
     fn captures_pointer(&self) -> bool {
-        self.pending.is_some() || self.modal.captures_pointer()
+        self.modal.captures_pointer()
     }
     fn accepts_accelerators(&self) -> bool {
-        self.pending.is_some() || self.modal.accepts_accelerators()
+        self.modal.accepts_accelerators()
     }
     fn popup_request(&self) -> Option<PopupRequest> {
         self.modal.popup_request()
@@ -359,9 +392,7 @@ impl Widget for Dialog {
         self.modal.collect_popups(out);
     }
     fn wants_ticks(&self) -> bool {
-        // A tick is an event, and an event asks for the paint that opens the
-        // box: see `event`.
-        self.pending.is_some() || self.modal.wants_ticks()
+        self.modal.wants_ticks()
     }
 }
 
@@ -440,62 +471,71 @@ impl Widget for MessageBody {
     }
 }
 
-type ConfirmHandler = Box<dyn FnMut(&mut EventCtx)>;
-
-/// The body of a [`Dialog::show_confirm`] box: an icon, the message, and a
-/// button *row* — the affirmative action plus Cancel. Mirrors [`MessageBody`]'s
-/// icon/message layout, but seats two real [`Button`]s in a [`Container`] (which
-/// owns their focus / Tab / press handling) instead of a lone OK. Only the
-/// affirmative button runs the caller's handler; Cancel — the default, and the
-/// initially-focused button — just dismisses, so Enter or a stray Space backs
-/// out without confirming.
+/// The body of a confirmation box: an icon, the message, and a button *row* —
+/// the box's actions, then Cancel. Mirrors [`MessageBody`]'s icon/message
+/// layout, but seats real [`Button`]s in a [`Container`] (which owns their
+/// focus / Tab / press handling) instead of a lone OK. Cancel — the default,
+/// and the initially-focused button — runs the cancel handler and dismisses,
+/// so Enter or a stray Space backs out without confirming.
 struct ConfirmBody {
     icon: DialogIcon,
     message: Label,
     rect: Rect,
     body: Container,
+    /// Which of the container's children Cancel is.
+    cancel_index: usize,
 }
 
 impl ConfirmBody {
-    /// `widths` are the affirmative and Cancel buttons' — measured to their
-    /// labels, as the box was sized to seat them.
+    /// `row` is the buttons left to right, each with the width measured for
+    /// its label and what it runs — `None` for Cancel, which runs `cancel`.
     fn new(
         icon: DialogIcon,
         message: Label,
-        affirm: String,
-        (aw, cw): (i32, i32),
-        mut on_confirm: ConfirmHandler,
+        row: Vec<(String, i32, Option<Handler>)>,
+        cancel: SharedHandler,
         size: Size,
     ) -> Self {
-        // A centered button row along the bottom. Affirm on the left, Cancel
-        // right.
-        let total = aw + CONFIRM_BTN_GAP + cw;
-        let bx = (size.w - total) / 2;
-        let by = size.h - BUTTON_H - PADDING;
-
-        let affirm_btn =
-            Button::new(Rect::new(bx, by, aw, BUTTON_H), affirm).on_click(move |_, ctx| {
-                on_confirm(ctx);
-                ctx.request_dismiss();
-            });
-        // Cancel is the default (Enter accelerator) and carries the visible
-        // default border, so a stray confirm key lands on the safe choice.
-        let cancel_btn = Button::new(
-            Rect::new(bx + aw + CONFIRM_BTN_GAP, by, cw, BUTTON_H),
-            CANCEL_LABEL,
-        )
-        .with_default(true)
-        .on_click(|_, ctx| ctx.request_dismiss());
-
+        // A centered button row along the bottom.
+        let total: i32 =
+            row.iter().map(|(_, w, _)| w).sum::<i32>() + CONFIRM_BTN_GAP * (row.len() as i32 - 1);
+        let mut x = (size.w - total) / 2;
+        let y = size.h - BUTTON_H - PADDING;
         let mut body = Container::new(size.w, size.h);
-        body.push(affirm_btn);
-        body.push(cancel_btn);
+        let mut cancel_index = 0;
+        for (i, (label, w, handler)) in row.into_iter().enumerate() {
+            let rect = Rect::new(x, y, w, BUTTON_H);
+            x += w + CONFIRM_BTN_GAP;
+            let button = match handler {
+                Some(mut handler) => Button::new(rect, label).on_click(move |_, ctx| {
+                    handler(ctx);
+                    ctx.request_dismiss();
+                }),
+                // Cancel is the default (Enter accelerator) and carries the
+                // visible default border, so a stray confirm key lands on the
+                // safe choice.
+                None => {
+                    cancel_index = i;
+                    let cancel = cancel.clone();
+                    Button::new(rect, label)
+                        .with_default(true)
+                        .on_click(move |_, ctx| {
+                            if let Some(handler) = cancel.borrow_mut().as_mut() {
+                                handler(ctx);
+                            }
+                            ctx.request_dismiss();
+                        })
+                }
+            };
+            body.push(button);
+        }
 
         Self {
             icon,
             message,
             rect: Rect::new(0, 0, 0, 0),
             body,
+            cancel_index,
         }
     }
 }
@@ -531,10 +571,9 @@ impl Widget for ConfirmBody {
     }
 
     fn focus_first(&mut self) -> bool {
-        // Open with Cancel (the second button) focused so Enter *and* a stray
-        // Space back out safely; confirming takes a deliberate Tab to the
-        // affirmative button.
-        self.body.focus_child(1)
+        // Open with Cancel focused so Enter *and* a stray Space back out
+        // safely; confirming takes a deliberate Tab to an action.
+        self.body.focus_child(self.cancel_index)
     }
 
     fn captures_pointer(&self) -> bool {

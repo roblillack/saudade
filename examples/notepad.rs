@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 
 use saudade::{
     Accel, App, Column, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem, MenuRole,
-    NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
-    include_svg, shared,
+    NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WindowConfig, clone, include_svg, shared,
 };
 
 const WINDOW_W: i32 = 520;
@@ -49,12 +48,6 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
     // The Open / Save As file picker, shared so both menu items drive the same
     // overlay. Notepad edits plain text, so it offers a *.txt filter plus a
     // catch-all.
-    let file_dialog = FileDialog::new()
-        .with_filters(vec![
-            FileFilter::new("Text Files (*.txt)", ["*.txt"]),
-            FileFilter::all_files(),
-        ])
-        .shared();
 
     let menu_bar = MenuBar::new(Rect::new(0, 0, WINDOW_W, MENU_BAR_H))
         .add_menu(Menu::new(
@@ -65,44 +58,32 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                     cx.request_paint();
                 }))
                 .with_accel(Accel::primary('n')),
-                MenuItem::action("&Open", clone!(file_dialog, editor, path, move |cx| {
-                    open_dialog_at(&file_dialog, &path);
-                    let editor = editor.clone();
-                    let path = path.clone();
-                    file_dialog.update(move |d| {
-                        d.show_open(move |cx, chosen| {
-                            if let Ok(content) = fs::read_to_string(chosen) {
-                                editor.update(move |e| e.set_text(&content));
-                                path.set(chosen.to_path_buf());
-                                cx.set_window_title(title_for(chosen));
-                                cx.request_paint();
-                            }
-                        })
-                    });
-                    cx.request_paint();
+                MenuItem::action("&Open", clone!(editor, path, move |cx| {
+                    let dialog = file_dialog(&path);
+                    cx.show_open(dialog, clone!(editor, path, move |cx, chosen| {
+                        if let Ok(content) = fs::read_to_string(chosen) {
+                            editor.update(move |e| e.set_text(&content));
+                            path.set(chosen.to_path_buf());
+                            cx.set_window_title(title_for(chosen));
+                        }
+                    }));
                 }))
                 .with_accel(Accel::primary('o')),
                 MenuItem::action("&Save", clone!(editor, path, move |_cx| {
                     let _ = fs::write(path.get(), editor.with(TextEditor::text));
                 }))
                 .with_accel(Accel::primary('s')),
-                MenuItem::action("Save &As...", clone!(file_dialog, editor, path, move |cx| {
-                    open_dialog_at(&file_dialog, &path);
+                MenuItem::action("Save &As...", clone!(editor, path, move |cx| {
                     let suggested = path
                         .with(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                         .unwrap_or_else(|| "Untitled.txt".to_string());
-                    let editor = editor.clone();
-                    let path = path.clone();
-                    file_dialog.update(move |d| {
-                        d.show_save(suggested, move |cx, chosen| {
-                            if fs::write(chosen, editor.with(TextEditor::text)).is_ok() {
-                                path.set(chosen.to_path_buf());
-                                cx.set_window_title(title_for(chosen));
-                            }
-                            cx.request_paint();
-                        })
-                    });
-                    cx.request_paint();
+                    let dialog = file_dialog(&path);
+                    cx.show_save(dialog, suggested, clone!(editor, path, move |cx, chosen| {
+                        if fs::write(chosen, editor.with(TextEditor::text)).is_ok() {
+                            path.set(chosen.to_path_buf());
+                            cx.set_window_title(title_for(chosen));
+                        }
+                    }));
                 }))
                 .with_accel(Accel::primary('s').shift()),
                 MenuItem::separator(),
@@ -178,7 +159,7 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                     cx.show_info(
                         "About Notepad",
                         "notepad\n\nA saudade demonstration.\n\nBuilt on saudade — a minimal Win 3.1-styled GUI toolkit in Rust.",
-                    )
+                    );
                 })
                 .with_role(MenuRole::About),
             ],
@@ -187,16 +168,14 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         // Without it a Mac shows the executable's name, `notepad`.
         .with_app_name("Notepad");
 
-    // The editor flexes to fill the window; the file dialog floats on top as
-    // an overlay (no layout slot). The About box and the warnings need none:
-    // the menu items show them with `cx.show_info` / `cx.show_warning`, in the
-    // dialog the `App` keeps over the window. The menu bar isn't part of it: `main` hands
+    // The editor fills the window. The dialogs need no place in it: the menu
+    // items open them — the file dialogs with `cx.show_open` / `cx.show_save`,
+    // the About box and the warnings with `cx.show_info` / `cx.show_warning` —
+    // in the stack of dialogs the `App` keeps over the window. The menu bar isn't part of it: `main` hands
     // it to the `App`, which on every platform but macOS puts it across the
     // top of the window, above this. The runtime auto-focuses the editor on
     // startup.
-    let root = Column::new()
-        .add_fill(editor.clone())
-        .add_overlay(file_dialog.clone());
+    let root = Column::new().add_fill(editor.clone());
 
     (
         WindowConfig::new("Notepad")
@@ -215,21 +194,26 @@ fn title_for(path: &Path) -> String {
     format!("{} - Notepad", name.to_string_lossy())
 }
 
-/// Point the file dialog at the directory holding the current document, so it
-/// reopens where the user last was rather than at the process's working
-/// directory. A no-op for a bare relative filename with no parent.
-fn open_dialog_at(file_dialog: &Shared<FileDialog>, path: &Shared<PathBuf>) {
-    if let Some(parent) = path.with(|p| p.parent().map(Path::to_path_buf)) {
-        // Treat an empty parent (a bare filename) as "current directory".
-        if !parent.as_os_str().is_empty() {
-            file_dialog.update(move |d| d.set_directory(parent));
-        }
+/// The Open / Save As file dialog: plain text with a catch-all filter, at the
+/// directory holding the current document, so it reopens where the user last
+/// was rather than at the process's working directory.
+fn file_dialog(path: &Shared<PathBuf>) -> FileDialog {
+    let dialog = FileDialog::new().with_filters(vec![
+        FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+        FileFilter::all_files(),
+    ]);
+    match path.with(|p| p.parent().map(Path::to_path_buf)) {
+        // A bare filename has an empty parent: the current directory.
+        Some(parent) if !parent.as_os_str().is_empty() => dialog.with_directory(parent),
+        _ => dialog,
     }
 }
 
 /// Shorthand: a menu callback that shows a warning with `title` and `body`.
 fn warn(title: &'static str, body: &'static str) -> impl FnMut(&mut EventCtx) + 'static {
-    move |cx| cx.show_warning(title, body)
+    move |cx| {
+        cx.show_warning(title, body);
+    }
 }
 
 const UNIMPL: &str =

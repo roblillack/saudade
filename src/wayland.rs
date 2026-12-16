@@ -100,7 +100,7 @@ use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
 use crate::widget::{Pane, PopupKind, PopupRequest, Widget};
-use crate::widgets::{DialogsHandle, show_requested};
+use crate::widgets::DialogsHandle;
 
 /// Icon sizes handed to the compositor before it has said which it wants —
 /// the ladder a desktop icon theme ships, from a title bar's 16 up to the
@@ -1372,6 +1372,17 @@ impl State {
             self.window_focused = focused;
             self.dispatch(Event::WindowFocus { focused });
         }
+        // The dialogs asked for since the last event — from an `on_update`,
+        // the startup, code that isn't a handler — and those closed from
+        // outside: what a dispatch through the root does at its end.
+        if self
+            .dialogs
+            .as_ref()
+            .is_some_and(|d| d.borrow_mut().update())
+        {
+            self.needs_redraw = true;
+            self.mark_popups_dirty();
+        }
         self.sync_popup();
         // The text input's surface may have changed hands with a dialog's.
         self.apply_ime();
@@ -1809,11 +1820,6 @@ impl State {
         ctx.dragging_out = self.drag_source.is_some();
         self.root.event(event, &mut ctx);
         self.redraw.update(&mut *self.root, &mut ctx);
-        // A dialog asked for from an `on_update`: it didn't go through the
-        // root, which opens the others.
-        if let Some(dialogs) = &self.dialogs {
-            show_requested(dialogs, &mut ctx);
-        }
         if ctx.paint_requested {
             self.needs_redraw = true;
             self.mark_popups_dirty();

@@ -47,7 +47,7 @@ use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::waker::Waker;
 use crate::widget::{PopupKind, PopupRequest, Widget};
-use crate::widgets::{DialogHost, Dialogs, DialogsHandle, MenuBar, show_requested};
+use crate::widgets::{DialogHost, Dialogs, DialogsHandle, MenuBar};
 // The main window's own drop target, where saudade has one: see
 // `AppHandler::flush_os_drags`.
 #[cfg(windows)]
@@ -1229,6 +1229,7 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         // Before the popups are brought in line: an item may have opened one.
         #[cfg(target_os = "macos")]
         self.run_menu_commands(event_loop);
+        self.update_dialogs();
         self.sync_popup(event_loop);
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
@@ -1868,6 +1869,25 @@ impl AppHandler {
         event_loop.exit();
     }
 
+    /// Open the dialogs asked for since the last event — from an
+    /// `on_update`, an item of the macOS menu bar, the startup, code that
+    /// isn't a handler — and close those closed from outside: what a dispatch
+    /// through the root does at its end, for everything else. Waits for the
+    /// window, which the dialogs are centered over.
+    fn update_dialogs(&mut self) {
+        if self.main_win.is_none() {
+            return;
+        }
+        let changed = self
+            .dialogs
+            .as_ref()
+            .is_some_and(|dialogs| dialogs.borrow_mut().update());
+        if changed {
+            self.needs_redraw = true;
+            self.mark_popups_dirty();
+        }
+    }
+
     /// A fresh [`EventCtx`] for a dispatch, filled in with what the runtime
     /// knows about the window.
     fn event_ctx(&self) -> EventCtx {
@@ -2046,11 +2066,6 @@ impl AppHandler {
     /// menu item's callback, on macOS — through `ctx`.
     fn apply_ctx(&mut self, ctx: &mut EventCtx, event_loop: &ActiveEventLoop) {
         self.redraw.update(&mut *self.root, ctx);
-        // A dialog asked for from an `on_update`, or an item of the macOS
-        // menu bar: neither went through the root, which opens the others.
-        if let Some(dialogs) = &self.dialogs {
-            show_requested(dialogs, ctx);
-        }
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
         if ctx.paint_requested {

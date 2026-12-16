@@ -1,27 +1,20 @@
-//! The app's own dialogs, over its root widget: what opens the message boxes
-//! and dialogs a handler asks for with [`EventCtx::show_info`],
-//! [`EventCtx::show_modal`] and their siblings.
+//! The stack of dialogs an app keeps over its root widget: what opens the
+//! message boxes and dialogs asked for with [`EventCtx::show_info`],
+//! [`EventCtx::show_modal`], [`dialogs::show_info`](crate::dialogs::show_info)
+//! and their siblings.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::DerefMut;
 use std::rc::Rc;
 
+use crate::dialogs::{self, DialogHandle, Request};
 use crate::event::{Event, EventCtx};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::theme::Theme;
 use crate::widget::{Pane, PopupRequest, Widget};
-use crate::widgets::{Dialog, DialogIcon, MessageRequest, Modal, ModalRequest};
-
-/// What a handler asked to have opened, on its [`EventCtx`].
-pub(crate) enum DialogRequest {
-    /// A message or confirmation box: [`EventCtx::show_info`] and its
-    /// siblings, [`EventCtx::show_confirm`].
-    Message(MessageRequest),
-    /// A dialog of the app's own: [`EventCtx::show_modal`].
-    Modal(ModalRequest),
-}
+use crate::widgets::{Dialog, DialogIcon, Modal};
 
 /// How far each dialog of the stack is moved from the one beneath it, right
 /// and down, in logical pixels. A dialog's window is placed by the window
@@ -32,35 +25,68 @@ const CASCADE: i32 = 1;
 /// The dialogs a [`DialogHost`] keeps over its content, and the boxes waiting
 /// to be shown.
 pub(crate) struct Dialogs {
-    /// The open dialogs, bottom to top. Only the top one gets events.
+    /// The open dialogs, bottom to top. Only the top one gets input.
     open: Vec<Entry>,
     /// Message and confirmation boxes asked for while another one was on top,
     /// in the order they were asked for.
-    waiting: VecDeque<MessageRequest>,
+    waiting: VecDeque<DialogHandle>,
     /// The bounds the content was last laid out at: what a dialog is centered
     /// over.
     bounds: Rect,
     /// Whether the content's focus is suspended for the dialogs.
     suspended: bool,
-    /// How many dialogs have been opened, ever: what tells whether one opened.
-    opened: usize,
 }
 
 /// One open dialog.
 struct Entry {
-    /// A [`Dialog`] or a [`Modal`].
-    window: Box<dyn Widget>,
-    /// Whether it is a message or confirmation box, which others wait behind.
-    message: bool,
+    window: Window,
+    handle: DialogHandle,
     /// What it shows, for [`MockBackend::dialogs`](crate::mock::MockBackend::dialogs).
     shown: ShownDialog,
 }
 
-impl Entry {
-    /// A dialog is open while it holds the pointer: a [`Modal`] exactly while
-    /// it is open, a [`Dialog`] from when it is shown.
+/// What an open dialog is.
+enum Window {
+    /// A message or confirmation box, which others wait behind.
+    Message(Dialog),
+    /// A dialog of the app's own, or a file dialog.
+    Modal(Modal),
+}
+
+impl Window {
+    fn widget(&self) -> &dyn Widget {
+        match self {
+            Window::Message(d) => d,
+            Window::Modal(m) => m,
+        }
+    }
+
+    fn widget_mut(&mut self) -> &mut dyn Widget {
+        match self {
+            Window::Message(d) => d,
+            Window::Modal(m) => m,
+        }
+    }
+
     fn is_open(&self) -> bool {
-        self.window.captures_pointer()
+        match self {
+            Window::Message(d) => d.is_open(),
+            Window::Modal(m) => m.is_open(),
+        }
+    }
+
+    fn dismiss(&mut self) {
+        match self {
+            Window::Message(d) => d.dismiss(),
+            Window::Modal(m) => m.dismiss(),
+        }
+    }
+
+    fn cancel(&mut self, ctx: &mut EventCtx) {
+        match self {
+            Window::Message(d) => d.cancel(ctx),
+            Window::Modal(m) => m.cancel(ctx),
+        }
     }
 }
 
@@ -72,14 +98,13 @@ pub struct ShownDialog {
     /// The title of its window.
     pub title: String,
     /// What a message or confirmation box says; `None` for a dialog opened
-    /// with [`EventCtx::show_modal`].
+    /// with [`show_modal`](crate::dialogs::show_modal) or a file dialog.
     pub message: Option<String>,
-    /// A message or confirmation box's icon; `None` for a dialog opened with
-    /// [`EventCtx::show_modal`].
+    /// A message or confirmation box's icon; `None` otherwise.
     pub icon: Option<DialogIcon>,
-    /// The affirmative button's label, for a confirmation box; `None`
-    /// otherwise.
-    pub affirm: Option<String>,
+    /// A message or confirmation box's buttons, left to right — `["OK"]`, or
+    /// the actions and `"Cancel"`; empty otherwise.
+    pub buttons: Vec<String>,
 }
 
 pub(crate) type DialogsHandle = Rc<RefCell<Dialogs>>;
@@ -91,7 +116,6 @@ impl Dialogs {
             waiting: VecDeque::new(),
             bounds: Rect::new(0, 0, 0, 0),
             suspended: false,
-            opened: 0,
         }))
     }
 
@@ -100,12 +124,10 @@ impl Dialogs {
         self.open.iter().map(|e| e.shown.clone()).collect()
     }
 
-    fn top(&mut self) -> Option<&mut Entry> {
-        self.open.last_mut()
-    }
-
     fn top_is_message(&self) -> bool {
-        self.open.last().is_some_and(|e| e.message)
+        self.open
+            .last()
+            .is_some_and(|e| matches!(e.window, Window::Message(_)))
     }
 
     /// The bounds the dialog at `depth` in the stack is centered over.
@@ -119,71 +141,105 @@ impl Dialogs {
         )
     }
 
-    /// Open what the handlers asked for on `ctx`, and repaint the window if
-    /// anything opened: a message box measures itself in a paint before its
-    /// window opens.
-    pub(crate) fn take_requests(&mut self, ctx: &mut EventCtx) {
-        let before = self.opened;
-        self.prune();
-        for request in std::mem::take(&mut ctx.dialog_requests) {
-            match request {
-                DialogRequest::Message(message) if self.top_is_message() => {
-                    self.waiting.push_back(message)
+    /// Bring the stack in line with what was asked for since the last time —
+    /// open what was asked for, close what was closed from outside, forget
+    /// what closed, and open the box waiting next — and say whether that
+    /// changed anything, which the window is repainted for.
+    pub(crate) fn update(&mut self) -> bool {
+        let before = self.fingerprint();
+        let (queued, closing) = dialogs::take_queued();
+        if closing {
+            for entry in &mut self.open {
+                if entry.handle.close_requested() {
+                    entry.window.dismiss();
                 }
-                DialogRequest::Message(message) => self.open_message(message),
-                DialogRequest::Modal(modal) => self.open_modal(modal),
             }
         }
-        if self.opened != before {
-            ctx.request_paint();
+        self.prune();
+        for handle in queued {
+            if handle.is_message() && self.top_is_message() {
+                self.waiting.push_back(handle);
+            } else {
+                self.open_handle(handle);
+            }
         }
+        self.fingerprint() != before
     }
 
-    /// Forget the dialogs that closed, and show the box waiting next once no
+    /// What changes when a dialog opens or closes: how many are open, and
+    /// which is on top.
+    fn fingerprint(&self) -> (usize, Option<DialogHandle>) {
+        (self.open.len(), self.open.last().map(|e| e.handle.clone()))
+    }
+
+    /// Forget the dialogs that closed, and open the box waiting next once no
     /// box is on top any more.
     fn prune(&mut self) {
-        self.open.retain(Entry::is_open);
-        if !self.top_is_message()
-            && let Some(message) = self.waiting.pop_front()
+        self.open.retain(|entry| {
+            let open = entry.window.is_open();
+            if !open {
+                entry.handle.set_closed();
+            }
+            open
+        });
+        while !self.top_is_message()
+            && let Some(handle) = self.waiting.pop_front()
         {
-            self.open_message(message);
+            self.open_handle(handle);
         }
     }
 
-    fn open_message(&mut self, request: MessageRequest) {
-        let shown = ShownDialog {
-            title: request.title().to_string(),
-            message: Some(request.message_text().to_string()),
-            icon: Some(request.icon()),
-            affirm: request.affirm().map(str::to_string),
+    /// Open what `handle` asked for over the others — unless it was closed
+    /// before it opened.
+    fn open_handle(&mut self, handle: DialogHandle) {
+        let Some(request) = handle.take_request() else {
+            return;
         };
-        let mut dialog = Dialog::new();
-        dialog.layout(self.bounds_at(self.open.len()));
-        dialog.show_request(request);
-        self.opened += 1;
+        let at = self.bounds_at(self.open.len());
+        let (window, shown) = match request {
+            Request::Message(request) => {
+                let shown = ShownDialog {
+                    title: request.title().to_string(),
+                    message: Some(request.message_text().to_string()),
+                    icon: Some(request.icon()),
+                    buttons: request.button_labels(),
+                };
+                let mut dialog = Dialog::new();
+                dialog.layout(at);
+                dialog.show_request(request);
+                (Window::Message(dialog), shown)
+            }
+            Request::Modal(request) => {
+                let shown = ShownDialog {
+                    title: request.title.clone(),
+                    message: None,
+                    icon: None,
+                    buttons: Vec::new(),
+                };
+                let mut modal = Modal::new();
+                modal.layout(at);
+                modal.open_request(request);
+                (Window::Modal(modal), shown)
+            }
+        };
+        handle.set_open();
         self.open.push(Entry {
-            window: Box::new(dialog),
-            message: true,
+            window,
+            handle,
             shown,
         });
     }
 
-    fn open_modal(&mut self, request: ModalRequest) {
-        let mut modal = Modal::new();
-        modal.layout(self.bounds_at(self.open.len()));
-        modal.open_request(request);
-        let shown = ShownDialog {
-            title: modal.title().to_string(),
-            message: None,
-            icon: None,
-            affirm: None,
-        };
-        self.opened += 1;
-        self.open.push(Entry {
-            window: Box::new(modal),
-            message: false,
-            shown,
-        });
+    /// Cancel every dialog, top to bottom, and drop the boxes waiting: the
+    /// app's window is closing.
+    fn cancel_all(&mut self, ctx: &mut EventCtx) {
+        while let Some(mut entry) = self.open.pop() {
+            entry.window.cancel(ctx);
+            entry.handle.set_closed();
+        }
+        for handle in self.waiting.drain(..) {
+            handle.set_closed();
+        }
     }
 
     /// Show the content's focus as suspended while a dialog is up, and as it
@@ -197,19 +253,20 @@ impl Dialogs {
     }
 }
 
-/// An app's root widget with its own dialogs floating over it, as overlays of
-/// the app's own column would float: what [`App`](crate::App) runs, around
-/// the root it owns, and what [`MockBackend`](crate::mock::MockBackend) puts
-/// around the tree it is handed for each call.
+/// An app's root widget with its stack of dialogs floating over it, as
+/// overlays of the app's own column would float: what [`App`](crate::App)
+/// runs, around the root it owns, and what
+/// [`MockBackend`](crate::mock::MockBackend) puts around the tree it is handed
+/// for each call.
 ///
 /// Everything is the content's — the layout, the focus, the panes — but while
-/// a dialog is up the top one takes every event and the content's focus reads
-/// as suspended, as it would under an overlay.
+/// a dialog is up the top one takes the input and the content's focus reads
+/// as suspended, as it would under an overlay. Events that aren't input reach
+/// everything.
 ///
-/// What a handler asks for while an event is dispatched through the host is
-/// opened as soon as the dispatch is back here. What is asked for anywhere
-/// else — an [`on_update`](Widget::on_update) after the event, an item of the
-/// macOS menu bar — the runtime opens with [`show_requested`], through the
+/// The stack is brought in line with what was asked for at the end of every
+/// event dispatched through the host; the runtime does it as well before it
+/// waits for the next one, for what was asked for anywhere else, through the
 /// [`DialogsHandle`] it kept.
 pub(crate) struct DialogHost<C> {
     content: C,
@@ -219,14 +276,6 @@ pub(crate) struct DialogHost<C> {
 impl<C> DialogHost<C> {
     pub(crate) fn new(content: C, dialogs: DialogsHandle) -> Self {
         Self { content, dialogs }
-    }
-}
-
-/// Open what a handler asked for on `ctx` outside a dispatch through the
-/// [`DialogHost`] that keeps `dialogs`.
-pub(crate) fn show_requested(dialogs: &DialogsHandle, ctx: &mut EventCtx) {
-    if !ctx.dialog_requests.is_empty() {
-        dialogs.borrow_mut().take_requests(ctx);
     }
 }
 
@@ -247,36 +296,51 @@ where
         dialogs.sync_focus(&mut *self.content);
         self.content.paint(painter, theme);
         for entry in &mut dialogs.open {
-            entry.window.paint(painter, theme);
+            entry.window.widget_mut().paint(painter, theme);
         }
     }
 
     fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
         self.content.paint_overlay(painter, theme);
         for entry in &mut self.dialogs.borrow_mut().open {
-            entry.window.paint_overlay(painter, theme);
+            entry.window.widget_mut().paint_overlay(painter, theme);
         }
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         let mut dialogs = self.dialogs.borrow_mut();
         dialogs.sync_focus(&mut *self.content);
-        match dialogs.top() {
-            Some(top) => top.window.event(event, ctx),
-            None => self.content.event(event, ctx),
+        if !event.is_keyboard() && event.position().is_none() {
+            // Not input — a tick, the window coming to the front, the pointer
+            // leaving: everything hears of it, the app's root and the dialogs
+            // beneath the top one included.
+            self.content.event(event, ctx);
+            for entry in &mut dialogs.open {
+                entry.window.widget_mut().event(event, ctx);
+            }
+        } else {
+            match dialogs.open.last_mut() {
+                Some(top) => top.window.widget_mut().event(event, ctx),
+                None => self.content.event(event, ctx),
+            }
         }
-        dialogs.take_requests(ctx);
+        if dialogs.update() {
+            ctx.request_paint();
+        }
         dialogs.sync_focus(&mut *self.content);
     }
 
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         f(&mut *self.content);
         for entry in &mut self.dialogs.borrow_mut().open {
-            f(entry.window.as_mut());
+            f(entry.window.widget_mut());
         }
     }
 
+    /// The app's window is closing: the dialogs are cancelled, top to bottom,
+    /// before the root hears of it.
     fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        self.dialogs.borrow_mut().cancel_all(ctx);
         self.content.on_cancel(ctx);
     }
 
@@ -303,7 +367,7 @@ where
         dialogs.bounds = bounds;
         for depth in 0..dialogs.open.len() {
             let at = dialogs.bounds_at(depth);
-            dialogs.open[depth].window.layout(at);
+            dialogs.open[depth].window.widget_mut().layout(at);
         }
     }
 
@@ -313,16 +377,15 @@ where
             .open
             .iter()
             .rev()
-            .find_map(|e| e.window.popup_request())
+            .find_map(|e| e.window.widget().popup_request())
             .or_else(|| self.content.popup_request())
     }
 
-    /// The content's popups, then the dialogs', bottom to top: a dialog
-    /// opened from inside one of the content's own is stacked on it.
+    /// The content's popups, then the dialogs', bottom to top.
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
         self.content.collect_popups(out);
         for entry in &self.dialogs.borrow().open {
-            entry.window.collect_popups(out);
+            entry.window.widget().collect_popups(out);
         }
     }
 
@@ -359,7 +422,7 @@ where
             .borrow()
             .open
             .iter()
-            .any(|e| e.window.wants_ticks())
+            .any(|e| e.window.widget().wants_ticks())
             || self.content.wants_ticks()
     }
 }
@@ -468,33 +531,100 @@ mod tests {
             )
     }
 
+    /// Where the button at `index` of a confirmation box's row is, its
+    /// buttons each 70 wide (the labels here are short) and 10 apart.
+    fn row_button(rect: Rect, count: i32, index: i32) -> Point {
+        let total = count * 70 + (count - 1) * 10;
+        let x = rect.x + (rect.w - total) / 2 + index * 80 + 35;
+        Point::new(x, rect.bottom() - 16 - 13)
+    }
+
     #[test]
     fn a_handler_shows_a_box_without_a_dialog_of_its_own() {
-        let (backend, mut host, _) = window(|cx| cx.show_info("Note", "Saved."));
+        let (backend, mut host, _) = window(|cx| {
+            cx.show_info("Note", "Saved.");
+        });
         click(&backend, &mut host, center(SHOW));
         assert_eq!(titles(&host), ["Note"], "the box is up at once");
-
-        // It opens its window once a paint has measured its message.
-        backend.render(&mut host);
         let shown = windows(&host);
-        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            shown.len(),
+            1,
+            "measured as it is shown, it asks for its window"
+        );
         assert_eq!(shown[0].title.as_deref(), Some("Note"));
     }
 
     #[test]
-    fn a_dialog_takes_every_event_until_it_is_closed() {
-        let (backend, mut host, clicks) = window(|cx| cx.show_warning("Careful", "Really?"));
+    fn a_dialog_takes_the_input_until_it_is_closed() {
+        let (backend, mut host, clicks) = window(|cx| {
+            cx.show_warning("Careful", "Really?");
+        });
         click(&backend, &mut host, center(SHOW));
-        backend.render(&mut host);
-
         click(&backend, &mut host, center(COUNT));
         assert_eq!(clicks.get(), 0, "the window behind the box gets no click");
 
         backend.dispatch(&mut host, &key(NamedKey::Escape));
-        assert!(titles(&host).is_empty(), "Escape closes the box");
+        assert!(
+            titles(&host).is_empty(),
+            "Escape closes the box, painted or not"
+        );
         assert!(windows(&host).is_empty());
         click(&backend, &mut host, center(COUNT));
         assert_eq!(clicks.get(), 1, "and the window has its clicks back");
+    }
+
+    #[test]
+    fn ticks_reach_the_dialogs_beneath_the_top_one() {
+        let ticks = Rc::new(Cell::new(0));
+        let seen = ticks.clone();
+        let (backend, mut host, _) = window(move |cx| {
+            let seen = seen.clone();
+            let progress = crate::widgets::Timer::new(std::time::Duration::ZERO)
+                .on_tick(move |_, _, _| seen.set(seen.get() + 1));
+            cx.show_modal(
+                "Working",
+                Column::new()
+                    .with_padding(16)
+                    .add(Label::fit("…"))
+                    .add(progress),
+            );
+            cx.show_info("Note", "On top.");
+        });
+        click(&backend, &mut host, center(SHOW));
+        assert_eq!(titles(&host), ["Working", "Note"]);
+        // A timer's first tick sets it going; the next one fires it.
+        let before = ticks.get();
+        backend.dispatch(&mut host, &Event::Tick);
+        backend.dispatch(&mut host, &Event::Tick);
+        assert!(ticks.get() > before, "the timer under the box runs on");
+    }
+
+    #[test]
+    fn ticks_reach_the_root_while_a_dialog_is_up() {
+        let ticks = Rc::new(Cell::new(0));
+        let seen = ticks.clone();
+        let content = Container::new(400, 300)
+            .add(Button::new(SHOW, "Show").on_click(|_, cx| {
+                cx.show_info("Busy", "Still working.");
+            }))
+            .add(
+                crate::widgets::Timer::new(std::time::Duration::ZERO)
+                    .on_tick(move |_, _, _| seen.set(seen.get() + 1)),
+            );
+        let mut host = DialogHost::new(Box::new(content) as Box<dyn Widget>, Dialogs::handle());
+        let backend = MockBackend::new(400, 300);
+        backend.render(&mut host);
+        click(&backend, &mut host, center(SHOW));
+        assert_eq!(titles(&host), ["Busy"]);
+        // A timer's first tick sets it going; the next one fires it.
+        let before = ticks.get();
+        backend.dispatch(&mut host, &Event::Tick);
+        backend.dispatch(&mut host, &Event::Tick);
+        assert!(
+            ticks.get() > before,
+            "the window's timer runs on under the box"
+        );
     }
 
     #[test]
@@ -509,13 +639,8 @@ mod tests {
             });
         });
         click(&backend, &mut host, center(SHOW));
-        backend.render(&mut host);
         let confirm = windows(&host).pop().expect("the confirmation is up").rect;
-
-        // Yes and Cancel, each at least 70 wide, centered along the bottom
-        // with 10 between them: Yes ends 5 left of the middle.
-        let yes = Point::new(confirm.x + confirm.w / 2 - 40, confirm.bottom() - 16 - 13);
-        click(&backend, &mut host, yes);
+        click(&backend, &mut host, row_button(confirm, 2, 0));
         assert!(confirmed.get(), "Yes runs the handler");
         assert_eq!(
             titles(&host),
@@ -525,17 +650,52 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_runs_nothing() {
-        let confirmed = Rc::new(Cell::new(false));
-        let seen = confirmed.clone();
+    fn cancelling_runs_the_cancel_handler_however_it_is_cancelled() {
+        for how in ["escape", "button", "enter"] {
+            let (confirmed, cancelled) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+            let (c, x) = (confirmed.clone(), cancelled.clone());
+            let (backend, mut host, _) = window(move |cx| {
+                let (c, x) = (c.clone(), x.clone());
+                cx.show_confirm("Delete", "Delete it?", "Yes", move |_| c.set(c.get() + 1))
+                    .on_cancel(move |_| x.set(x.get() + 1));
+            });
+            click(&backend, &mut host, center(SHOW));
+            let rect = windows(&host)[0].rect;
+            match how {
+                "escape" => backend.dispatch(&mut host, &key(NamedKey::Escape)),
+                "button" => {
+                    click(&backend, &mut host, row_button(rect, 2, 1));
+                    Default::default()
+                }
+                _ => {
+                    press(&backend, &mut host, NamedKey::Enter);
+                    Default::default()
+                }
+            };
+            assert_eq!(confirmed.get(), 0, "{how} doesn't confirm");
+            assert_eq!(cancelled.get(), 1, "{how} cancels, once");
+            assert!(titles(&host).is_empty(), "{how} closes the box");
+        }
+    }
+
+    #[test]
+    fn a_confirmation_box_can_offer_more_than_one_action() {
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let seen = chosen.clone();
         let (backend, mut host, _) = window(move |cx| {
-            let seen = seen.clone();
-            cx.show_confirm("Delete", "Delete it?", "Yes", move |_| seen.set(true));
+            let (save, discard) = (seen.clone(), seen.clone());
+            cx.show_confirm("Close", "Save the changes?", "Save", move |_| {
+                save.borrow_mut().push("save")
+            })
+            .with_button("Discard", move |_| discard.borrow_mut().push("discard"));
         });
         click(&backend, &mut host, center(SHOW));
-        backend.render(&mut host);
-        backend.dispatch(&mut host, &key(NamedKey::Escape));
-        assert!(!confirmed.get());
+        let shown = host.dialogs.borrow().shown();
+        assert_eq!(shown[0].buttons, ["Save", "Discard", "Cancel"]);
+
+        let rect = windows(&host)[0].rect;
+        click(&backend, &mut host, row_button(rect, 3, 1));
+        assert_eq!(*chosen.borrow(), ["discard"]);
         assert!(titles(&host).is_empty());
     }
 
@@ -546,7 +706,6 @@ mod tests {
             cx.show_error("Second", "Two.");
         });
         click(&backend, &mut host, center(SHOW));
-        backend.render(&mut host);
         assert_eq!(titles(&host), ["First"], "the second waits its turn");
 
         backend.dispatch(&mut host, &key(NamedKey::Escape));
@@ -555,21 +714,20 @@ mod tests {
             ["Second"],
             "and opens once the first is closed"
         );
-        backend.render(&mut host);
         assert_eq!(windows(&host)[0].title.as_deref(), Some("Second"));
     }
 
     #[test]
-    fn a_modal_shows_its_content_and_says_when_it_closes() {
-        let dismissed = Rc::new(Cell::new(0));
-        let seen = dismissed.clone();
+    fn a_modal_shows_its_content_and_says_how_it_closed() {
+        let (dismissed, cancelled) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (d, c) = (dismissed.clone(), cancelled.clone());
         let (backend, mut host, clicks) = window(move |cx| {
-            let seen = seen.clone();
+            let (d, c) = (d.clone(), c.clone());
             cx.show_modal("Settings", body("Nothing to set."))
-                .on_dismiss(move |_| seen.set(seen.get() + 1));
+                .on_dismiss(move |_| d.set(d.get() + 1))
+                .on_cancel(move |_| c.set(c.get() + 1));
         });
         click(&backend, &mut host, center(SHOW));
-        backend.render(&mut host);
         let shown = host.dialogs.borrow().shown();
         assert_eq!(shown[0].title, "Settings");
         assert_eq!(shown[0].message, None, "a modal is no message box");
@@ -580,7 +738,19 @@ mod tests {
         // Enter presses the default OK, which asks the dialog to close.
         press(&backend, &mut host, NamedKey::Enter);
         assert!(titles(&host).is_empty());
-        assert_eq!(dismissed.get(), 1, "on_dismiss runs once");
+        assert_eq!(
+            (dismissed.get(), cancelled.get()),
+            (1, 0),
+            "closed, not cancelled"
+        );
+
+        click(&backend, &mut host, center(SHOW));
+        backend.dispatch(&mut host, &key(NamedKey::Escape));
+        assert_eq!(
+            (dismissed.get(), cancelled.get()),
+            (2, 1),
+            "Escape cancels it"
+        );
     }
 
     #[test]
@@ -589,7 +759,6 @@ mod tests {
             cx.show_modal("Canvas", body("x")).with_size(240, 120);
         });
         click(&backend, &mut host, center(SHOW));
-        backend.render(&mut host);
         let rect = windows(&host)[0].rect;
         assert_eq!((rect.w, rect.h), (240, 120));
     }
@@ -606,7 +775,6 @@ mod tests {
         });
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
-        backend.render(&mut host);
         assert_eq!(titles(&host), ["Outer", "Inner"]);
         let shown = windows(&host);
         assert_eq!(shown.len(), 2);
@@ -635,7 +803,6 @@ mod tests {
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
         assert_eq!(titles(&host), ["Form", "Problem"]);
-        backend.render(&mut host);
         backend.dispatch(&mut host, &key(NamedKey::Escape));
         assert_eq!(
             titles(&host),
@@ -646,17 +813,18 @@ mod tests {
 
     #[test]
     fn stacked_dialogs_of_one_size_get_windows_of_their_own() {
+        // Bigger than the window, so centering clamps them both.
         let (backend, mut host, _) = window(|cx| {
             let again = Column::new().with_padding(16).add(
                 Button::fit("Again").with_default(true).on_click(|_, cx| {
-                    cx.show_modal("Same", Container::new(200, 100));
+                    cx.show_modal("Same", Container::new(10, 10))
+                        .with_size(500, 400);
                 }),
             );
-            cx.show_modal("Same", again).with_size(200, 100);
+            cx.show_modal("Same", again).with_size(500, 400);
         });
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
-        backend.render(&mut host);
         let shown = windows(&host);
         assert_eq!(shown.len(), 2);
         assert_eq!(
@@ -670,32 +838,83 @@ mod tests {
     }
 
     #[test]
-    fn a_box_asked_for_outside_the_root_is_opened_through_the_handle() {
+    fn code_that_isnt_a_handler_opens_dialogs_too() {
         let (backend, mut host, _) = window(|_| {});
-        let mut ctx = EventCtx::new();
-        ctx.show_error("Oops", "Something broke.");
-        show_requested(&host.dialogs, &mut ctx);
-        assert!(ctx.paint_requested, "the window is repainted to open it");
-        backend.render(&mut host);
-        assert_eq!(windows(&host)[0].title.as_deref(), Some("Oops"));
+        let handle = crate::dialogs::show_error("Oops", "Something broke.");
+        assert!(handle.is_open(), "asked for, it counts as open");
+        assert!(titles(&host).is_empty(), "until the stack takes it");
+
+        assert!(
+            host.dialogs.borrow_mut().update(),
+            "which repaints the window"
+        );
+        assert_eq!(titles(&host), ["Oops"]);
+        backend.dispatch(&mut host, &key(NamedKey::Escape));
+        assert!(!handle.is_open(), "closed, the handle says so");
+    }
+
+    #[test]
+    fn a_handle_closes_its_dialog_from_outside() {
+        let dismissed = Rc::new(Cell::new(0));
+        let seen = dismissed.clone();
+        let (_backend, host, _) = window(|_| {});
+        let working = crate::dialogs::show_modal("Working", body("Please wait."))
+            .on_dismiss(move |_| seen.set(seen.get() + 1));
+        host.dialogs.borrow_mut().update();
+        assert_eq!(titles(&host), ["Working"]);
+
+        working.close();
+        assert!(host.dialogs.borrow_mut().update());
+        assert!(titles(&host).is_empty());
+        assert!(!working.is_open());
+        assert_eq!(dismissed.get(), 0, "closed from outside, no handler runs");
+
+        let never = crate::dialogs::show_info("Never", "Closed before it opened.");
+        never.close();
+        host.dialogs.borrow_mut().update();
+        assert!(
+            titles(&host).is_empty(),
+            "a dialog closed before it opened never does"
+        );
+    }
+
+    #[test]
+    fn closing_the_window_cancels_the_dialogs_top_down() {
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let seen = order.clone();
+        let (backend, mut host, _) = window(move |cx| {
+            let (a, b) = (seen.clone(), seen.clone());
+            cx.show_modal("Below", body("x"))
+                .on_cancel(move |_| a.borrow_mut().push("below"));
+            cx.show_modal("Above", body("y"))
+                .on_cancel(move |_| b.borrow_mut().push("above"));
+        });
+        click(&backend, &mut host, center(SHOW));
+        assert_eq!(titles(&host), ["Below", "Above"]);
+        host.on_cancel(&mut EventCtx::new());
+        assert_eq!(*order.borrow(), ["above", "below"]);
+        assert!(titles(&host).is_empty());
     }
 
     #[test]
     fn the_mock_keeps_the_dialogs_over_any_tree() {
         let backend = MockBackend::new(400, 300);
-        let mut root = Container::new(400, 300).add(
-            Button::new(SHOW, "Show")
-                .on_click(|_, cx| cx.show_confirm("Quit", "Quit now?", "Quit", |cx| cx.close())),
-        );
+        let mut root = Container::new(400, 300).add(Button::new(SHOW, "Show").on_click(|_, cx| {
+            cx.show_confirm("Quit", "Quit now?", "Quit", |cx| cx.close());
+        }));
         backend.render(&mut root);
         click(&backend, &mut root, center(SHOW));
         let shown = backend.dialogs();
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].title, "Quit");
-        assert_eq!(shown[0].affirm.as_deref(), Some("Quit"));
+        assert_eq!(shown[0].buttons, ["Quit", "Cancel"]);
 
-        backend.render(&mut root);
         backend.dispatch(&mut root, &key(NamedKey::Escape));
         assert!(backend.dialogs().is_empty(), "keys go to the dialog on top");
+
+        // A dialog asked for by a test opens by the next render.
+        crate::dialogs::show_info("Hello", "From the test.");
+        backend.render(&mut root);
+        assert_eq!(backend.dialogs()[0].title, "Hello");
     }
 }
