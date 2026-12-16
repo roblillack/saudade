@@ -51,9 +51,9 @@ fn dialogs(root: &Column) -> usize {
 fn escape_closes_only_the_dialog_on_top() {
     let (mut root, outer, inner) = nested_dialogs();
     let backend = MockBackend::new(PARENT.w, PARENT.h);
-    // The message box opens once a paint has measured its message — in the
-    // outer dialog's pass, as that is where it is painted.
-    assert_eq!(dialogs(&root), 1);
+    // The message box measured its message as it was shown: both windows are
+    // asked for before anything is painted.
+    assert_eq!(dialogs(&root), 2);
     backend.render(&mut root);
     assert_eq!(dialogs(&root), 2);
 

@@ -100,6 +100,7 @@ use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
 use crate::widget::{Pane, PopupKind, PopupRequest, Widget};
+use crate::widgets::DialogsHandle;
 
 /// Icon sizes handed to the compositor before it has said which it wants —
 /// the ladder a desktop icon theme ships, from a title bar's 16 up to the
@@ -116,6 +117,7 @@ const DEFAULT_ICON_SIZES: &[u32] = &[16, 24, 32, 48, 64, 128];
 const UI_EPSILON: f32 = 1e-4;
 
 pub(crate) fn run(app: App) {
+    let dialogs = app.dialogs();
     let (window_cfg, mut themes, root, app_scale, waker, repaint_after_handlers) = app.into_parts();
 
     let conn = Connection::connect_to_env().expect("saudade: Wayland connect failed");
@@ -355,6 +357,7 @@ pub(crate) fn run(app: App) {
         min_size: window_cfg.min_size,
         sent_hints: None,
         root,
+        dialogs,
         themes,
         font,
         serif_font,
@@ -505,6 +508,10 @@ struct State {
     /// sent again only when they change.
     sent_hints: Option<SizeHints>,
     root: Box<dyn Widget>,
+    /// The app's own dialogs, which the root holds: what opens a dialog a
+    /// handler asked for outside an event dispatched through the root — see
+    /// [`DialogHost`](crate::widgets::DialogHost).
+    dialogs: Option<DialogsHandle>,
     /// The light and dark themes, and which one the desktop's appearance —
     /// or `SAUDADE_THEME` — currently calls for.
     themes: Themes,
@@ -1364,6 +1371,17 @@ impl State {
         if focused != self.window_focused {
             self.window_focused = focused;
             self.dispatch(Event::WindowFocus { focused });
+        }
+        // The dialogs asked for since the last event — from an `on_update`,
+        // the startup, code that isn't a handler — and those closed from
+        // outside: what a dispatch through the root does at its end.
+        if self
+            .dialogs
+            .as_ref()
+            .is_some_and(|d| d.borrow_mut().update(None))
+        {
+            self.needs_redraw = true;
+            self.mark_popups_dirty();
         }
         self.sync_popup();
         // The text input's surface may have changed hands with a dialog's.

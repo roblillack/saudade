@@ -10,7 +10,7 @@ use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::{PopupRequest, Widget};
 use crate::widgets::list::{List, ListItem};
-use crate::widgets::modal::Modal;
+use crate::widgets::modal::{Modal, ModalRequest};
 use crate::widgets::{Button, Container, Dropdown, TextInput};
 
 /// Row icons for the combined folder / file list, baked from SVG at compile
@@ -225,14 +225,42 @@ impl FileDialog {
     }
 
     fn show(&mut self, title: &str, suggested_name: Option<String>, on_accept: AcceptHandler) {
+        let request = self.request(title, suggested_name, on_accept);
+        self.modal.open_request(request);
+    }
+
+    /// The dialog [`show_open`](Self::show_open) would open, for the stack of
+    /// dialogs an app keeps — see [`show_open`](crate::dialogs::show_open).
+    pub(crate) fn open_request(&self, on_open: AcceptHandler) -> ModalRequest {
+        self.request("Open", None, on_open)
+    }
+
+    /// The dialog [`show_save`](Self::show_save) would open, for the stack of
+    /// dialogs an app keeps — see [`show_save`](crate::dialogs::show_save).
+    pub(crate) fn save_request(
+        &self,
+        suggested_name: String,
+        on_save: AcceptHandler,
+    ) -> ModalRequest {
+        self.request("Save As", Some(suggested_name), on_save)
+    }
+
+    fn request(
+        &self,
+        title: &str,
+        suggested_name: Option<String>,
+        on_accept: AcceptHandler,
+    ) -> ModalRequest {
         let body = FileDialogBody::new(
             self.directory.clone(),
             self.filters.clone(),
             suggested_name,
             on_accept,
         );
-        self.modal
-            .show_sized(title, Size::new(DIALOG_W, DIALOG_H), body);
+        ModalRequest {
+            size: Some(Size::new(DIALOG_W, DIALOG_H)),
+            ..ModalRequest::new(title.to_string(), Box::new(body))
+        }
     }
 
     /// Close the dialog programmatically (no callback runs).

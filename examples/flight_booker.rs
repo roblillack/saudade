@@ -22,8 +22,8 @@
 //! [`update_with`](WidgetExt::update_with), whenever they change.
 
 use saudade::{
-    Align, App, Button, Color, Column, Dialog, Dropdown, Label, Row, Shared, TextInput, Widget,
-    WidgetExt, WindowConfig, clone,
+    Align, App, Button, Color, Column, Dropdown, Label, Row, Shared, TextInput, Widget, WidgetExt,
+    WindowConfig, clone,
 };
 
 /// Index of the "return flight" entry in the dropdown.
@@ -47,7 +47,6 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_text(INITIAL_DATE)
         .with_enabled(false)
         .shared();
-    let dialog = Dialog::new().shared();
 
     // What the form says right now, read from the dropdown and the fields.
     let form = clone!(flight_type, start, back, move || {
@@ -67,7 +66,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // nothing while the dates are invalid.
     let book = Button::fit("Book")
         .with_default(true)
-        .on_click(clone!(flight_type, start, back, dialog, move |_, _| {
+        .on_click(clone!(flight_type, start, back, move |_, cx| {
             let start_date = start.with(TextInput::text);
             let message = if is_return(&flight_type) {
                 format!(
@@ -78,7 +77,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             } else {
                 format!("You have booked a one-way flight on {}.", start_date)
             };
-            dialog.update(move |d| d.show_info("Flight booked", message));
+            cx.show_info("Flight booked", message);
         }))
         .update_with(move |b, _| b.set_enabled(form().can_book()));
 
@@ -87,17 +86,16 @@ pub fn window() -> (WindowConfig, impl Widget) {
         back.update(move |b| b.set_enabled(enabled))
     }));
 
-    // The form top to bottom, each date beside where it says it's invalid.
-    // The dialog floats over it as an overlay so the runtime can host it in
-    // its own top-level window; the window is as big as the form.
+    // The form top to bottom, each date beside where it says it's invalid;
+    // the window is as big as the form. The confirmation needs no place in
+    // it: Book shows it in the dialog the `App` keeps over the window.
     let root = Column::new()
         .with_padding(16)
         .with_spacing(10)
         .add(flight_type)
         .add(date_row(start, start_err))
         .add(date_row(back, back_err))
-        .add(book)
-        .add_overlay(dialog);
+        .add(book);
     (WindowConfig::new("Flight Booker"), root)
 }
 
