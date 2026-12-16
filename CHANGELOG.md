@@ -13,7 +13,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 ### Added
 
 - Message boxes from any handler: `EventCtx::show_info`, `show_warning`,
-  `show_error`, `show_dialog` and `show_confirm` show a box in a `Dialog` the
+  `show_error`, `show_message` and `show_confirm` show a box in a `Dialog` the
   `App` keeps over the root widget, so an app no longer needs a
   `Shared<Dialog>` overlay of its own to tell the user something. It works
   from menu items too, the macOS menu bar's included. `MockBackend`, which

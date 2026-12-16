@@ -2143,7 +2143,7 @@ root widget:
 let save = Button::fit("Save").on_click(|_, cx| {
     cx.show_info("Information", "Your changes have been saved.");
 });
-// Also: cx.show_warning, cx.show_error, cx.show_dialog(title, message, icon),
+// Also: cx.show_warning, cx.show_error, cx.show_message(title, message, icon),
 // and cx.show_confirm(title, message, affirm, on_confirm).
 ```
 

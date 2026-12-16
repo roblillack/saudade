@@ -909,22 +909,22 @@ impl EventCtx {
     /// keep a dialog, the box is noted rather than shown — see
     /// [`MockBackend::take_dialog`](crate::mock::MockBackend::take_dialog).
     pub fn show_info(&mut self, title: impl Into<String>, message: impl Into<String>) {
-        self.show_dialog(title, message, DialogIcon::Info);
+        self.show_message(title, message, DialogIcon::Info);
     }
 
     /// [`Self::show_info`] with a warning icon.
     pub fn show_warning(&mut self, title: impl Into<String>, message: impl Into<String>) {
-        self.show_dialog(title, message, DialogIcon::Warning);
+        self.show_message(title, message, DialogIcon::Warning);
     }
 
     /// [`Self::show_info`] with an error icon.
     pub fn show_error(&mut self, title: impl Into<String>, message: impl Into<String>) {
-        self.show_dialog(title, message, DialogIcon::Error);
+        self.show_message(title, message, DialogIcon::Error);
     }
 
     /// [`Self::show_info`] with the icon `icon` — or none, with
     /// [`DialogIcon::None`].
-    pub fn show_dialog(
+    pub fn show_message(
         &mut self,
         title: impl Into<String>,
         message: impl Into<String>,
