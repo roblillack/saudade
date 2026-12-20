@@ -44,6 +44,10 @@ pub(crate) struct Dialogs {
     bounds: Rect,
     /// Whether the content's focus is suspended for the dialogs.
     suspended: bool,
+    /// Monotonic counter for [`CASCADE`] offsets while dialogs are open;
+    /// resets to 0 once all dialogs have closed so offsets never collide
+    /// after out-of-order closes.
+    next_offset: i32,
 }
 
 /// One open dialog, and the dialogs it opened.
@@ -246,6 +250,7 @@ impl Dialogs {
             waiting: VecDeque::new(),
             bounds: Rect::new(0, 0, 0, 0),
             suspended: false,
+            next_offset: 0,
         }))
     }
 
@@ -329,7 +334,11 @@ impl Dialogs {
         let Some(request) = handle.take_request() else {
             return;
         };
-        let offset = CASCADE * (self.fingerprint().len() as i32 + 1);
+        if self.open.is_empty() {
+            self.next_offset = 0;
+        }
+        self.next_offset += 1;
+        let offset = CASCADE * self.next_offset;
         let opener = openers
             .iter()
             .rev()
@@ -996,6 +1005,30 @@ mod tests {
         assert_ne!(
             shown[0].rect, shown[1].rect,
             "the popup pass tells them apart"
+        );
+    }
+
+    #[test]
+    fn cascade_offsets_do_not_collide_after_out_of_order_close() {
+        let (_backend, host, _) = window(|_| {});
+        let a = crate::dialogs::show_modal("A", Container::new(10, 10)).with_size(500, 400);
+        let _b = crate::dialogs::show_modal("B", Container::new(10, 10)).with_size(500, 400);
+        host.dialogs.borrow_mut().update(None);
+        assert_eq!(titles(&host), ["A", "B"]);
+
+        // Closing the earlier dialog leaves B open at offset 2.
+        a.close();
+        host.dialogs.borrow_mut().update(None);
+        assert_eq!(titles(&host), ["B"]);
+
+        // Opening C while only B is open must not reuse B's offset.
+        let _c = crate::dialogs::show_modal("C", Container::new(10, 10)).with_size(500, 400);
+        host.dialogs.borrow_mut().update(None);
+        let shown = windows(&host);
+        assert_eq!(shown.len(), 2);
+        assert_ne!(
+            shown[0].rect, shown[1].rect,
+            "B and C keep distinct rects for the popup pass"
         );
     }
 
