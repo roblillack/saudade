@@ -29,6 +29,10 @@ enum Submit<T> {
     Default(fn() -> T),
     /// Validation + value-producing closure; reserves the inline error line.
     Custom(SubmitHandler<T>),
+    /// Delegates OK clicks to a custom callback without auto-closing (e.g.
+    /// emitting an action to a [`DrivenDialog`](crate::DrivenDialog)); reserves
+    /// the inline error line.
+    Action(ClickAction),
 }
 
 enum LeftItem {
@@ -287,6 +291,17 @@ impl DialogFrameBuilder<()> {
         self.dismiss_on_ok = true;
         self
     }
+
+    /// Delegate primary-button clicks to `handler` without automatically
+    /// closing the dialog — e.g. `tx.emit_ctx(Action::Submit)` so a
+    /// [`DrivenDialog`](crate::DrivenDialog) can validate against its owned
+    /// state and call [`DialogOutput::accept`](crate::DialogOutput::accept) or
+    /// [`DialogFrame::set_error`](crate::DialogFrame::set_error). Reserves the
+    /// inline error line.
+    pub fn on_ok_click(mut self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        self.submit = Submit::Action(Box::new(handler));
+        self
+    }
 }
 
 impl<T: 'static> DialogFrameBuilder<T> {
@@ -421,8 +436,9 @@ impl<T: 'static> DialogFrameBuilder<T> {
             .left_items
             .iter()
             .any(|item| matches!(item, LeftItem::Action(_, _)));
-        let has_validate =
-            self.reserve_error || matches!(self.submit, Submit::Custom(_)) || has_left_action;
+        let has_validate = self.reserve_error
+            || matches!(self.submit, Submit::Custom(_) | Submit::Action(_))
+            || has_left_action;
         let result: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
 
         let mut bar = Row::new()
@@ -498,6 +514,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
                             ok_dirty.set(true);
                         }
                     },
+                    Submit::Action(f) => f(cx),
                 }
             })
             .shared();

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
-use crate::dialogs::{self, ConfirmHandle, DialogHandle, ModalHandle, PromptHandle};
+use crate::dialogs::{self, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
@@ -1088,9 +1088,9 @@ impl EventCtx {
     pub fn show_dialog<T: 'static>(
         &mut self,
         title: impl Into<String>,
-        frame: crate::widgets::DialogFrame<T>,
+        dialog: impl DialogContent<T>,
     ) -> ModalHandle<T> {
-        dialogs::show_dialog(title, frame)
+        dialogs::show_dialog(title, dialog)
     }
 
     /// Open a single-line text prompt titled `title`, with a mnemonic-capable
