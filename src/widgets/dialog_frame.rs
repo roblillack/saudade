@@ -50,9 +50,10 @@ enum Submit<T> {
     Action(ClickAction),
 }
 
-enum LeftItem {
+enum LeftItem<T> {
     Button(String, Option<EnabledPredicate>, ClickAction),
     Action(String, ValidateAction),
+    Submit(String, SubmitHandler<T>),
     Widget(Box<dyn Widget>),
 }
 
@@ -302,7 +303,7 @@ pub struct DialogFrameBuilder<T = ()> {
     spacing: i32,
     submit: Submit<T>,
     ok_enabled: Option<EnabledPredicate>,
-    left_items: Vec<LeftItem>,
+    left_items: Vec<LeftItem<T>>,
     reserve_error: bool,
     watchers: Vec<ModelWatcher>,
 }
@@ -413,6 +414,23 @@ impl<T: 'static> DialogFrameBuilder<T> {
         self
     }
 
+    /// Add a fallible action button on the left side of the button bar (e.g.
+    /// `"Delete"`) that produces the same typed result `T` as [`on_submit`](Self::on_submit).
+    ///
+    /// On `Ok(value)`, any inline error is cleared, `value` is delivered to
+    /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept), and the
+    /// dialog accepts; on `Err(msg)`, `msg` is shown in the inline error line
+    /// and the dialog stays open.
+    pub fn with_left_submit(
+        mut self,
+        label: impl Into<String>,
+        submit: impl FnMut(&mut EventCtx) -> Result<T, String> + 'static,
+    ) -> Self {
+        self.left_items
+            .push(LeftItem::Submit(label.into(), Box::new(submit)));
+        self
+    }
+
     /// Place an arbitrary widget (such as a status [`Label`]) on the left side
     /// of the button bar, opposite the primary and cancel buttons.
     pub fn with_left_widget(mut self, widget: impl Widget + 'static) -> Self {
@@ -469,6 +487,16 @@ impl<T: 'static> DialogFrameBuilder<T> {
         self,
         submit: impl FnMut(&mut EventCtx) -> Result<U, String> + 'static,
     ) -> DialogFrameBuilder<U> {
+        let left_items = self
+            .left_items
+            .into_iter()
+            .filter_map(|item| match item {
+                LeftItem::Button(l, e, f) => Some(LeftItem::Button(l, e, f)),
+                LeftItem::Action(l, f) => Some(LeftItem::Action(l, f)),
+                LeftItem::Widget(w) => Some(LeftItem::Widget(w)),
+                LeftItem::Submit(_, _) => None,
+            })
+            .collect();
         DialogFrameBuilder {
             content: self.content,
             ok_label: self.ok_label,
@@ -478,7 +506,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
             spacing: self.spacing,
             submit: Submit::Custom(Box::new(submit)),
             ok_enabled: self.ok_enabled,
-            left_items: self.left_items,
+            left_items,
             reserve_error: self.reserve_error,
             watchers: self.watchers,
         }
@@ -490,13 +518,13 @@ impl<T: 'static> DialogFrameBuilder<T> {
             .with_color(ERROR_COLOR)
             .shared();
         let error_dirty = Rc::new(Cell::new(false));
-        let has_left_action = self
+        let has_left_validate = self
             .left_items
             .iter()
-            .any(|item| matches!(item, LeftItem::Action(_, _)));
+            .any(|item| matches!(item, LeftItem::Action(_, _) | LeftItem::Submit(_, _)));
         let has_validate = self.reserve_error
             || matches!(self.submit, Submit::Custom(_) | Submit::Action(_))
-            || has_left_action;
+            || has_left_validate;
         let result: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
 
         let mut bar = Row::new()
@@ -527,6 +555,23 @@ impl<T: 'static> DialogFrameBuilder<T> {
                         Err(msg) => {
                             act_err.update(move |l| l.set_text(msg));
                             act_dirty.set(true);
+                        }
+                    }));
+                }
+                LeftItem::Submit(label, mut submit) => {
+                    let sub_err = error.clone();
+                    let sub_dirty = error_dirty.clone();
+                    let sub_result = result.clone();
+                    bar.push(Button::fit(label).on_click(move |_, cx| match submit(cx) {
+                        Ok(value) => {
+                            sub_err.update(|l| l.set_text(""));
+                            sub_dirty.set(true);
+                            *sub_result.borrow_mut() = Some(value);
+                            cx.request_accept();
+                        }
+                        Err(msg) => {
+                            sub_err.update(move |l| l.set_text(msg));
+                            sub_dirty.set(true);
                         }
                     }));
                 }
@@ -1056,5 +1101,32 @@ mod tests {
         backend.dispatch(&mut root, &Event::Tick);
         assert_eq!(*previewed.borrow(), [42]);
         assert_eq!(watched_hits.get(), 1);
+    }
+
+    #[test]
+    fn with_left_submit_delivers_typed_outcome_to_on_accept() {
+        #[derive(Debug, PartialEq, Eq)]
+        enum EditOutcome {
+            Save(&'static str),
+            Delete,
+        }
+
+        let received = Rc::new(RefCell::new(None::<EditOutcome>));
+        let slot = received.clone();
+        let frame = DialogFrame::builder(Label::fit("Task"))
+            .on_submit(|_| Ok(EditOutcome::Save("saved")))
+            .with_left_submit("Delete", |_| Ok(EditOutcome::Delete))
+            .build();
+
+        let backend = MockBackend::new(360, 180);
+        let mut root = Container::new(360, 180);
+        crate::dialogs::show_dialog("Edit Task", frame)
+            .with_size(320, 140)
+            .on_accept(move |_, outcome| *slot.borrow_mut() = Some(outcome));
+        backend.render(&mut root);
+
+        assert!(backend.click_dialog_button(&mut root, "Delete"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*received.borrow(), Some(EditOutcome::Delete));
     }
 }

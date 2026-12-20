@@ -3,11 +3,13 @@ use crate::font::FontFamily;
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
+use crate::shared::{Reads, track};
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
 
 type ClickHandler = Box<dyn FnMut(&mut Button, &mut EventCtx)>;
+type LabelSource = Box<dyn FnMut() -> String>;
 
 /// Edge of the square box a button's [icon](Button::with_icon) is fit into.
 const ICON_SIZE: i32 = 12;
@@ -59,6 +61,9 @@ pub struct Button {
     focused: bool,
     enabled: bool,
     on_click: Option<ClickHandler>,
+    /// Where the label comes from for a button made via [`Button::from`], plus
+    /// the [`Shared`](crate::Shared) values it read last time.
+    source: Option<(LabelSource, Option<Reads>)>,
     /// Sized to its face when [fit](Widget::fit), until it is first laid out.
     fit: bool,
     redraw: Redraw,
@@ -76,6 +81,7 @@ impl Button {
             focused: false,
             enabled: true,
             on_click: None,
+            source: None,
             fit: false,
             redraw: Redraw::new(),
         }
@@ -279,9 +285,49 @@ fn paint_face_in(
     }
 }
 
+/// A button whose label comes from a closure, sized to its initial text (see
+/// [`Button::fit`]) and updated automatically whenever a [`Shared`](crate::Shared)
+/// value read by `label` changes — matching [`Label::from`](crate::Label::from).
+///
+/// ```
+/// # use saudade::*;
+/// let count = shared(0_usize);
+/// let attach = Button::from(clone!(count, move || match count.get() {
+///     0 => "Attach…".into(),
+///     n => format!("Attached: {n}…"),
+/// }));
+/// # let _ = attach;
+/// ```
+impl<F, S> From<F> for Button
+where
+    F: FnMut() -> S + 'static,
+    S: Into<String>,
+{
+    fn from(mut label: F) -> Self {
+        let first = label().into();
+        Self {
+            source: Some((Box::new(move || label().into()), None)),
+            redraw: Redraw::polling(),
+            ..Self::fit(first)
+        }
+    }
+}
+
 impl Widget for Button {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        let Some((source, reads)) = self.source.as_mut() else {
+            return;
+        };
+        if reads.as_ref().is_some_and(|r| !r.changed()) {
+            return;
+        }
+        let (label, read) = track(source);
+        *reads = Some(read);
+        self.set_label(label);
     }
 
     fn redraw_handle(&self) -> Option<&Redraw> {
@@ -526,5 +572,25 @@ mod tests {
             ctx.is_consumed(),
             "an autorepeated Enter is still consumed while armed"
         );
+    }
+
+    #[test]
+    fn button_from_closure_updates_when_shared_state_changes() {
+        use crate::mock::MockBackend;
+
+        let count = crate::shared(0_usize);
+        let button = Button::from(crate::clone!(count, move || match count.get() {
+            0 => "Attach…".into(),
+            n => format!("Attached: {n}…"),
+        }));
+        assert_eq!(button.label(), "Attach…");
+
+        let mut button = button;
+        let backend = MockBackend::new(200, 60);
+        backend.render(&mut button);
+
+        count.set(2);
+        backend.dispatch(&mut button, &Event::Tick);
+        assert_eq!(button.label(), "Attached: 2…");
     }
 }

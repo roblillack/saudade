@@ -45,7 +45,7 @@ use crate::decorator::Decorator;
 use crate::dialogs::DialogContent;
 use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::redraw::Redraw;
-use crate::shared::{Reads, track};
+use crate::shared::{Reads, Shared, track};
 use crate::widget::Widget;
 
 /// Create a paired [`ActionBus`] and [`ActionSender`] for action type `A`.
@@ -132,6 +132,46 @@ impl<A> ActionBus<A> {
             Box::new(move |state, action, ctx| on_action(state, action, ctx, &output));
         let inner = self.drive(widget, state, handler);
         DrivenDialog { inner, result }
+    }
+
+    /// Like [`drive`](Self::drive), but backed by a [`Shared<S>`] so sibling
+    /// widgets (`Label::from`, `Button::from`, `.bind`, `.enabled_when`,
+    /// `DialogFrameBuilder::with_ok_enabled`) can read the same state while
+    /// `on_action` receives `&mut S`.
+    pub fn drive_shared<W, S, F>(
+        self,
+        widget: W,
+        state: Shared<S>,
+        mut on_action: F,
+    ) -> Driven<W, Shared<S>, A, BoxedActionHandler<Shared<S>, A>>
+    where
+        W: Widget,
+        S: 'static,
+        F: FnMut(&mut S, A, &mut EventCtx) + 'static,
+    {
+        let handler: BoxedActionHandler<Shared<S>, A> =
+            Box::new(move |state, action, ctx| state.with_mut_now(|s| on_action(s, action, ctx)));
+        self.drive(widget, state, handler)
+    }
+
+    /// Like [`drive_dialog`](Self::drive_dialog), but backed by a
+    /// [`Shared<S>`] so `DialogFrame` predicates and bound controls share the
+    /// same state while `on_action` receives `&mut S` and `&DialogOutput<T>`.
+    pub fn drive_shared_dialog<W, S, T, F>(
+        self,
+        widget: W,
+        state: Shared<S>,
+        mut on_action: F,
+    ) -> DrivenDialog<W, Shared<S>, A, T>
+    where
+        W: Widget,
+        S: 'static,
+        T: 'static,
+        F: FnMut(&mut S, A, &mut EventCtx, &DialogOutput<T>) + 'static,
+    {
+        self.drive_dialog(widget, state, move |state, action, ctx, out| {
+            state.with_mut_now(|s| on_action(s, action, ctx, out));
+        })
     }
 }
 
@@ -820,5 +860,58 @@ mod tests {
         // Subsequent idle tick does not re-run on_sync.
         backend.dispatch(&mut root, &Event::Tick);
         assert_eq!(syncs.get(), 3);
+    }
+
+    #[test]
+    fn drive_shared_dialog_shares_state_with_dialog_frame_predicates() {
+        use crate::widgets::DialogFrame;
+
+        #[derive(Clone, Copy)]
+        enum Action {
+            Select(usize),
+            Go,
+        }
+
+        struct State {
+            selected: Option<usize>,
+        }
+
+        let (bus, tx) = actions::<Action>();
+        let state = crate::shared(State { selected: None });
+        let body = Column::new()
+            .with_spacing(6)
+            .add(Button::fit("Pick").on_click(tx.emit(Action::Select(2))));
+        let frame = DialogFrame::builder(body)
+            .with_ok_label("Go To")
+            .with_ok_enabled(crate::clone!(state, move || state.with(|s| s.selected.is_some())))
+            .on_ok_click(tx.emit_ctx(Action::Go))
+            .build();
+        let dialog = bus.drive_shared_dialog(frame, state, |s, action, cx, out| match action {
+            Action::Select(i) => s.selected = Some(i),
+            Action::Go => {
+                if let Some(i) = s.selected {
+                    out.accept(i, cx);
+                }
+            }
+        });
+
+        let picked = Rc::new(RefCell::new(None));
+        let slot = picked.clone();
+        let backend = MockBackend::new(360, 200);
+        let mut root = Container::new(360, 200);
+        crate::dialogs::show_dialog("Find", dialog)
+            .on_accept(move |_, idx| *slot.borrow_mut() = Some(idx));
+        backend.render(&mut root);
+
+        // Initially Go To is disabled.
+        assert!(backend.click_dialog_button(&mut root, "Go To"));
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(picked.borrow().is_none());
+
+        // Picking updates Shared<State>, which reactively enables Go To.
+        assert!(backend.click_dialog_button(&mut root, "Pick"));
+        assert!(backend.click_dialog_button(&mut root, "Go To"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*picked.borrow(), Some(2));
     }
 }
