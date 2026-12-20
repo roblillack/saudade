@@ -23,13 +23,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - A `Dropdown` opens and closes its list with F4, Alt+Down and Alt+Up too, as
   a Windows combo box does.
 
-- `ActionBus::drive_shared` / `drive_shared_dialog` (sharing `Shared<S>` across
-  `Driven` and `DialogFrame` predicates), `DialogFrameBuilder::with_left_submit`
-  (for typed left-side outcomes such as Save/Delete enums), and `Button::from`
-  for reactive button labels. (#163)
-- Reactive model watchers: `WidgetExt::watch(&shared, on_change)` (`Watching`)
-  and `DialogFrameBuilder::on_model_change(&shared, on_change)` for live-preview
-  side effects without duplicating callbacks across bound controls. (#162)
+- `Button::from(closure)`, a button showing what the closure returns, and
+  showing it anew once a `Shared` value the closure read has changed, like
+  `Label::from`. (#163)
+- `WidgetExt::watch(&model, on_change)` (`Watching`), which runs `on_change`
+  after each event in which `model` changed: for a dialog that previews a
+  model live, without repeating the side effect in every bound control's
+  handler. (#162)
 - `Widget::set_enabled`, whose default passes it on to every child, so a
   `Row`, a `Column`, a `Form` or a whole dialog body is enabled and disabled
   with everything in it; the built-in controls apply it to themselves, and a
@@ -59,15 +59,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
   with Copy/Cut blocked), and `FileDialog::with_default_extension`. (#158)
 - `List::on_select` / `set_on_select` and `List::on_activate` /
   `set_on_activate` callbacks for selection changes and row activations
-  (double-click or Enter), composing directly with `ActionSender::map`. (#157)
-- `actions()` (`ActionBus`, `ActionSender`, `Driven`, `DrivenDialog`,
-  `DialogOutput`): lightweight FIFO action queue for stateful dialogs and
-  composite widgets, eliminating manual `Rc<Cell<Option<Action>>>` + `Decorator`
-  boilerplate (`tx.emit(...)`, `tx.emit_ctx(...)`, `tx.map(...)`,
-  `tx.map_str(...)`, `tx.send(...)`, `bus.drive(...)` and `bus.drive_dialog(...)`
-  with initial-running `.on_sync`, `.on_key`, and `.on_cancel`, plus
-  `DialogContent<T>` and `DialogFrameBuilder::on_ok_click` so driven frames
-  compose with `show_dialog`). (#155)
+  (double-click or Enter). (#157)
+- `EventCtx::request_accept_with(value)`, which accepts the dialog the event
+  is in with a value for its `DialogFrame<T>` to hand on, and
+  `EventCtx::set_dialog_error(msg)`, which shows a message in the frame's
+  error line: for a dialog whose content's own handlers — a list's
+  activation, a button of its own — decide. (#155)
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
   captions on the left with typed controls on the right (`row`, `row_natural`,
   `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,
@@ -110,15 +107,19 @@ While pre-1.0, the minor version is bumped for breaking changes.
   drives them with `click_dialog_button`, `cancel_dialog` and `close_dialog`.
   The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
   their dialogs this way. (#151)
-- `DialogFrame<T = ()>` (and `DialogFrameBuilder<T = ()>`): wraps dialog
-  content with a standard button bar (`ok_cancel`, `close`, `close_builder`,
-  `on_ok`, `submit`, or `builder` with `with_ok_label`, `with_cancel_label`,
-  `without_cancel`, `dismiss_on_ok`, `with_left_button`,
-  `with_left_button_enabled`, `with_left_action`, `with_left_widget`,
-  `with_ok_enabled`, `on_submit`, `with_padding` and `with_spacing`), matched
-  OK/Cancel button widths, and an inline validation error line (`on_ok` /
-  `on_submit` / `with_left_action` veto closing on `Err(msg)`, and `set_error`
-  mounts the error line on demand). (#151)
+- `DialogFrame<T = ()>`: dialog content above an error line and a bar of
+  buttons. `DialogFrame::ok_cancel(content)` has OK and Cancel (`on_ok`
+  checks the content first), `DialogFrame::close(content)` a single Close,
+  and `DialogFrame::submit(content, |cx| -> Result<T, String>)` OK and Cancel
+  with OK producing the `T` that `show_dialog(…).on_accept` receives. Each
+  hands back a `DialogFrameBuilder`, which `show_dialog` takes as it is:
+  `with_ok_label`, `with_cancel_label`, `without_cancel`, `with_ok_enabled`,
+  `with_left_button` (a button that leaves the dialog open),
+  `with_left_action` (one that does something and closes it, `"Delete"`),
+  `with_left_widget`, `with_error_line`, `with_padding`, `with_spacing`, and
+  `build`. OK and Cancel are as wide as each other, and an `Err(msg)` from a
+  check shows in the error line, wrapped, until the user edits the content;
+  `DialogFrame::set_error` shows one from outside. (#151)
 - `CloseOutcome` (`Accepted`, `Cancelled`, `Dismissed`),
   `EventCtx::request_accept` and `EventCtx::request_cancel`, and
   `Modal::on_accept`, `Modal::set_on_accept`, `Modal::on_cancel`,

@@ -561,6 +561,12 @@ pub struct EventCtx {
     /// an event to its content, runs its handlers, and tears the dialog down.
     pub(crate) dismiss_requested: bool,
     pub(crate) close_request: Option<CloseRequest>,
+    /// What [`Self::request_accept_with`] accepts the dialog with, for the
+    /// [`DialogFrame`](crate::DialogFrame) the event is in to take.
+    pub(crate) accept_value: Option<Box<dyn std::any::Any>>,
+    /// What [`Self::set_dialog_error`] shows, for the
+    /// [`DialogFrame`](crate::DialogFrame) the event is in to take.
+    pub(crate) dialog_error: Option<String>,
     /// Set when a widget calls [`Self::request_window_size`] to ask the runtime
     /// to resize the window. Applied after dispatch, alongside the other
     /// requests. The window's size is the app's to choose (unlike the scale
@@ -639,6 +645,8 @@ impl EventCtx {
             consumed: false,
             dismiss_requested: false,
             close_request: None,
+            accept_value: None,
+            dialog_error: None,
             resize_request: None,
             drag_request: None,
             accepted_drop: None,
@@ -912,6 +920,36 @@ impl EventCtx {
     pub fn request_accept(&mut self) {
         self.dismiss_requested = true;
         self.close_request = Some(CloseRequest::Accept);
+    }
+
+    /// Accept and close the dialog the event is in with `value`, which its
+    /// [`DialogFrame<T>`](crate::DialogFrame) hands to
+    /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) — from a
+    /// handler of the dialog's content, such as a list's activation:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let sizes = List::new(Rect::sized(120, 80))
+    ///     .with_items(vec!["8".into(), "10".into(), "12".into()])
+    ///     .on_activate(|list, cx, row| match list.items()[row].label.parse::<u32>() {
+    ///         Ok(size) => cx.request_accept_with(size),
+    ///         Err(_) => cx.set_dialog_error("That's no size."),
+    ///     });
+    /// dialogs::show_dialog("Size", DialogFrame::submit(sizes, |_| Err("Pick a size.".into())))
+    ///     .on_accept(|_, size: u32| println!("{size}"));
+    /// ```
+    ///
+    /// `T` has to be the frame's: a value of another type is a mistake, and
+    /// leaves the dialog without a result.
+    pub fn request_accept_with<T: 'static>(&mut self, value: T) {
+        self.accept_value = Some(Box::new(value));
+        self.request_accept();
+    }
+
+    /// Show `msg` in the error line of the [`DialogFrame`](crate::DialogFrame)
+    /// the event is in, keeping the dialog open; an empty one clears it.
+    pub fn set_dialog_error(&mut self, msg: impl Into<String>) {
+        self.dialog_error = Some(msg.into());
     }
 
     /// Content inside a modal dialog calls this to cancel and close — e.g.

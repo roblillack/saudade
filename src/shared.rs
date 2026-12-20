@@ -114,10 +114,6 @@ impl<T: 'static> Shared<T> {
         self.0.version.get()
     }
 
-    pub(crate) fn with_mut_now<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        self.with_mut(true, f)
-    }
-
     /// Read through a mutable field projector (`|m| &mut m.field`) without
     /// bumping the model's version, while still recording the read for
     /// dependency tracking.

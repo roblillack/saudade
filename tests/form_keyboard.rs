@@ -72,9 +72,7 @@ fn tab_reaches_every_button_of_a_dialog_frame() {
     backend.render(&mut root);
     dialogs::show_dialog(
         "T",
-        DialogFrame::builder(text.clone())
-            .with_left_widget(delete.clone())
-            .build(),
+        DialogFrame::ok_cancel(text.clone()).with_left_widget(delete.clone()),
     );
     backend.render(&mut root);
     assert!(
@@ -231,7 +229,7 @@ fn click_dialog_button_finds_a_label_with_a_mnemonic() {
     let deleted = saudade::shared(false);
     dialogs::show_dialog(
         "T",
-        DialogFrame::builder(TextInput::fit(8))
+        DialogFrame::ok_cancel(TextInput::fit(8))
             .with_left_button(
                 "&Delete",
                 saudade::clone!(deleted, move |cx| {

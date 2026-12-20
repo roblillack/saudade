@@ -56,8 +56,8 @@ use crate::geometry::Size;
 use crate::widget::Widget;
 use crate::widget_ext::WidgetExt;
 use crate::widgets::{
-    Column, DialogFrame, DialogIcon, FileDialog, FocusLabel, MessageRequest, ModalRequest,
-    TextInput,
+    Column, DialogFrame, DialogFrameBuilder, DialogIcon, FileDialog, FocusLabel, MessageRequest,
+    ModalRequest, TextInput,
 };
 
 thread_local! {
@@ -178,25 +178,24 @@ impl PromptRequest {
         let mut validate = self.validate;
         let mut accept_value = self.accept_value;
         let input_read = input.clone();
-        let frame = DialogFrame::builder(body)
-            .with_ok_label(self.ok_label)
-            .with_cancel_label(self.cancel_label)
-            .on_submit(move |_| {
-                let mut text = input_read.with(TextInput::text);
-                if trim {
-                    text = text.trim().to_string();
-                }
-                if let Some(msg) = &empty_error
-                    && text.is_empty()
-                {
-                    return Err(msg.clone());
-                }
-                if let Some(check) = validate.as_mut() {
-                    check(&text)?;
-                }
-                accept_value(text)
-            })
-            .build();
+        let frame = DialogFrame::submit(body, move |_| {
+            let mut text = input_read.with(TextInput::text);
+            if trim {
+                text = text.trim().to_string();
+            }
+            if let Some(msg) = &empty_error
+                && text.is_empty()
+            {
+                return Err(msg.clone());
+            }
+            if let Some(check) = validate.as_mut() {
+                check(&text)?;
+            }
+            accept_value(text)
+        })
+        .with_ok_label(self.ok_label)
+        .with_cancel_label(self.cancel_label)
+        .build();
 
         ModalRequest {
             title: self.title,
@@ -850,16 +849,35 @@ pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> M
     }
 }
 
-/// A modal body that produces a typed value `T` when accepted — implemented by
-/// [`DialogFrame<T>`], [`Shared<DialogFrame<T>>`](crate::Shared),
-/// [`Driven`](crate::Driven) wrapping one, and [`DrivenDialog`](crate::DrivenDialog).
-pub trait DialogContent<T>: Widget + Sized + 'static {
+/// What [`show_dialog`] opens: a dialog body that produces a `T` when it is
+/// accepted — a [`DialogFrame<T>`], the [`DialogFrameBuilder<T>`] that makes
+/// one, a [`Shared`](crate::Shared) frame, or a frame wrapped by
+/// [`WidgetExt::watch`](crate::WidgetExt::watch).
+pub trait DialogContent<T>: 'static {
+    /// Where the dialog puts what it produces as it is accepted.
     fn result_slot(&self) -> Rc<RefCell<Option<T>>>;
+
+    /// The widget the dialog shows.
+    fn into_widget(self) -> Box<dyn Widget>;
 }
 
 impl<T: 'static> DialogContent<T> for DialogFrame<T> {
     fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
         DialogFrame::result_slot(self)
+    }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self)
+    }
+}
+
+impl<T: 'static> DialogContent<T> for DialogFrameBuilder<T> {
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        DialogFrameBuilder::result_slot(self)
+    }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self.build())
     }
 }
 
@@ -867,19 +885,21 @@ impl<T: 'static> DialogContent<T> for crate::Shared<DialogFrame<T>> {
     fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
         self.with(DialogFrame::result_slot)
     }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self)
+    }
 }
 
-/// Open a [`DialogFrame`] (or a [`Driven`](crate::Driven) /
-/// [`DrivenDialog`](crate::DrivenDialog) wrapping one) in a modal window titled
-/// `title`, returning a [`ModalHandle<T>`] whose
-/// [`on_accept`](ModalHandle::on_accept) receives the typed value `T`.
-/// See [`EventCtx::show_dialog`].
+/// Open a [`DialogFrame`] in a dialog window titled `title`, returning a
+/// [`ModalHandle<T>`] whose [`on_accept`](ModalHandle::on_accept) receives
+/// what the frame produces. See [`EventCtx::show_dialog`].
 pub fn show_dialog<T: 'static>(
     title: impl Into<String>,
     dialog: impl DialogContent<T>,
 ) -> ModalHandle<T> {
     let result = dialog.result_slot();
-    let request = ModalRequest::new(title.into(), Box::new(dialog));
+    let request = ModalRequest::new(title.into(), dialog.into_widget());
     ModalHandle {
         handle: DialogHandle::queue(Request::Modal(request)),
         result,

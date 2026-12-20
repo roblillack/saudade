@@ -338,11 +338,15 @@ impl<W: Widget, M: 'static> Decorator for Watching<W, M> {
 
 impl<W, M, T> crate::dialogs::DialogContent<T> for Watching<W, M>
 where
-    W: crate::dialogs::DialogContent<T>,
+    W: crate::dialogs::DialogContent<T> + Widget,
     M: 'static,
 {
     fn result_slot(&self) -> std::rc::Rc<std::cell::RefCell<Option<T>>> {
         self.widget.result_slot()
+    }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self)
     }
 }
 

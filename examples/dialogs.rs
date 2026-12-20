@@ -16,8 +16,9 @@
 //!   (Cancel, Escape, or the window's close button).
 
 use saudade::{
-    Align, App, Button, Column, Container, DialogFrame, DialogIcon, Event, EventCtx, Label,
-    Painter, Rect, Redraw, Shared, Slider, Theme, ValueWidget, Widget, WindowConfig, clone, shared,
+    Align, App, Button, Column, Container, DialogFrame, DialogFrameBuilder, DialogIcon, Event,
+    EventCtx, Label, Painter, Rect, Redraw, Shared, Slider, Theme, ValueWidget, Widget,
+    WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
@@ -128,7 +129,7 @@ fn build_app() -> (SharedValue, SharedStatus, Column) {
     (value, status, root)
 }
 
-fn number_dialog(value: &SharedValue) -> DialogFrame<()> {
+fn number_dialog(value: &SharedValue) -> DialogFrameBuilder {
     let body = Column::new()
         .with_spacing(10)
         .with_align(Align::Center)

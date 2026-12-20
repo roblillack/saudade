@@ -1541,19 +1541,23 @@ mod tests {
     }
 
     #[test]
-    fn on_select_and_on_activate_fire_on_click_keys_and_compose_with_action_sender() {
+    fn on_select_and_on_activate_fire_on_click_and_keys() {
         #[derive(Debug, PartialEq)]
         enum Msg {
             Selected(Option<usize>),
             Activated(usize),
         }
 
-        let (bus, tx) = crate::actions::<Msg>();
+        let heard = crate::shared(Vec::new());
         let rect = Rect::new(0, 0, 160, 100);
         let mut list = List::new(rect)
             .with_items(vec!["One".into(), "Two".into(), "Three".into()])
-            .on_select(tx.map(Msg::Selected))
-            .on_activate(tx.map(Msg::Activated));
+            .on_select(crate::clone!(heard, move |_, _, row| {
+                heard.update(move |h| h.push(Msg::Selected(row)))
+            }))
+            .on_activate(crate::clone!(heard, move |_, _, row| {
+                heard.update(move |h| h.push(Msg::Activated(row)))
+            }));
         list.layout(rect);
         list.set_focused(true);
 
@@ -1587,13 +1591,14 @@ mod tests {
         }
 
         assert_eq!(
-            bus.drain(),
-            vec![
+            heard.with(|h| h.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>()),
+            [
                 Msg::Selected(Some(1)),
                 Msg::Selected(Some(2)),
                 Msg::Activated(2),
                 Msg::Activated(2),
             ]
+            .map(|m| format!("{m:?}"))
         );
         assert_eq!(list.take_activated(), None);
     }
