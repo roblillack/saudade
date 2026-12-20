@@ -54,9 +54,13 @@ impl Row {
 
     /// Leave `spacing` logical pixels between neighbouring children.
     pub fn with_spacing(mut self, spacing: i32) -> Self {
+        self.set_spacing(spacing);
+        self
+    }
+
+    pub(crate) fn set_spacing(&mut self, spacing: i32) {
         self.spacing = spacing;
         self.refresh_natural();
-        self
     }
 
     /// Leave `padding` logical pixels between the row's edges and its
@@ -313,12 +317,17 @@ impl Widget for Row {
             // See `Container::event`: capture a `FocusLabel`'s focus-next request
             // and act on it after the children borrow is released.
             let mut focus_next_from: Option<usize> = None;
+            let mut focus_entered_at: Option<usize> = None;
             for (idx, child) in self.children.iter_mut().enumerate() {
                 if child.widget.accepts_accelerators() && Some(idx) != self.focused {
                     child.widget.event(event, ctx);
                     if ctx.focus_next_requested {
                         ctx.focus_next_requested = false;
                         focus_next_from = Some(idx);
+                        break;
+                    }
+                    if ctx.focus_entered {
+                        focus_entered_at = Some(idx);
                         break;
                     }
                     if ctx.is_consumed() {
@@ -328,6 +337,15 @@ impl Widget for Row {
                         accelerator_blocking = true;
                     }
                 }
+            }
+            if let Some(target) = focus_entered_at {
+                if self.focused != Some(target) {
+                    if let Some(old) = self.focused {
+                        self.children[old].widget.set_focused(false);
+                    }
+                    self.focused = Some(target);
+                }
+                return;
             }
             if let Some(from) = focus_next_from {
                 if let Some(target) = self.next_focusable_after(from) {
@@ -379,7 +397,11 @@ impl Widget for Row {
 
         if ctx.focus_requested {
             ctx.focus_requested = false;
-            self.change_focus(Some(idx), ctx);
+            if self.focused == Some(idx) {
+                self.children[idx].widget.set_focused(true);
+            } else {
+                self.change_focus(Some(idx), ctx);
+            }
         }
         // A widget further down took the focus: this child is the way to it.
         focus::follow(&mut self.children, &mut self.focused, idx, ctx);
