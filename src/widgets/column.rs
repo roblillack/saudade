@@ -111,6 +111,48 @@ impl Column {
         self.refresh_natural();
     }
 
+    /// Insert a natural-sized child at `index`, keeping focus and capture
+    /// indices pointing at the same widgets.
+    pub(crate) fn insert(&mut self, index: usize, widget: impl Widget + 'static) {
+        self.redraw.request();
+        let index = index.min(self.children.len());
+        self.children
+            .insert(index, Child::new(Box::new(widget), SizeMode::Natural));
+        if let Some(f) = self.focused.as_mut()
+            && *f >= index
+        {
+            *f += 1;
+        }
+        if let Some(c) = self.captured.as_mut()
+            && *c >= index
+        {
+            *c += 1;
+        }
+        self.refresh_natural();
+    }
+
+    pub(crate) fn is_laid_out(&self) -> bool {
+        self.laid_out
+    }
+
+    /// Update a natural-sized child's preferred height (e.g. a wrapped error
+    /// line inside [`DialogFrame`](crate::DialogFrame)) and re-layout if
+    /// already laid out.
+    pub(crate) fn set_child_natural_height(&mut self, index: usize, height: i32) {
+        if let Some(child) = self.children.get_mut(index)
+            && child.natural.h != height
+        {
+            child.natural.h = height;
+            self.redraw.request();
+            if self.laid_out {
+                let bounds = self.bounds;
+                self.layout(bounds);
+            } else {
+                self.refresh_natural();
+            }
+        }
+    }
+
     /// The size that fits every child at its own size: until the column is
     /// laid out, its bounds, so a column nests in a row or another column at
     /// that size.

@@ -1,11 +1,12 @@
-use crate::event::{Event, EventCtx, Key, NamedKey};
+use crate::event::{CloseOutcome, CloseRequest, Event, EventCtx, Key, NamedKey};
 use crate::geometry::{Point, Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 
-type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
+pub(crate) type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
+pub(crate) type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
 
 /// A modal dialog hosted in its own top-level window.
 ///
@@ -75,6 +76,9 @@ pub struct Modal {
     frozen_origin: Option<Point>,
     content: Option<Box<dyn Widget>>,
     on_dismiss: Option<DismissHandler>,
+    on_accept: Option<DismissHandler>,
+    on_cancel: Option<DismissHandler>,
+    on_close: Option<CloseHandler>,
     /// `show` and `dismiss` open or close the dialog outside an event of its
     /// own, and repaint the whole window through it: the dialog comes and goes
     /// over everything, and with the window it may be hosted in.
@@ -91,6 +95,9 @@ impl Modal {
             frozen_origin: None,
             content: None,
             on_dismiss: None,
+            on_accept: None,
+            on_cancel: None,
+            on_close: None,
             redraw: Redraw::new(),
         }
     }
@@ -105,6 +112,45 @@ impl Modal {
     /// Install (or replace) the dismiss handler after construction.
     pub fn set_on_dismiss(&mut self, handler: impl FnMut(&mut EventCtx) + 'static) {
         self.on_dismiss = Some(Box::new(handler));
+    }
+
+    /// Install a handler run when the dialog is accepted — closed via
+    /// [`EventCtx::request_accept`] — before [`on_dismiss`](Self::on_dismiss).
+    pub fn on_accept(mut self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        self.on_accept = Some(Box::new(handler));
+        self
+    }
+
+    /// Install (or replace) the accept handler after construction.
+    pub fn set_on_accept(&mut self, handler: impl FnMut(&mut EventCtx) + 'static) {
+        self.on_accept = Some(Box::new(handler));
+    }
+
+    /// Install a handler run when the dialog is cancelled — closed with
+    /// Escape or the window's close button rather than by its content's
+    /// [`request_dismiss`](EventCtx::request_dismiss) — after the content's
+    /// own [`on_cancel`](Widget::on_cancel) and before
+    /// [`on_dismiss`](Self::on_dismiss).
+    pub fn on_cancel(mut self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        self.on_cancel = Some(Box::new(handler));
+        self
+    }
+
+    /// Install (or replace) the cancel handler after construction.
+    pub fn set_on_cancel(&mut self, handler: impl FnMut(&mut EventCtx) + 'static) {
+        self.on_cancel = Some(Box::new(handler));
+    }
+
+    /// Install a handler told how the dialog closed (`Accepted`, `Cancelled`,
+    /// or `Dismissed`), run before [`on_dismiss`](Self::on_dismiss).
+    pub fn on_close(mut self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
+        self.on_close = Some(Box::new(handler));
+        self
+    }
+
+    /// Install (or replace) the close-outcome handler after construction.
+    pub fn set_on_close(&mut self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) {
+        self.on_close = Some(Box::new(handler));
     }
 
     /// Open the dialog, centered over the parent, as big as `content` — see
@@ -152,6 +198,68 @@ impl Modal {
         self.redraw.request_full();
     }
 
+    /// Open the dialog `request` describes, with its dismiss handler, if it
+    /// has one, in place of this one's.
+    pub(crate) fn open_request(&mut self, request: ModalRequest) {
+        let ModalRequest {
+            title,
+            content,
+            size,
+            on_dismiss,
+            on_accept,
+            on_cancel,
+            on_close,
+        } = request;
+        if let Some(handler) = on_dismiss {
+            self.on_dismiss = Some(handler);
+        }
+        if let Some(handler) = on_accept {
+            self.on_accept = Some(handler);
+        }
+        if let Some(handler) = on_cancel {
+            self.on_cancel = Some(handler);
+        }
+        if let Some(handler) = on_close {
+            self.on_close = Some(handler);
+        }
+        self.open_with(title, size, content);
+    }
+
+    /// Find the bounds of the button labeled `label` inside this modal's
+    /// content, if any.
+    pub(crate) fn find_button_rect(&mut self, label: &str) -> Option<Rect> {
+        fn search(widget: &mut dyn Widget, label: &str) -> Option<Rect> {
+            if widget.button_label() == Some(label) {
+                return Some(widget.bounds());
+            }
+            let mut found = None;
+            widget.for_each_child(&mut |child| {
+                if found.is_none() {
+                    found = search(child, label);
+                }
+            });
+            found
+        }
+        search(self.content.as_mut()?.as_mut(), label)
+    }
+
+    /// Cancel the dialog as Escape would: the content's
+    /// [`on_cancel`](Widget::on_cancel), then the dialog's own, then
+    /// [`on_dismiss`](Self::on_dismiss), and it is closed. Nothing happens if
+    /// it isn't open.
+    pub(crate) fn cancel(&mut self, ctx: &mut EventCtx) {
+        if !self.open {
+            return;
+        }
+        if let Some(content) = self.content.as_mut() {
+            content.on_cancel(ctx);
+        }
+        if let Some(handler) = self.on_cancel.as_mut() {
+            handler(ctx);
+        }
+        self.fire_dismiss_with(ctx, CloseOutcome::Cancelled);
+    }
+
     /// Close the dialog without running `on_dismiss`. Use this for a
     /// programmatic close; the usual route is content calling
     /// [`EventCtx::request_dismiss`] (which *does* fire `on_dismiss`).
@@ -172,9 +280,7 @@ impl Modal {
         if self.parent_bounds.w <= 0 || self.parent_bounds.h <= 0 {
             return None;
         }
-        let px = self.parent_bounds.x + (self.parent_bounds.w - self.size.w) / 2;
-        let py = self.parent_bounds.y + (self.parent_bounds.h - self.size.h) / 2;
-        Some(Point::new(px.max(0), py.max(0)))
+        Some(self.centered())
     }
 
     fn rect_at(&self, origin: Point) -> Rect {
@@ -183,19 +289,36 @@ impl Modal {
 
     /// The dialog's rectangle in root coordinates, falling back to a freshly
     /// computed centered position when no origin has been frozen yet.
-    fn rect(&self) -> Rect {
-        let origin = self.frozen_origin.unwrap_or_else(|| {
-            let px = self.parent_bounds.x + (self.parent_bounds.w - self.size.w) / 2;
-            let py = self.parent_bounds.y + (self.parent_bounds.h - self.size.h) / 2;
-            Point::new(px.max(0), py.max(0))
-        });
+    pub(crate) fn rect(&self) -> Rect {
+        let origin = self.frozen_origin.unwrap_or_else(|| self.centered());
         self.rect_at(origin)
     }
 
-    /// Run `on_dismiss` then tear the dialog down. Clears the dismiss request
-    /// flag so it doesn't leak past this dispatch.
-    fn fire_dismiss(&mut self, ctx: &mut EventCtx) {
+    /// The origin that centers the dialog over the parent — or puts it at the
+    /// parent's top-left corner, if the dialog is the bigger. The window
+    /// manager places a dialog's window, so this is less about where it shows
+    /// than about which rectangle it is: dialogs over parents laid out apart
+    /// stay apart, the dialogs an app keeps stacked included.
+    fn centered(&self) -> Point {
+        let b = self.parent_bounds;
+        let px = b.x + (b.w - self.size.w) / 2;
+        let py = b.y + (b.h - self.size.h) / 2;
+        Point::new(px.max(b.x), py.max(b.y))
+    }
+
+    /// Run `on_accept` (if accepted), `on_close(outcome)`, and `on_dismiss`,
+    /// then tear the dialog down.
+    fn fire_dismiss_with(&mut self, ctx: &mut EventCtx, outcome: CloseOutcome) {
         ctx.dismiss_requested = false;
+        ctx.close_request = None;
+        if outcome == CloseOutcome::Accepted
+            && let Some(handler) = self.on_accept.as_mut()
+        {
+            handler(ctx);
+        }
+        if let Some(handler) = self.on_close.as_mut() {
+            handler(ctx, outcome);
+        }
         if let Some(handler) = self.on_dismiss.as_mut() {
             handler(ctx);
         }
@@ -286,8 +409,12 @@ impl Widget for Modal {
         if let Some(content) = self.content.as_mut() {
             content.event(event, ctx);
         }
-        if ctx.is_dismiss_requested() {
-            self.fire_dismiss(ctx);
+        if let Some(req) = ctx.take_close_request() {
+            match req {
+                CloseRequest::Accept => self.fire_dismiss_with(ctx, CloseOutcome::Accepted),
+                CloseRequest::Cancel => self.cancel(ctx),
+                CloseRequest::Dismiss => self.fire_dismiss_with(ctx, CloseOutcome::Dismissed),
+            }
             return;
         }
         if matches!(
@@ -302,10 +429,7 @@ impl Widget for Modal {
             // child handled cancels the dialog. Let the content react — e.g.
             // revert a live preview — before it is torn down, so closing this
             // way is as clean as pressing the content's own Cancel button.
-            if let Some(content) = self.content.as_mut() {
-                content.on_cancel(ctx);
-            }
-            self.fire_dismiss(ctx);
+            self.cancel(ctx);
             // Handled: a modal this one is the content of — the dialog it was
             // opened over — must not take the same Escape as its own.
             ctx.consume_event();
@@ -347,5 +471,31 @@ impl Widget for Modal {
 
     fn wants_ticks(&self) -> bool {
         self.open && self.content.as_ref().is_some_and(|c| c.wants_ticks())
+    }
+}
+
+/// A dialog asked for with [`show_modal`](crate::dialogs::show_modal), to be
+/// opened in the stack an app keeps over its root.
+pub(crate) struct ModalRequest {
+    pub(crate) title: String,
+    pub(crate) content: Box<dyn Widget>,
+    pub(crate) size: Option<Size>,
+    pub(crate) on_dismiss: Option<DismissHandler>,
+    pub(crate) on_accept: Option<DismissHandler>,
+    pub(crate) on_cancel: Option<DismissHandler>,
+    pub(crate) on_close: Option<CloseHandler>,
+}
+
+impl ModalRequest {
+    pub(crate) fn new(title: String, content: Box<dyn Widget>) -> Self {
+        Self {
+            title,
+            content,
+            size: None,
+            on_dismiss: None,
+            on_accept: None,
+            on_cancel: None,
+            on_close: None,
+        }
     }
 }

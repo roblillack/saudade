@@ -41,6 +41,7 @@ pub mod chrome;
 mod coretext;
 mod damage;
 pub mod decorator;
+pub mod dialogs;
 mod event;
 mod font;
 mod font_scan;
@@ -100,9 +101,10 @@ pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
+pub use dialogs::{ConfirmHandle, DialogHandle, ModalHandle};
 pub use event::{
-    Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers, MouseButton,
-    NamedKey,
+    CloseOutcome, Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers,
+    MouseButton, NamedKey,
 };
 pub use font::{Font, FontFamily, FontMetrics, FontSet, FontStyle};
 pub use geometry::{Color, Point, Rect, Size};
@@ -121,8 +123,8 @@ pub use widget::{Pane, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
-    DialogIcon, Drawing, Dropdown, FileDialog, FileFilter, FocusLabel, GroupButton, Image, Label,
-    List, ListIcon, ListItem, Menu, MenuBar, MenuItem, MenuRole, Modal, NumberInput, Orientation,
-    ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar, Slider, SpinButton, TextEditor, TextInput,
-    Timer, WithContextMenu,
+    DialogFrame, DialogFrameBuilder, DialogIcon, Drawing, Dropdown, FileDialog, FileFilter,
+    FocusLabel, GroupButton, Image, Label, List, ListIcon, ListItem, Menu, MenuBar, MenuItem,
+    MenuRole, Modal, NumberInput, Orientation, ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar,
+    Slider, SpinButton, TextEditor, TextInput, Timer, WithContextMenu,
 };

@@ -47,7 +47,7 @@ use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::waker::Waker;
 use crate::widget::{PopupKind, PopupRequest, Widget};
-use crate::widgets::MenuBar;
+use crate::widgets::{DialogHost, DialogKeyHandler, Dialogs, DialogsHandle, MenuBar};
 // The main window's own drop target, where saudade has one: see
 // `AppHandler::flush_os_drags`.
 #[cfg(windows)]
@@ -302,6 +302,14 @@ pub struct App {
     waker: Waker,
     menu_bar: Option<MenuBar>,
     repaint_after_handlers: bool,
+    /// The dialogs over `root` that handlers open with
+    /// [`EventCtx::show_info`](crate::EventCtx::show_info),
+    /// [`EventCtx::show_modal`](crate::EventCtx::show_modal) and their
+    /// siblings: set as [`run`](Self::run) puts them there — see [`DialogHost`].
+    dialogs: Option<DialogsHandle>,
+    /// App-wide fallback for unhandled [`Event::KeyDown`] events while a
+    /// dialog is open (e.g. `F1` help).
+    on_dialog_key: Option<DialogKeyHandler>,
 }
 
 impl App {
@@ -315,7 +323,21 @@ impl App {
             waker: Waker::default(),
             menu_bar: None,
             repaint_after_handlers: false,
+            dialogs: None,
+            on_dialog_key: None,
         }
+    }
+
+    /// Handle unhandled [`Event::KeyDown`] events while a modal dialog is open
+    /// — e.g. `F1` context-sensitive help inspecting
+    /// [`dialogs::top_title`](crate::dialogs::top_title). Runs before the root
+    /// widget's [`Widget::on_dialog_key`]; return `true` to consume the key.
+    pub fn on_dialog_key(
+        mut self,
+        handler: impl FnMut(Key, Modifiers, &mut EventCtx) -> bool + 'static,
+    ) -> Self {
+        self.on_dialog_key = Some(Box::new(handler));
+        self
     }
 
     /// Give the window a menu bar — the system's on a Mac, the window's own
@@ -454,7 +476,7 @@ impl App {
     }
 
     pub fn run(self) {
-        let mut app = self.bar_in_window();
+        let mut app = self.bar_in_window().with_dialog_host();
         app.fit_root();
         app.window.size = Some(app.window.size_for(app.root.as_ref()));
         #[cfg(all(unix, not(target_os = "macos")))]
@@ -480,6 +502,22 @@ impl App {
             };
         }
         self
+    }
+
+    /// Float the app's own dialogs over the root — over the menu bar too,
+    /// where it is in the window — for handlers to open with
+    /// [`EventCtx::show_info`](crate::EventCtx::show_info),
+    /// [`EventCtx::show_modal`](crate::EventCtx::show_modal) and their
+    /// siblings.
+    fn with_dialog_host(self) -> Self {
+        let dialogs = Dialogs::handle();
+        let on_dialog_key = self.on_dialog_key;
+        Self {
+            root: Box::new(DialogHost::new(self.root, dialogs.clone()).with_on_key(on_dialog_key)),
+            dialogs: Some(dialogs),
+            on_dialog_key: None,
+            ..self
+        }
     }
 
     /// Fit the widget tree to what it shows — see [`Widget::fit`] — with the
@@ -530,6 +568,13 @@ impl App {
         event_loop
             .run_app(&mut handler)
             .expect("saudade: event loop error");
+    }
+
+    /// The dialogs [`run`](Self::run) put over the root — see
+    /// [`DialogHost`].
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn dialogs(&self) -> Option<DialogsHandle> {
+        self.dialogs.clone()
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -749,6 +794,10 @@ struct AppHandler {
     /// What the input method is composing, and whether the focused widget
     /// takes text — see [`Self::apply_ime`].
     ime: ImeTracker,
+    /// The app's own dialogs, which the root holds: what opens a dialog a
+    /// handler asked for outside an event dispatched through the root — see
+    /// [`DialogHost`].
+    dialogs: Option<DialogsHandle>,
     /// The window the input method is allowed on, and the caret area it was
     /// last given there, in that window's physical pixels. `None` while it is
     /// allowed nowhere.
@@ -962,6 +1011,7 @@ impl AppHandler {
             #[cfg(target_os = "macos")]
             menu_waker: None,
             ime: ImeTracker::default(),
+            dialogs: app.dialogs,
             ime_on: None,
         }
     }
@@ -1197,6 +1247,7 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         // Before the popups are brought in line: an item may have opened one.
         #[cfg(target_os = "macos")]
         self.run_menu_commands(event_loop);
+        self.update_dialogs();
         self.sync_popup(event_loop);
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
@@ -1834,6 +1885,25 @@ impl AppHandler {
         self.root.on_cancel(&mut ctx);
         self.root_released = true;
         event_loop.exit();
+    }
+
+    /// Open the dialogs asked for since the last event — from an
+    /// `on_update`, an item of the macOS menu bar, the startup, code that
+    /// isn't a handler — and close those closed from outside: what a dispatch
+    /// through the root does at its end, for everything else. Waits for the
+    /// window, which the dialogs are centered over.
+    fn update_dialogs(&mut self) {
+        if self.main_win.is_none() {
+            return;
+        }
+        let changed = self
+            .dialogs
+            .as_ref()
+            .is_some_and(|dialogs| dialogs.borrow_mut().update(None));
+        if changed {
+            self.needs_redraw = true;
+            self.mark_popups_dirty();
+        }
     }
 
     /// A fresh [`EventCtx`] for a dispatch, filled in with what the runtime

@@ -12,6 +12,55 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
+  `show_message`, `show_confirm`, `show_modal(title, body)`,
+  `show_dialog(title, frame)`, `show_open` and `show_save` — and the
+  `saudade::dialogs` functions of the same names, for code that isn't a
+  handler — open a message box, a confirmation, a dialog of the app's own or a
+  file dialog in a stack the `App` keeps over the root widget. An app no longer
+  needs a `Shared<Dialog>`, `Shared<Modal>` or `Shared<FileDialog>` overlay, or
+  a handle on one passed to every widget that opens it. Each hands back a
+  handle with `on_dismiss`, `on_cancel`, `on_close(outcome)`, `with_size`,
+  `is_open` and `close`: `show_confirm` returns a `ConfirmHandle` with
+  `with_button` (more actions before Cancel: Save / Don't Save / Cancel),
+  `with_cancel_label`, `without_cancel`, `with_icon` and `with_default_button`;
+  `show_modal` and `show_dialog` return `ModalHandle<T = ()>` with
+  `on_accept(ctx, value)` delivering the typed result `T` produced by a
+  `DialogFrame<T>`; the other `show_*` functions return `DialogHandle` (which
+  both deref and convert into). `dialogs::any_open`, `dialogs::top_title` and
+  `EventCtx::has_dialog` report whether a dialog is open or queued and the
+  topmost dialog's title. A dialog opened from a dialog is that dialog's own —
+  over it, centered on it, and cancelled when it closes (or closed without
+  running its handlers when the parent is closed via `DialogHandle::close`),
+  as an overlay in its content was; a box asked for while another is on top
+  waits its turn; ticks and other events that aren't input reach the root and
+  every dialog; closing the window cancels the dialogs top-down. `MockBackend`
+  keeps the same stack over the tree it is handed, clears stale queued dialogs
+  in `MockBackend::new`, lists open dialogs with `MockBackend::dialogs`, and
+  drives them with `click_dialog_button`, `cancel_dialog` and `close_dialog`.
+  The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
+  their dialogs this way. (#151)
+- `DialogFrame<T = ()>` (and `DialogFrameBuilder<T = ()>`): wraps dialog
+  content with a standard button bar (`ok_cancel`, `close`, `close_builder`,
+  `on_ok`, `submit`, or `builder` with `with_ok_label`, `with_cancel_label`,
+  `without_cancel`, `dismiss_on_ok`, `with_left_button`,
+  `with_left_button_enabled`, `with_left_action`, `with_left_widget`,
+  `with_ok_enabled`, `on_submit`, `with_padding` and `with_spacing`), matched
+  OK/Cancel button widths, and an inline validation error line (`on_ok` /
+  `on_submit` / `with_left_action` veto closing on `Err(msg)`, and `set_error`
+  mounts the error line on demand). (#151)
+- `CloseOutcome` (`Accepted`, `Cancelled`, `Dismissed`),
+  `EventCtx::request_accept` and `EventCtx::request_cancel`, and
+  `Modal::on_accept`, `Modal::set_on_accept`, `Modal::on_cancel`,
+  `Modal::set_on_cancel`, `Modal::on_close` and `Modal::set_on_close`: let
+  modals and confirmation boxes distinguish OK/accept from Cancel/Escape and
+  plain dismissal without extra flags. (#151)
+- `FileDialog::with_title`, `FileDialog::set_title` and
+  `FileDialog::with_remembered_directory(key)`, plus `Clone` for `FileDialog`
+  presets that share their last accepted directory across calls. (#151)
+- `Widget::button_label` (implemented by `Button`) so `MockBackend` can
+  locate and click dialog buttons by label. (#151)
+
 - Overlay windows: `WindowConfig::with_overlay(Stacking::Normal)` (or
   `Stacking::Below`, `Stacking::Above`) makes the main window a borderless,
   see-through layer over the whole display, for sticky notes and desktop
@@ -194,6 +243,18 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- A `Dialog` measures its message as it is shown, and asks for its window at
+  once, rather than at the next paint; until then it took no keys. (#151)
+- A `Modal` bigger than the window it opens over is put at that window's
+  corner rather than at the root's, so two dialogs of one size stacked over
+  each other keep windows of their own. Stacked dialog cascade offsets now
+  increase monotonically while dialogs are open so out-of-order closes can't
+  cause rect collisions. (#151)
+- `FileDialog` remembers the directory of the last accepted file for owned
+  instances and cloned presets. (#151)
+- `Row::accepts_accelerators` now reports whether any child accepts
+  accelerators, so default buttons inside a `Row` receive Enter from sibling
+  inputs. (#151)
 - **Breaking:** `WindowConfig::new` takes only the title and opens the
   window as big as its root widget; `with_size(w, h)` gives it a size of its
   own, and `WindowConfig::size` is an `Option`. The other settings are named

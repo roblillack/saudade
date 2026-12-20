@@ -419,6 +419,10 @@ impl Widget for Button {
         self.press == Press::Mouse
     }
 
+    fn button_label(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
     fn focusable(&self) -> bool {
         self.enabled
     }
