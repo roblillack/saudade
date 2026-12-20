@@ -120,6 +120,7 @@ impl MockBackend {
     /// `logical × scale` (rounded), exactly as the live runtime would
     /// receive from winit at the same DPI.
     pub fn new(width: i32, height: i32) -> Self {
+        crate::dialogs::clear_queued();
         Self {
             logical_size: Size::new(width.max(1), height.max(1)),
             scale: 1.0,

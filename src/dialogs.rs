@@ -333,6 +333,17 @@ pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
     (queued, CLOSING.replace(false))
 }
 
+/// Drop any dialogs queued on this thread and clear pending close flags so
+/// leftover state from an earlier test cannot leak into a new
+/// [`MockBackend`](crate::mock::MockBackend).
+pub(crate) fn clear_queued() {
+    let queued: Vec<Queued> = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
+    for q in queued {
+        q.handle.set_closed();
+    }
+    CLOSING.set(false);
+}
+
 /// Show a message box with an info icon, `message` and an OK button. See
 /// [`EventCtx::show_info`].
 pub fn show_info(title: impl Into<String>, message: impl Into<String>) -> DialogHandle {

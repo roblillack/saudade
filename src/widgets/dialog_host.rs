@@ -1323,4 +1323,16 @@ mod tests {
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Hello");
     }
+
+    #[test]
+    fn mock_backend_new_clears_stale_queued_dialogs() {
+        let stale = crate::dialogs::show_error("Stale", "From an earlier test.");
+        assert!(stale.is_open());
+
+        let backend = MockBackend::new(400, 300);
+        let mut root = Container::new(400, 300);
+        backend.render(&mut root);
+        assert!(backend.dialogs().is_empty());
+        assert!(!stale.is_open());
+    }
 }
