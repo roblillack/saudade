@@ -47,6 +47,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Deref;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -202,23 +203,6 @@ impl DialogHandle {
         })
     }
 
-    /// Another button for a confirmation box, `label`ed and running `handler`
-    /// before the box closes, placed after the ones before it and before
-    /// Cancel: "Save", "Don't Save", "Cancel". A message box keeps its OK, and
-    /// a dialog of the app's own has buttons of its own.
-    pub fn with_button(
-        self,
-        label: impl Into<String>,
-        handler: impl FnMut(&mut EventCtx) + 'static,
-    ) -> Self {
-        let label = label.into();
-        self.configure(|request| {
-            if let Request::Message(m) = request {
-                m.add_button(label, Box::new(handler));
-            }
-        })
-    }
-
     /// Whether the dialog is open — or asked for and about to open, or
     /// waiting its turn behind another box. `false` once it has closed.
     pub fn is_open(&self) -> bool {
@@ -287,6 +271,61 @@ impl fmt::Debug for DialogHandle {
     }
 }
 
+/// Handle returned by [`show_confirm`] and [`EventCtx::show_confirm`].
+///
+/// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
+/// [`close`](DialogHandle::close), and adds [`with_button`](Self::with_button)
+/// so extra actions can only be attached to confirmation boxes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ConfirmHandle(DialogHandle);
+
+impl ConfirmHandle {
+    /// See [`DialogHandle::with_size`].
+    pub fn with_size(self, width: i32, height: i32) -> Self {
+        Self(self.0.with_size(width, height))
+    }
+
+    /// See [`DialogHandle::on_dismiss`].
+    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.on_dismiss(handler))
+    }
+
+    /// See [`DialogHandle::on_cancel`].
+    pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.on_cancel(handler))
+    }
+
+    /// Another button for the confirmation box, `label`ed and running `handler`
+    /// before the box closes, placed after the ones before it and before
+    /// Cancel: "Save", "Don't Save", "Cancel".
+    pub fn with_button(
+        self,
+        label: impl Into<String>,
+        handler: impl FnMut(&mut EventCtx) + 'static,
+    ) -> Self {
+        let label = label.into();
+        Self(self.0.configure(|request| {
+            if let Request::Message(m) = request {
+                m.add_button(label, Box::new(handler));
+            }
+        }))
+    }
+}
+
+impl Deref for ConfirmHandle {
+    type Target = DialogHandle;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<ConfirmHandle> for DialogHandle {
+    fn from(handle: ConfirmHandle) -> Self {
+        handle.0
+    }
+}
+
 /// What has been asked for since the last call, in order, and whether a
 /// dialog is to be closed from outside: for the stack to act on.
 pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
@@ -327,9 +366,9 @@ pub fn show_confirm(
     message: impl Into<String>,
     affirm: impl Into<String>,
     on_confirm: impl FnMut(&mut EventCtx) + 'static,
-) -> DialogHandle {
+) -> ConfirmHandle {
     let request = MessageRequest::confirm(title, message, affirm, on_confirm);
-    DialogHandle::queue(Request::Message(request))
+    ConfirmHandle(DialogHandle::queue(Request::Message(request)))
 }
 
 /// Open a dialog of the app's own: `content` in a window titled `title`. See

@@ -101,7 +101,7 @@ pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
-pub use dialogs::DialogHandle;
+pub use dialogs::{ConfirmHandle, DialogHandle};
 pub use event::{
     Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers, MouseButton,
     NamedKey,

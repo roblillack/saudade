@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
-use crate::dialogs::{self, DialogHandle};
+use crate::dialogs::{self, ConfirmHandle, DialogHandle};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
@@ -955,8 +955,8 @@ impl EventCtx {
     /// ```
     ///
     /// Cancel, Enter, Escape and the close button close the box without
-    /// running `on_confirm`, and run [`DialogHandle::on_cancel`] instead.
-    /// [`DialogHandle::with_button`] adds more actions before Cancel — "Save",
+    /// running `on_confirm`, and run [`ConfirmHandle::on_cancel`] instead.
+    /// [`ConfirmHandle::with_button`] adds more actions before Cancel — "Save",
     /// "Don't Save", "Cancel".
     pub fn show_confirm(
         &mut self,
@@ -964,7 +964,7 @@ impl EventCtx {
         message: impl Into<String>,
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
-    ) -> DialogHandle {
+    ) -> ConfirmHandle {
         dialogs::show_confirm(title, message, affirm, on_confirm)
     }
 
