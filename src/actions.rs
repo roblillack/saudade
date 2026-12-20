@@ -45,6 +45,7 @@ use crate::decorator::Decorator;
 use crate::dialogs::DialogContent;
 use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::redraw::Redraw;
+use crate::shared::{Reads, track};
 use crate::widget::Widget;
 
 /// Create a paired [`ActionBus`] and [`ActionSender`] for action type `A`.
@@ -99,6 +100,8 @@ impl<A> ActionBus<A> {
             bus: self,
             on_action,
             on_sync: None,
+            sync_reads: None,
+            sync_dirty: false,
             on_key: None,
             on_cancel: None,
             redraw: Redraw::polling(),
@@ -249,6 +252,8 @@ pub struct Driven<W, S, A, F> {
     bus: ActionBus<A>,
     on_action: F,
     on_sync: Option<StateHook<S>>,
+    sync_reads: Option<Reads>,
+    sync_dirty: bool,
     on_key: Option<KeyHook<S>>,
     on_cancel: Option<StateHook<S>>,
     redraw: Redraw,
@@ -259,13 +264,16 @@ where
     W: Widget,
     F: FnMut(&mut S, A, &mut EventCtx),
 {
-    /// Run `sync` immediately for initial population, then after actions are
-    /// processed and during [`Widget::on_update`] to keep controls in sync with
-    /// `state` or external shared models.
+    /// Run `sync` immediately for initial population, then whenever actions
+    /// drain, `on_key` handles a key, `state_mut` is called, or a
+    /// [`Shared`](crate::Shared) value read by `sync` changes — skipping idle
+    /// events like pointer movement.
     pub fn on_sync(mut self, mut sync: impl FnMut(&mut S, &mut EventCtx) + 'static) -> Self {
         let mut ctx = EventCtx::new();
-        sync(&mut self.state, &mut ctx);
+        let ((), reads) = track(|| sync(&mut self.state, &mut ctx));
         self.on_sync = Some(Box::new(sync));
+        self.sync_reads = Some(reads);
+        self.sync_dirty = false;
         self
     }
 
@@ -294,6 +302,7 @@ where
 
     /// Mutably borrow the owned state.
     pub fn state_mut(&mut self) -> &mut S {
+        self.sync_dirty = true;
         &mut self.state
     }
 
@@ -304,6 +313,14 @@ where
             (self.on_action)(&mut self.state, action, ctx);
         }
         ran
+    }
+
+    fn run_sync(&mut self, ctx: &mut EventCtx) {
+        if let Some(sync) = self.on_sync.as_mut() {
+            let ((), reads) = track(|| sync(&mut self.state, ctx));
+            self.sync_reads = Some(reads);
+        }
+        self.sync_dirty = false;
     }
 }
 
@@ -332,24 +349,20 @@ where
             && on_key(&mut self.state, key, modifiers, ctx)
         {
             self.drain_actions(ctx);
-            if let Some(sync) = self.on_sync.as_mut() {
-                sync(&mut self.state, ctx);
-            }
+            self.run_sync(ctx);
             ctx.consume_event();
             return;
         }
         self.inner.event(event, ctx);
-        if self.drain_actions(ctx)
-            && let Some(sync) = self.on_sync.as_mut()
-        {
-            sync(&mut self.state, ctx);
+        if self.drain_actions(ctx) {
+            self.run_sync(ctx);
         }
     }
 
     fn on_update(&mut self, ctx: &mut EventCtx) {
-        self.drain_actions(ctx);
-        if let Some(sync) = self.on_sync.as_mut() {
-            sync(&mut self.state, ctx);
+        let ran = self.drain_actions(ctx);
+        if ran || self.sync_dirty || self.sync_reads.as_ref().is_some_and(Reads::any_changed) {
+            self.run_sync(ctx);
         }
     }
 
@@ -755,5 +768,57 @@ mod tests {
         assert!(backend.click_dialog_button(&mut root, "OK"));
         assert!(backend.dialogs().is_empty());
         assert_eq!(*result.borrow(), Some(2));
+    }
+
+    #[test]
+    fn driven_on_sync_skips_idle_events_runs_once_per_action_and_tracks_shared_reads() {
+        let (bus, tx) = actions::<()>();
+        let syncs = Rc::new(std::cell::Cell::new(0_usize));
+        let external = crate::shared(10_i32);
+
+        let syncs_count = syncs.clone();
+        let ext_read = external.clone();
+        let body = Column::new()
+            .with_padding(8)
+            .add(Button::fit("Bump").on_click(tx.emit(())));
+        let dialog = bus
+            .drive(body, 0_i32, |count, (), _| *count += 1)
+            .on_sync(move |count, _| {
+                let _ = ext_read.get();
+                let _ = *count;
+                syncs_count.set(syncs_count.get() + 1);
+            });
+
+        assert_eq!(syncs.get(), 1, "initial sync ran once");
+
+        let backend = MockBackend::new(320, 180);
+        let mut root = Container::new(320, 180);
+        crate::dialogs::show_modal("Sync", dialog);
+        backend.render(&mut root);
+
+        // Idle pointer moves and ticks do not re-run on_sync.
+        for x in [10, 20, 30] {
+            backend.dispatch(
+                &mut root,
+                &Event::PointerMove {
+                    pos: crate::Point::new(x, 10),
+                },
+            );
+        }
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(syncs.get(), 1, "idle events did not trigger on_sync");
+
+        // Clicking Bump triggers one action and runs on_sync exactly once (not twice).
+        assert!(backend.click_dialog_button(&mut root, "Bump"));
+        assert_eq!(syncs.get(), 2, "action ran on_sync exactly once");
+
+        // Updating the tracked Shared value triggers on_sync once on the next tick.
+        external.set(11);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(syncs.get(), 3, "tracked Shared update triggered on_sync");
+
+        // Subsequent idle tick does not re-run on_sync.
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(syncs.get(), 3);
     }
 }
