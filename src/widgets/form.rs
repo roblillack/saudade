@@ -13,6 +13,13 @@ use crate::widgets::{Align, Column, FocusLabel, Label, Row};
 const DEFAULT_ROW_SPACING: i32 = 8;
 const DEFAULT_COLUMN_GAP: i32 = 10;
 const TRAILING_GAP: i32 = 6;
+const DEFAULT_NOTE_WIDTH: i32 = 260;
+
+struct FormRow {
+    row: Shared<Row>,
+    label: Option<Shared<FocusLabel>>,
+    is_note: bool,
+}
 
 struct Spacer(Rect);
 
@@ -55,7 +62,8 @@ impl Widget for Spacer {
 pub struct Form {
     inner: Column,
     column_gap: i32,
-    rows: Vec<Shared<Row>>,
+    field_width: Option<i32>,
+    rows: Vec<FormRow>,
     labels: Vec<Shared<FocusLabel>>,
     spacers: Vec<Shared<Spacer>>,
     notes: Vec<Shared<Label>>,
@@ -68,6 +76,7 @@ impl Form {
         Self {
             inner: Column::new().with_spacing(DEFAULT_ROW_SPACING),
             column_gap: DEFAULT_COLUMN_GAP,
+            field_width: None,
             rows: Vec::new(),
             labels: Vec::new(),
             spacers: Vec::new(),
@@ -84,9 +93,17 @@ impl Form {
     /// Set the horizontal gap between the label column and the control column.
     pub fn with_column_gap(mut self, gap: i32) -> Self {
         self.column_gap = gap;
-        for row in &self.rows {
-            row.update(move |r| r.set_spacing(gap));
+        for entry in &self.rows {
+            entry.row.update(move |r| r.set_spacing(gap));
         }
+        self
+    }
+
+    /// Set the maximum wrapping width for [`note`](Self::note) rows in logical
+    /// pixels. When unset, notes wrap to the widest control in the form (at
+    /// least 260 px).
+    pub fn with_field_width(mut self, width: i32) -> Self {
+        self.field_width = Some(width.max(1));
         self
     }
 
@@ -113,9 +130,30 @@ impl Form {
             .add(caption.clone())
             .add_fill(control)
             .shared();
-        self.labels.push(caption);
-        self.rows.push(row.clone());
+        self.labels.push(caption.clone());
+        self.rows.push(FormRow {
+            row: row.clone(),
+            label: Some(caption),
+            is_note: false,
+        });
         self.inner.push(row);
+    }
+
+    /// Add a labeled row whose `control` keeps its natural width instead of
+    /// stretching across the right column — e.g. a date, time, or numeric
+    /// input or a short dropdown.
+    pub fn row_natural(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
+        self.push_row_natural(label, control);
+        self
+    }
+
+    /// Append a labeled row whose `control` keeps its natural width.
+    pub fn push_row_natural(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+        let natural = Row::new()
+            .with_align(Align::Center)
+            .add(control)
+            .add_fill(Spacer(Rect::sized(0, 0)));
+        self.push_row(label, natural);
     }
 
     /// Add a labeled row whose right column holds `control` (filling) beside a
@@ -154,6 +192,10 @@ impl Form {
 
     /// Append an indented control in the right column.
     pub fn push_unlabeled(&mut self, control: impl Widget + 'static) {
+        self.push_unlabeled_inner(control, false);
+    }
+
+    fn push_unlabeled_inner(&mut self, control: impl Widget + 'static, is_note: bool) {
         let spacer = Spacer(Rect::sized(0, 0)).shared();
         let row = Row::new()
             .with_spacing(self.column_gap)
@@ -162,21 +204,27 @@ impl Form {
             .add_fill(control)
             .shared();
         self.spacers.push(spacer);
-        self.rows.push(row.clone());
+        self.rows.push(FormRow {
+            row: row.clone(),
+            label: None,
+            is_note,
+        });
         self.inner.push(row);
     }
 
-    /// Add muted helper text indented into the right column.
+    /// Add muted helper text indented into the right column, wrapped to the
+    /// control column's width.
     pub fn note(mut self, text: impl Into<String>) -> Self {
         self.push_note(text);
         self
     }
 
-    /// Append muted helper text indented into the right column.
+    /// Append muted helper text indented into the right column, wrapped to the
+    /// control column's width.
     pub fn push_note(&mut self, text: impl Into<String>) {
         let label = Label::fit(text).shared();
         self.notes.push(label.clone());
-        self.push_unlabeled(label);
+        self.push_unlabeled_inner(label, true);
     }
 
     /// Add a widget spanning both columns (such as a [`Bevel`](crate::Bevel)
@@ -211,6 +259,20 @@ impl Decorator for Form {
 
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
         let max_w = self.labels.iter().map(|l| l.bounds().w).max().unwrap_or(0);
+        let max_control_w = self
+            .rows
+            .iter()
+            .filter(|entry| !entry.is_note)
+            .map(|entry| {
+                let left_w = entry.label.as_ref().map_or(0, |l| l.bounds().w);
+                (entry.row.bounds().w - left_w - self.column_gap).max(0)
+            })
+            .max()
+            .unwrap_or(0);
+        let wrap_w = self
+            .field_width
+            .unwrap_or_else(|| max_control_w.max(DEFAULT_NOTE_WIDTH));
+
         for label in &self.labels {
             label.update(move |l| {
                 let b = l.bounds();
@@ -222,10 +284,19 @@ impl Decorator for Form {
         }
         let muted = theme.disabled_text;
         for note in &self.notes {
-            note.update(move |l| l.set_color(Some(muted)));
+            let rect = note.with(|l| {
+                let b = l.bounds();
+                let w = b.w.min(wrap_w).max(1);
+                let h = l.text_height(painter, theme, w);
+                Rect::new(b.x, b.y, w, h)
+            });
+            note.update(move |l| {
+                l.set_color(Some(muted));
+                l.set_rect(rect);
+            });
         }
-        for row in &mut self.rows {
-            row.for_each_child(&mut |r| r.fit(painter, theme));
+        for entry in &mut self.rows {
+            entry.row.for_each_child(&mut |r| r.fit(painter, theme));
         }
         self.inner.fit(painter, theme);
     }
@@ -299,5 +370,44 @@ mod tests {
         );
         assert!(!first.with(TextInput::is_focused));
         assert!(second.with(TextInput::is_focused));
+    }
+
+    #[test]
+    fn form_note_wraps_long_text_and_row_natural_keeps_control_width() {
+        let font = include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(600, 300)
+            .with_sans_font(crate::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"));
+
+        let wide = TextInput::fit(28).shared();
+        let narrow = TextInput::fit(8).shared();
+        let paragraph = "Your web browser opens to sign in and grant read and write access. \
+                         Enter the OAuth client details created in the cloud console below.";
+
+        let mut form = Form::new()
+            .row("&Client ID:", wide.clone())
+            .row_natural("&Port:", narrow.clone())
+            .note(paragraph);
+
+        let note = form.notes[0].clone();
+        crate::widget::fit_with_system_fonts(&mut form);
+        let natural = Widget::bounds(&form);
+        assert!(
+            natural.w < 460,
+            "long note must wrap rather than blowing out dialog width (got {} px)",
+            natural.w
+        );
+        assert!(
+            note.bounds().h >= 30,
+            "wrapped paragraph should span multiple lines (got {} px)",
+            note.bounds().h
+        );
+
+        backend.render(&mut form);
+        assert!(
+            narrow.bounds().w < wide.bounds().w,
+            "row_natural keeps narrow control ({}) smaller than filling row ({})",
+            narrow.bounds().w,
+            wide.bounds().w
+        );
     }
 }

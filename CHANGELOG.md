@@ -13,9 +13,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 ### Added
 
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
-  captions on the left with typed controls on the right (`row`, `row_with`,
-  `unlabeled`, `note`, `full_width`, plus `push_*` variants for conditional
-  rows), and propagates nested `FocusLabel` mnemonics through `Column` / `Row`.
+  captions on the left with typed controls on the right (`row`, `row_natural`,
+  `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,
+  plus `push_*` variants for conditional rows), and propagates nested
+  `FocusLabel` mnemonics through `Column` / `Row`.
 - Single-line text prompts: `EventCtx::show_prompt(title, label, initial, on_ok)`
   / `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
   `dialogs::` siblings) open a pre-selected text input dialog with a
