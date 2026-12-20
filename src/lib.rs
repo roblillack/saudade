@@ -33,6 +33,7 @@
 extern crate self as saudade;
 
 mod accel;
+mod actions;
 mod app;
 mod appearance;
 mod background;
@@ -97,6 +98,7 @@ mod x11;
 mod x11_drop;
 
 pub use accel::{Accel, AccelMods, ModifierScheme};
+pub use actions::{ActionBus, ActionSender, Driven, actions};
 pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
