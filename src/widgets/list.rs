@@ -334,10 +334,16 @@ impl List {
 
     /// The key of the selected row — the [lead](Self::selected_index) one —
     /// of a list [filled from a model](Self::with_items_from) with keys of type
-    /// `K`: `None` if no row is selected, or the list's keys aren't `K`s.
+    /// `K`: `None` if no row is selected. Asking for keys of another type
+    /// than the list's is a mistake, which debug builds panic on.
     pub fn selected_key<K: Clone + 'static>(&self) -> Option<K> {
-        let keys = self.keys.as_ref()?.downcast_ref::<Vec<K>>()?;
-        keys.get(self.lead?).cloned()
+        let keys = self.keys.as_ref()?.downcast_ref::<Vec<K>>();
+        debug_assert!(
+            keys.is_some(),
+            "List::selected_key::<{}>: the list's keys are of another type",
+            std::any::type_name::<K>()
+        );
+        keys?.get(self.lead?).cloned()
     }
 
     /// Select the row with `key` of a list [filled from a
