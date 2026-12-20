@@ -18,8 +18,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   mnemonic-capable `FocusLabel::fit` caption and return a `PromptHandle<T>`
   supporting `.trimmed()`, `.non_empty(msg)`, `.validate(|s| ...)`,
   `.on_accept(|cx, val| ...)`, `.with_ok_label(...)`, `.with_cancel_label(...)`,
-  `with_size`, `on_cancel`, `on_close`, and `on_dismiss`.
+  `with_size`, `on_cancel`, `on_close`, and `on_dismiss`. (#153)
 - `FocusLabel::fit(text)`: sizes a mnemonic label to its visible text on `fit`.
+  (#153)
 - Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
   `show_message`, `show_confirm`, `show_modal(title, body)`,
   `show_dialog(title, frame)`, `show_open` and `show_save` — and the
