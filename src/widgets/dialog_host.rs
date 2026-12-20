@@ -942,6 +942,16 @@ mod tests {
         assert_eq!(host.dialogs.borrow().shown()[0].buttons, ["Yes"]);
         backend.dispatch(&mut host, &key(NamedKey::Escape));
         assert_eq!(cancelled2.get(), 1);
+
+        let (backend, mut host, _) = window(|cx| {
+            cx.show_confirm("Calendar Event", "Standup at 10:00", "Join Call", |_| {})
+                .with_icon(DialogIcon::Info)
+                .with_cancel_label("Close");
+        });
+        click(&backend, &mut host, center(SHOW));
+        let shown = host.dialogs.borrow().shown();
+        assert_eq!(shown[0].icon, Some(DialogIcon::Info));
+        assert_eq!(shown[0].buttons, ["Join Call", "Close"]);
     }
 
     #[test]

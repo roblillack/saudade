@@ -19,13 +19,21 @@ const DEFAULT_SPACING: i32 = 8;
 const ERROR_COLOR: Color = Color::rgb(192, 0, 0);
 
 type SubmitHandler<T> = Box<dyn FnMut(&mut EventCtx) -> Result<T, String>>;
+type ValidateAction = Box<dyn FnMut(&mut EventCtx) -> Result<(), String>>;
 type ClickAction = Box<dyn FnMut(&mut EventCtx)>;
+type EnabledPredicate = Box<dyn FnMut() -> bool>;
 
 enum Submit<T> {
     /// No validation closure; only constructible for `T = ()`.
     Default(fn() -> T),
     /// Validation + value-producing closure; reserves the inline error line.
     Custom(SubmitHandler<T>),
+}
+
+enum LeftItem {
+    Button(String, ClickAction),
+    Action(String, ValidateAction),
+    Widget(Box<dyn Widget>),
 }
 
 /// A standard modal body: caller-provided content stacked above an optional
@@ -101,7 +109,8 @@ impl DialogFrame<()> {
             padding: DEFAULT_PADDING,
             spacing: DEFAULT_SPACING,
             submit: Submit::Default(|| ()),
-            left_buttons: Vec::new(),
+            ok_enabled: None,
+            left_items: Vec::new(),
         }
     }
 
@@ -184,8 +193,8 @@ impl<T: 'static> Decorator for DialogFrame<T> {
 }
 
 /// Builder for [`DialogFrame`], allowing custom button labels, optional
-/// left-side buttons, and an [`on_ok`](Self::on_ok) /
-/// [`on_submit`](Self::on_submit) validation hook.
+/// left-side buttons/actions/widgets, reactive primary-button enablement, and
+/// an [`on_ok`](Self::on_ok) / [`on_submit`](Self::on_submit) validation hook.
 pub struct DialogFrameBuilder<T = ()> {
     content: Box<dyn Widget>,
     ok_label: String,
@@ -194,7 +203,8 @@ pub struct DialogFrameBuilder<T = ()> {
     padding: i32,
     spacing: i32,
     submit: Submit<T>,
-    left_buttons: Vec<(String, ClickAction)>,
+    ok_enabled: Option<EnabledPredicate>,
+    left_items: Vec<LeftItem>,
 }
 
 impl DialogFrameBuilder<()> {
@@ -241,13 +251,44 @@ impl<T: 'static> DialogFrameBuilder<T> {
     }
 
     /// Add a secondary button on the left side of the button bar (e.g.
-    /// `"Delete"` or `"Reset"`).
+    /// `"Reset"` or `"Attach…"`). Does not close the dialog unless `on_click`
+    /// requests it.
     pub fn with_left_button(
         mut self,
         label: impl Into<String>,
         on_click: impl FnMut(&mut EventCtx) + 'static,
     ) -> Self {
-        self.left_buttons.push((label.into(), Box::new(on_click)));
+        self.left_items
+            .push(LeftItem::Button(label.into(), Box::new(on_click)));
+        self
+    }
+
+    /// Add a fallible action button on the left side of the button bar (e.g.
+    /// `"Delete"`). On `Ok(())`, any inline error is cleared and the dialog
+    /// closes via [`EventCtx::request_dismiss`]; on `Err(msg)`, `msg` is shown
+    /// in the inline error line and the dialog stays open.
+    pub fn with_left_action(
+        mut self,
+        label: impl Into<String>,
+        action: impl FnMut(&mut EventCtx) -> Result<(), String> + 'static,
+    ) -> Self {
+        self.left_items
+            .push(LeftItem::Action(label.into(), Box::new(action)));
+        self
+    }
+
+    /// Place an arbitrary widget (such as a status [`Label`]) on the left side
+    /// of the button bar, opposite the primary and cancel buttons.
+    pub fn with_left_widget(mut self, widget: impl Widget + 'static) -> Self {
+        self.left_items.push(LeftItem::Widget(Box::new(widget)));
+        self
+    }
+
+    /// Keep the primary button's enabled state in sync with `predicate`
+    /// (evaluated initially and after every event via
+    /// [`WidgetExt::update_with`]).
+    pub fn with_ok_enabled(mut self, predicate: impl FnMut() -> bool + 'static) -> Self {
+        self.ok_enabled = Some(Box::new(predicate));
         self
     }
 
@@ -269,7 +310,8 @@ impl<T: 'static> DialogFrameBuilder<T> {
             padding: self.padding,
             spacing: self.spacing,
             submit: Submit::Custom(Box::new(submit)),
-            left_buttons: self.left_buttons,
+            ok_enabled: self.ok_enabled,
+            left_items: self.left_items,
         }
     }
 
@@ -278,14 +320,37 @@ impl<T: 'static> DialogFrameBuilder<T> {
         let error = Label::new(Rect::sized(0, 18), "")
             .with_color(ERROR_COLOR)
             .shared();
-        let has_validate = matches!(self.submit, Submit::Custom(_));
+        let has_left_action = self
+            .left_items
+            .iter()
+            .any(|item| matches!(item, LeftItem::Action(_, _)));
+        let has_validate = matches!(self.submit, Submit::Custom(_)) || has_left_action;
         let result: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
 
         let mut bar = Row::new()
             .with_spacing(self.spacing)
             .with_align(Align::Center);
-        for (label, mut handler) in self.left_buttons {
-            bar.push(Button::fit(label).on_click(move |_, cx| handler(cx)));
+        for item in self.left_items {
+            match item {
+                LeftItem::Button(label, mut handler) => {
+                    bar.push(Button::fit(label).on_click(move |_, cx| handler(cx)));
+                }
+                LeftItem::Action(label, mut action) => {
+                    let act_err = error.clone();
+                    bar.push(Button::fit(label).on_click(move |_, cx| match action(cx) {
+                        Ok(()) => {
+                            act_err.update(|l| l.set_text(""));
+                            cx.request_dismiss();
+                        }
+                        Err(msg) => {
+                            act_err.update(move |l| l.set_text(msg));
+                        }
+                    }));
+                }
+                LeftItem::Widget(widget) => {
+                    bar.push_boxed(widget);
+                }
+            }
         }
         bar.push_fill(Container::new(0, 0));
 
@@ -293,8 +358,11 @@ impl<T: 'static> DialogFrameBuilder<T> {
         let ok_result = result.clone();
         let mut submit = self.submit;
         let dismiss_on_ok = self.dismiss_on_ok;
+        let mut ok_enabled = self.ok_enabled;
+        let initial_enabled = ok_enabled.as_mut().map_or(true, |p| p());
         let ok = Button::fit(self.ok_label)
             .with_default(true)
+            .with_enabled(initial_enabled)
             .on_click(move |_, cx| {
                 let close = |cx: &mut EventCtx| {
                     if dismiss_on_ok {
@@ -321,7 +389,14 @@ impl<T: 'static> DialogFrameBuilder<T> {
                 }
             })
             .shared();
-        bar.push(ok.clone());
+        if let Some(mut pred) = ok_enabled {
+            bar.push(ok.clone().update_with(move |b, _| {
+                let enabled = pred();
+                b.update(move |b| b.set_enabled(enabled));
+            }));
+        } else {
+            bar.push(ok.clone());
+        }
 
         let right_buttons = self.cancel_label.map(|cancel_label| {
             let cancel = Button::fit(cancel_label)
@@ -544,6 +619,85 @@ mod tests {
             .on_accept(move |_, ()| seen.set(true));
         backend.render(&mut root);
         assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert!(accepted.get());
+    }
+
+    #[test]
+    fn left_action_shows_error_on_err_and_dismisses_on_ok() {
+        let allow = crate::shared(false);
+        let allow_check = allow.clone();
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let seen = outcomes.clone();
+
+        let frame = DialogFrame::builder(Label::fit("Item"))
+            .with_left_action("Delete", move |_| {
+                if allow_check.get() {
+                    Ok(())
+                } else {
+                    Err("Cannot delete right now.".into())
+                }
+            })
+            .build();
+        let err_label = frame.error.clone();
+
+        let backend = MockBackend::new(360, 200);
+        let mut root = Container::new(360, 200);
+        crate::dialogs::show_dialog("Edit", frame)
+            .with_size(320, 160)
+            .on_close(move |_, o| seen.borrow_mut().push(o));
+        backend.render(&mut root);
+
+        assert!(backend.click_dialog_button(&mut root, "Delete"));
+        assert_eq!(backend.dialogs().len(), 1);
+        assert_eq!(
+            err_label.with(|l| l.text().to_string()),
+            "Cannot delete right now."
+        );
+
+        allow.set(true);
+        assert!(backend.click_dialog_button(&mut root, "Delete"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(err_label.with(|l| l.text().to_string()), "");
+        assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Dismissed]);
+    }
+
+    #[test]
+    fn left_widget_and_ok_enabled_work_together() {
+        let ready = crate::shared(false);
+        let status = Label::new(Rect::sized(120, 18), "0 found").shared();
+        let ready_pred = ready.clone();
+
+        let frame = DialogFrame::builder(TextInput::new(Rect::sized(180, 22)))
+            .with_ok_label("Go To")
+            .with_left_widget(status.clone())
+            .with_ok_enabled(move || ready_pred.get())
+            .build();
+
+        let accepted = Rc::new(std::cell::Cell::new(false));
+        let seen = accepted.clone();
+        let backend = MockBackend::new(360, 200);
+        let mut root = Container::new(360, 200);
+        crate::dialogs::show_dialog("Find", frame)
+            .with_size(320, 140)
+            .on_accept(move |_, ()| seen.set(true));
+        backend.render(&mut root);
+
+        assert!(
+            status.bounds().w > 0 && status.bounds().h > 0,
+            "left status widget is laid out in the button bar"
+        );
+
+        // Disabled initially: Enter from the focused TextInput and clicking Go To do not accept.
+        press_enter(&backend, &mut root);
+        assert!(backend.click_dialog_button(&mut root, "Go To"));
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(!accepted.get());
+
+        // Flip tracked Shared state; next event updates OK's enabled flag.
+        ready.set(true);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert!(backend.click_dialog_button(&mut root, "Go To"));
+        assert!(backend.dialogs().is_empty());
         assert!(accepted.get());
     }
 }

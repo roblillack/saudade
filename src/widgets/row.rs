@@ -86,10 +86,13 @@ impl Row {
     }
 
     pub fn push(&mut self, widget: impl Widget + 'static) {
+        self.push_boxed(Box::new(widget));
+    }
+
+    pub(crate) fn push_boxed(&mut self, widget: Box<dyn Widget>) {
         // Laid out again, every child may move.
         self.redraw.request();
-        self.children
-            .push(Child::new(Box::new(widget), SizeMode::Natural));
+        self.children.push(Child::new(widget, SizeMode::Natural));
         self.refresh_natural();
     }
 

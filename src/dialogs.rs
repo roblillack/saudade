@@ -374,6 +374,17 @@ impl ConfirmHandle {
         }))
     }
 
+    /// Override the icon shown beside the confirmation message (defaults to
+    /// [`DialogIcon::Warning`]). Use [`DialogIcon::Info`] or
+    /// [`DialogIcon::None`] for non-destructive action boxes.
+    pub fn with_icon(self, icon: DialogIcon) -> Self {
+        Self(self.0.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_icon(icon);
+            }
+        }))
+    }
+
     /// Choose which button (0-indexed, left to right) is the default and
     /// starts focused. Defaults to the trailing cancel button.
     pub fn with_default_button(self, index: usize) -> Self {

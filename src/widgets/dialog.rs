@@ -219,6 +219,10 @@ impl MessageRequest {
         }
     }
 
+    pub(crate) fn set_icon(&mut self, icon: DialogIcon) {
+        self.icon = icon;
+    }
+
     pub(crate) fn set_cancel_label(&mut self, label: Option<String>) {
         self.cancel_label = label;
     }
