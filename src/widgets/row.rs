@@ -388,6 +388,10 @@ impl Widget for Row {
         }
     }
 
+    fn accepts_accelerators(&self) -> bool {
+        self.children.iter().any(|c| c.widget.accepts_accelerators())
+    }
+
     fn captures_pointer(&self) -> bool {
         self.capturing().is_some()
     }

@@ -123,8 +123,8 @@ pub use widget::{Pane, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
-    DialogIcon, Drawing, Dropdown, FileDialog, FileFilter, FocusLabel, GroupButton, Image, Label,
-    List, ListIcon, ListItem, Menu, MenuBar, MenuItem, MenuRole, Modal, NumberInput, Orientation,
-    ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar, Slider, SpinButton, TextEditor, TextInput,
-    Timer, WithContextMenu,
+    DialogFrame, DialogFrameBuilder, DialogIcon, Drawing, Dropdown, FileDialog, FileFilter,
+    FocusLabel, GroupButton, Image, Label, List, ListIcon, ListItem, Menu, MenuBar, MenuItem,
+    MenuRole, Modal, NumberInput, Orientation, ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar,
+    Slider, SpinButton, TextEditor, TextInput, Timer, WithContextMenu,
 };
