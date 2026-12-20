@@ -12,11 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
-- `actions()` (`ActionBus`, `ActionSender`, `Driven`): lightweight FIFO action
-  queue for stateful dialogs and composite widgets, eliminating manual
-  `Rc<Cell<Option<Action>>>` + `Decorator` boilerplate (`tx.emit(...)`,
-  `tx.emit_ctx(...)`, `tx.send(...)`, `bus.drive(widget, state, handler)` with
-  optional `.on_sync` and `.on_cancel`).
+- `actions()` (`ActionBus`, `ActionSender`, `Driven`, `DrivenDialog`,
+  `DialogOutput`): lightweight FIFO action queue for stateful dialogs and
+  composite widgets, eliminating manual `Rc<Cell<Option<Action>>>` + `Decorator`
+  boilerplate (`tx.emit(...)`, `tx.emit_ctx(...)`, `tx.map(...)`,
+  `tx.map_str(...)`, `tx.send(...)`, `bus.drive(...)` and `bus.drive_dialog(...)`
+  with initial-running `.on_sync`, `.on_key`, and `.on_cancel`, plus
+  `DialogContent<T>` and `DialogFrameBuilder::on_ok_click` so driven frames
+  compose with `show_dialog`).
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
   captions on the left with typed controls on the right (`row`, `row_natural`,
   `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,

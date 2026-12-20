@@ -42,7 +42,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::decorator::Decorator;
-use crate::event::{Event, EventCtx};
+use crate::dialogs::DialogContent;
+use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::redraw::Redraw;
 use crate::widget::Widget;
 
@@ -98,9 +99,36 @@ impl<A> ActionBus<A> {
             bus: self,
             on_action,
             on_sync: None,
+            on_key: None,
             on_cancel: None,
             redraw: Redraw::polling(),
         }
+    }
+
+    /// Wrap `widget` (typically a [`DialogFrame`](crate::DialogFrame)) together
+    /// with owned `state` and a typed [`DialogOutput<T>`] handle so `on_action`
+    /// can accept the modal with a typed value `T` directly from `&mut state`
+    /// and deliver it to [`ModalHandle::on_accept`](crate::ModalHandle::on_accept)
+    /// via [`EventCtx::show_dialog`](crate::EventCtx::show_dialog).
+    pub fn drive_dialog<W, S, T, F>(
+        self,
+        widget: W,
+        state: S,
+        mut on_action: F,
+    ) -> DrivenDialog<W, S, A, T>
+    where
+        W: Widget,
+        T: 'static,
+        F: FnMut(&mut S, A, &mut EventCtx, &DialogOutput<T>) + 'static,
+    {
+        let result = Rc::new(RefCell::new(None));
+        let output = DialogOutput {
+            result: result.clone(),
+        };
+        let handler: BoxedActionHandler<S, A> =
+            Box::new(move |state, action, ctx| on_action(state, action, ctx, &output));
+        let inner = self.drive(widget, state, handler);
+        DrivenDialog { inner, result }
     }
 }
 
@@ -151,9 +179,67 @@ impl<A> ActionSender<A> {
         let tx = self.clone();
         move |_| tx.send(action.clone())
     }
+
+    /// Build a value-mapping widget callback (`FnMut(&mut W, &mut EventCtx, V)`)
+    /// that transforms `V` into an action and enqueues it — for
+    /// [`Slider::on_change`](crate::Slider::on_change),
+    /// [`Dropdown::on_change`](crate::Dropdown::on_change),
+    /// [`Checkbox::on_toggle`](crate::Checkbox::on_toggle),
+    /// [`NumberInput::on_change`](crate::NumberInput::on_change),
+    /// [`ButtonGroup::on_change`](crate::ButtonGroup::on_change), and similar
+    /// value-emitting controls.
+    pub fn map<W, V>(
+        &self,
+        mut f: impl FnMut(V) -> A + 'static,
+    ) -> impl FnMut(&mut W, &mut EventCtx, V) + 'static
+    where
+        A: 'static,
+    {
+        let tx = self.clone();
+        move |_, _, value| tx.send(f(value))
+    }
+
+    /// Build a text-change callback (`FnMut(&mut W, &mut EventCtx, &str)`) that
+    /// transforms the current text into an action and enqueues it — for
+    /// [`TextInput::on_change`](crate::TextInput::on_change) and
+    /// [`TextEditor::on_change`](crate::TextEditor::on_change).
+    pub fn map_str<W>(
+        &self,
+        mut f: impl FnMut(&str) -> A + 'static,
+    ) -> impl FnMut(&mut W, &mut EventCtx, &str) + 'static
+    where
+        A: 'static,
+    {
+        let tx = self.clone();
+        move |_, _, text| tx.send(f(text))
+    }
+}
+
+/// Typed accept handle passed to [`ActionBus::drive_dialog`]'s action handler.
+/// Calling [`accept`](Self::accept) stores `T` and requests modal acceptance so
+/// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) receives it.
+pub struct DialogOutput<T> {
+    result: Rc<RefCell<Option<T>>>,
+}
+
+impl<T> Clone for DialogOutput<T> {
+    fn clone(&self) -> Self {
+        Self {
+            result: self.result.clone(),
+        }
+    }
+}
+
+impl<T> DialogOutput<T> {
+    /// Store `value` and close the hosting modal as accepted.
+    pub fn accept(&self, value: T, ctx: &mut EventCtx) {
+        *self.result.borrow_mut() = Some(value);
+        ctx.request_accept();
+    }
 }
 
 type StateHook<S> = Box<dyn FnMut(&mut S, &mut EventCtx)>;
+type KeyHook<S> = Box<dyn FnMut(&mut S, Key, Modifiers, &mut EventCtx) -> bool>;
 
 /// A widget wrapped by [`ActionBus::drive`] that owns dialog/panel state and
 /// dispatches queued actions against `&mut S` and `&mut EventCtx`.
@@ -163,6 +249,7 @@ pub struct Driven<W, S, A, F> {
     bus: ActionBus<A>,
     on_action: F,
     on_sync: Option<StateHook<S>>,
+    on_key: Option<KeyHook<S>>,
     on_cancel: Option<StateHook<S>>,
     redraw: Redraw,
 }
@@ -172,10 +259,24 @@ where
     W: Widget,
     F: FnMut(&mut S, A, &mut EventCtx),
 {
-    /// Run `sync` after actions are processed and during [`Widget::on_update`]
-    /// to keep controls in sync with `state` or external shared models.
-    pub fn on_sync(mut self, sync: impl FnMut(&mut S, &mut EventCtx) + 'static) -> Self {
+    /// Run `sync` immediately for initial population, then after actions are
+    /// processed and during [`Widget::on_update`] to keep controls in sync with
+    /// `state` or external shared models.
+    pub fn on_sync(mut self, mut sync: impl FnMut(&mut S, &mut EventCtx) + 'static) -> Self {
+        let mut ctx = EventCtx::new();
+        sync(&mut self.state, &mut ctx);
         self.on_sync = Some(Box::new(sync));
+        self
+    }
+
+    /// Intercept [`Event::KeyDown`] before the inner widget handles it. Return
+    /// `true` to consume the keystroke (e.g. Up/Down navigating a results list
+    /// while a search field holds focus), or `false` to pass it on.
+    pub fn on_key(
+        mut self,
+        handler: impl FnMut(&mut S, Key, Modifiers, &mut EventCtx) -> bool + 'static,
+    ) -> Self {
+        self.on_key = Some(Box::new(handler));
         self
     }
 
@@ -226,6 +327,17 @@ where
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        if let Event::KeyDown { key, modifiers } = *event
+            && let Some(on_key) = self.on_key.as_mut()
+            && on_key(&mut self.state, key, modifiers, ctx)
+        {
+            self.drain_actions(ctx);
+            if let Some(sync) = self.on_sync.as_mut() {
+                sync(&mut self.state, ctx);
+            }
+            ctx.consume_event();
+            return;
+        }
         self.inner.event(event, ctx);
         if self.drain_actions(ctx)
             && let Some(sync) = self.on_sync.as_mut()
@@ -246,6 +358,91 @@ where
             cancel(&mut self.state, ctx);
         }
         self.inner.on_cancel(ctx);
+    }
+}
+
+impl<W, S, A, F, T> DialogContent<T> for Driven<W, S, A, F>
+where
+    W: DialogContent<T>,
+    S: 'static,
+    A: 'static,
+    F: FnMut(&mut S, A, &mut EventCtx) + 'static,
+{
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        self.inner.result_slot()
+    }
+}
+
+type BoxedActionHandler<S, A> = Box<dyn FnMut(&mut S, A, &mut EventCtx)>;
+
+/// A stateful modal wrapped by [`ActionBus::drive_dialog`] that produces a
+/// typed result `T` for [`EventCtx::show_dialog`](crate::EventCtx::show_dialog)
+/// / [`dialogs::show_dialog`](crate::dialogs::show_dialog).
+pub struct DrivenDialog<W, S, A, T> {
+    inner: Driven<W, S, A, BoxedActionHandler<S, A>>,
+    result: Rc<RefCell<Option<T>>>,
+}
+
+impl<W, S, A, T> DrivenDialog<W, S, A, T>
+where
+    W: Widget,
+{
+    /// See [`Driven::on_sync`].
+    pub fn on_sync(mut self, sync: impl FnMut(&mut S, &mut EventCtx) + 'static) -> Self {
+        self.inner = self.inner.on_sync(sync);
+        self
+    }
+
+    /// See [`Driven::on_key`].
+    pub fn on_key(
+        mut self,
+        handler: impl FnMut(&mut S, Key, Modifiers, &mut EventCtx) -> bool + 'static,
+    ) -> Self {
+        self.inner = self.inner.on_key(handler);
+        self
+    }
+
+    /// See [`Driven::on_cancel`].
+    pub fn on_cancel(mut self, cancel: impl FnMut(&mut S, &mut EventCtx) + 'static) -> Self {
+        self.inner = self.inner.on_cancel(cancel);
+        self
+    }
+
+    /// Borrow the owned state.
+    pub fn state(&self) -> &S {
+        self.inner.state()
+    }
+
+    /// Mutably borrow the owned state.
+    pub fn state_mut(&mut self) -> &mut S {
+        self.inner.state_mut()
+    }
+}
+
+impl<W, S, A, T> Decorator for DrivenDialog<W, S, A, T>
+where
+    W: Widget,
+{
+    type Inner = Driven<W, S, A, BoxedActionHandler<S, A>>;
+
+    fn inner(&self) -> &Self::Inner {
+        &self.inner
+    }
+
+    fn inner_mut(&mut self) -> &mut Self::Inner {
+        &mut self.inner
+    }
+}
+
+impl<W, S, A, T> DialogContent<T> for DrivenDialog<W, S, A, T>
+where
+    W: Widget + 'static,
+    S: 'static,
+    A: 'static,
+    T: 'static,
+{
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        self.result.clone()
     }
 }
 
@@ -387,5 +584,176 @@ mod tests {
         let mut ctx = EventCtx::new();
         Widget::on_update(&mut w, &mut ctx);
         assert_eq!(w.state(), "hello");
+    }
+
+    #[test]
+    fn driven_dialog_maps_inputs_runs_initial_sync_handles_keys_and_delivers_typed_result() {
+        use crate::event::NamedKey;
+        use crate::geometry::Rect;
+        use crate::widgets::{Checkbox, DialogFrame, TextInput};
+
+        #[derive(Clone)]
+        enum Action {
+            Query(String),
+            CaseSensitive(bool),
+            Submit,
+        }
+
+        struct State {
+            query: String,
+            case_sensitive: bool,
+            selected: usize,
+            items: Vec<&'static str>,
+            status: crate::Shared<Label>,
+            frame: crate::Shared<DialogFrame<()>>,
+        }
+
+        let (bus, tx) = actions::<Action>();
+        let input = TextInput::new(Rect::sized(200, 22))
+            .on_change(tx.map_str(|s| Action::Query(s.to_owned())))
+            .shared();
+        let check = Checkbox::new(Rect::sized(140, 18), "Case sensitive")
+            .on_toggle(tx.map(Action::CaseSensitive))
+            .shared();
+        let status = Label::new(Rect::sized(140, 18), "").shared();
+
+        let body = Column::new()
+            .with_spacing(6)
+            .add(input.clone())
+            .add(check.clone());
+        let frame = DialogFrame::builder(body)
+            .with_ok_label("Go To")
+            .with_left_widget(status.clone())
+            .on_ok_click(tx.emit_ctx(Action::Submit))
+            .build()
+            .shared();
+
+        let state = State {
+            query: String::new(),
+            case_sensitive: false,
+            selected: 0,
+            items: vec!["Alpha", "Beta", "Gamma"],
+            status: status.clone(),
+            frame: frame.clone(),
+        };
+
+        let dialog = bus
+            .drive_dialog(frame, state, |state, action, cx, out| match action {
+                Action::Query(q) => state.query = q,
+                Action::CaseSensitive(on) => state.case_sensitive = on,
+                Action::Submit => {
+                    if state.query.is_empty() {
+                        state.frame.update(|f| f.set_error("Enter a query first."));
+                    } else {
+                        out.accept((state.items[state.selected], state.case_sensitive), cx);
+                    }
+                }
+            })
+            .on_key(|state, key, _, _| match key {
+                Key::Named(NamedKey::Down) => {
+                    state.selected = (state.selected + 1).min(state.items.len() - 1);
+                    true
+                }
+                _ => false,
+            })
+            .on_sync(|state, _| {
+                let text = format!("{} (#{})", state.items[state.selected], state.selected);
+                state.status.update(move |l| l.set_text(text));
+            });
+
+        // Initial sync ran immediately before any event.
+        assert_eq!(status.with(|l| l.text().to_string()), "Alpha (#0)");
+
+        let picked = Rc::new(RefCell::new(None::<(&'static str, bool)>));
+        let slot = picked.clone();
+        let backend = MockBackend::new(400, 300);
+        let mut root = Container::new(400, 300);
+        crate::dialogs::show_dialog("Find", dialog)
+            .with_size(340, 180)
+            .on_accept(move |_, val| *slot.borrow_mut() = Some(val));
+        backend.render(&mut root);
+
+        // Empty query stays open (Enter triggers the default Go To button while
+        // keeping focus in the input) and shows an inline error via Shared<DialogFrame>.
+        for event in [
+            Event::KeyDown {
+                key: Key::Named(NamedKey::Enter),
+                modifiers: Modifiers::default(),
+            },
+            Event::KeyUp {
+                key: Key::Named(NamedKey::Enter),
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            backend.dispatch(&mut root, &event);
+        }
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(picked.borrow().is_none());
+
+        // Down arrow intercepted by on_key advances selection.
+        backend.dispatch(
+            &mut root,
+            &Event::KeyDown {
+                key: Key::Named(NamedKey::Down),
+                modifiers: Modifiers::default(),
+            },
+        );
+        // Type query via map_str while input still has focus.
+        backend.dispatch(
+            &mut root,
+            &Event::Char {
+                ch: 'b',
+                modifiers: Modifiers::default(),
+            },
+        );
+        // Toggle checkbox via tx.map.
+        let cb = check.bounds();
+        let cb_pos = crate::Point::new(cb.x + 6, cb.y + cb.h / 2);
+        for event in [
+            Event::PointerDown {
+                pos: cb_pos,
+                button: crate::MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            Event::PointerUp {
+                pos: cb_pos,
+                button: crate::MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            backend.dispatch(&mut root, &event);
+        }
+        assert_eq!(status.with(|l| l.text().to_string()), "Beta (#1)");
+
+        assert!(backend.click_dialog_button(&mut root, "Go To"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*picked.borrow(), Some(("Beta", true)));
+    }
+
+    #[test]
+    fn driven_wrapping_typed_dialog_frame_works_with_show_dialog() {
+        use crate::widgets::DialogFrame;
+
+        let (bus, tx) = actions::<()>();
+        let count = crate::shared(0_i32);
+        let count_submit = count.clone();
+        let frame = DialogFrame::builder(Button::fit("+1").on_click(tx.emit(())))
+            .on_submit(move |_| Ok(count_submit.get()))
+            .build();
+        let dialog = bus.drive(frame, count, |count, (), _| count.update(|n| *n += 1));
+
+        let result = Rc::new(RefCell::new(None));
+        let slot = result.clone();
+        let backend = MockBackend::new(360, 200);
+        let mut root = Container::new(360, 200);
+        crate::dialogs::show_dialog("Count", dialog)
+            .on_accept(move |_, n| *slot.borrow_mut() = Some(n));
+        backend.render(&mut root);
+
+        assert!(backend.click_dialog_button(&mut root, "+1"));
+        assert!(backend.click_dialog_button(&mut root, "+1"));
+        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*result.borrow(), Some(2));
     }
 }

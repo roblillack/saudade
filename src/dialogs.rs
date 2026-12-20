@@ -862,14 +862,36 @@ pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> M
     }
 }
 
-/// Open a [`DialogFrame`] in a modal window titled `title`, returning a
-/// [`ModalHandle<T>`] whose [`on_accept`](ModalHandle::on_accept) receives the
-/// typed value `T` produced by [`DialogFrame::submit`] /
-/// [`DialogFrameBuilder::on_submit`](crate::DialogFrameBuilder::on_submit).
+/// A modal body that produces a typed value `T` when accepted — implemented by
+/// [`DialogFrame<T>`], [`Shared<DialogFrame<T>>`](crate::Shared),
+/// [`Driven`](crate::Driven) wrapping one, and [`DrivenDialog`](crate::DrivenDialog).
+pub trait DialogContent<T>: Widget + Sized + 'static {
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>>;
+}
+
+impl<T: 'static> DialogContent<T> for DialogFrame<T> {
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        DialogFrame::result_slot(self)
+    }
+}
+
+impl<T: 'static> DialogContent<T> for crate::Shared<DialogFrame<T>> {
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        self.with(DialogFrame::result_slot)
+    }
+}
+
+/// Open a [`DialogFrame`] (or a [`Driven`](crate::Driven) /
+/// [`DrivenDialog`](crate::DrivenDialog) wrapping one) in a modal window titled
+/// `title`, returning a [`ModalHandle<T>`] whose
+/// [`on_accept`](ModalHandle::on_accept) receives the typed value `T`.
 /// See [`EventCtx::show_dialog`].
-pub fn show_dialog<T: 'static>(title: impl Into<String>, frame: DialogFrame<T>) -> ModalHandle<T> {
-    let result = frame.result_slot();
-    let request = ModalRequest::new(title.into(), Box::new(frame));
+pub fn show_dialog<T: 'static>(
+    title: impl Into<String>,
+    dialog: impl DialogContent<T>,
+) -> ModalHandle<T> {
+    let result = dialog.result_slot();
+    let request = ModalRequest::new(title.into(), Box::new(dialog));
     ModalHandle {
         handle: DialogHandle::queue(Request::Modal(request)),
         result,

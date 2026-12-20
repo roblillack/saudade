@@ -98,12 +98,12 @@ mod x11;
 mod x11_drop;
 
 pub use accel::{Accel, AccelMods, ModifierScheme};
-pub use actions::{ActionBus, ActionSender, Driven, actions};
+pub use actions::{ActionBus, ActionSender, DialogOutput, Driven, DrivenDialog, actions};
 pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
-pub use dialogs::{ConfirmHandle, DialogHandle, ModalHandle, PromptHandle};
+pub use dialogs::{ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle};
 pub use event::{
     CloseOutcome, Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers,
     MouseButton, NamedKey,
