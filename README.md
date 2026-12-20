@@ -1075,7 +1075,14 @@ releasing inside fires `on_click`, releasing outside cancels.
 
 Buttons are focusable: Tab/Shift+Tab cycle through them and the focused
 button draws a dotted focus rectangle inside its bevel. Enter or Space
-fires the button while it holds focus.
+fires the button while it holds focus. An `&` in the label marks its
+mnemonic, shown underlined: Alt with that letter presses `Button::fit("&Delete")`
+wherever the focus is (`&&` is a literal ampersand).
+
+A button whose label changes — `Button::from(closure)` shows what the
+closure returns, anew whenever a `Shared` value it read changed — can leave
+room for its longest label with `with_room_for("Attached: 99…")`, so a fitted
+button isn't cut off later.
 
 A button created with `.with_default(true)` is also the **container's Enter
 accelerator**: pressing Enter anywhere inside the same `Container` or
@@ -1154,8 +1161,10 @@ Checkbox::new(Rect::new(16, 200, 200, 16), "Add to favorites")
     });
 ```
 
-A click or Space toggles it. A press behaves like a `Button`'s: dragging
-off the checkbox un-arms it, and releasing outside leaves the state alone.
+A click or Space toggles it, and so does Alt with the letter an `&` marks
+in the label (`"&Completed"`), wherever the focus is. A press behaves like a
+`Button`'s: dragging off the checkbox un-arms it, and releasing outside
+leaves the state alone.
 The checkbox is focusable and draws a dotted focus rectangle around its
 label. Read the state with `is_checked()`; `set_checked` changes it
 without firing `on_toggle`. In a `Column` or `Row` the checkbox takes its
@@ -2097,22 +2106,45 @@ fn save(path: &Path, text: &str) {
 }
 ```
 
-| Asked for with                                  | Opens                                                      |
-| ----------------------------------------------- | ---------------------------------------------------------- |
-| `show_info` / `show_warning` / `show_error`     | a message box with that icon and OK                        |
-| `show_message(title, message, icon)`            | a message box with any `DialogIcon`, `None` included       |
-| `show_confirm(title, message, affirm, handler)` | a confirmation: `affirm`, then Cancel                      |
-| `show_modal(title, body)`                       | a dialog of the app's own: any widget as its body          |
-| `show_open(file_dialog, handler)`               | a `FileDialog` to pick a file to open                      |
-| `show_save(file_dialog, name, handler)`         | a `FileDialog` to choose where to save, `name` filled in   |
+| Asked for with                                  | Opens                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `show_info` / `show_warning` / `show_error`     | a message box with that icon and OK                            |
+| `show_message(title, message, icon)`            | a message box with any `DialogIcon`, `None` included           |
+| `show_confirm(title, message, affirm, handler)` | a confirmation: `affirm`, then Cancel                          |
+| `show_choice(title, message)`                   | a box with a button for each `with_choice(value, label)`, Cancel |
+| `show_prompt(title, label, initial)`            | a line of text to enter (`show_prompt_parsed` parses it too)   |
+| `show_dialog(title, frame)`                     | a dialog of the app's own: a `DialogFrame` (below)             |
+| `show_modal(title, body)`                       | a dialog of the app's own: any widget as its body              |
+| `show_open(file_dialog)`                        | a `FileDialog` to pick a file to open                          |
+| `show_save(file_dialog, name)`                  | a `FileDialog` to choose where to save, `name` filled in       |
 
-Each hands back a `DialogHandle`, to chain what the dialog needs beyond
-that: `on_dismiss` (runs however it closes), `on_cancel` (Escape, the close
-button, a confirmation's Cancel), `with_size(w, h)`, and, on a confirmation,
-`with_button(label, handler)` for more actions before Cancel — "Save",
-"Don't Save", "Cancel". Kept, the handle tells whether the dialog is still
-`is_open()`, and `close()`s it from outside: a "Working…" dialog when the
-work is done.
+Each hands back a handle, to chain what the dialog needs beyond that:
+`on_close` (runs however it closes, and says how: `Accepted`, `Cancelled` or
+`Dismissed`), `on_cancel` (Escape, the close button, Cancel) and
+`with_size(w, h)`. A dialog that produces something — the choice made, the
+text entered, the file picked, what a `DialogFrame` hands back — hands it to
+`on_accept(cx, value)`, typed:
+
+```rust
+#[derive(Clone, Copy)]
+enum Close { Save, Discard }
+
+cx.show_choice("Close", "Save the changes to “Letter”?")
+    .with_choice(Close::Save, "&Save")
+    .with_choice(Close::Discard, "Do&n't Save")
+    .with_default_button(0)
+    .on_accept(|cx, choice| match choice {
+        Close::Save => { /* save, then close */ }
+        Close::Discard => cx.close(),
+    });
+
+cx.show_prompt("Rename", "&Name:", "Letter")
+    .non_empty("Please enter a name.")
+    .on_accept(|_, name| { /* rename */ });
+```
+
+Kept, the handle tells whether the dialog is still `is_open()`, and
+`close()`s it from outside: a "Working…" dialog when the work is done.
 
 How the stack behaves:
 
@@ -2131,8 +2163,10 @@ How the stack behaves:
 - Closing the app's window cancels the dialogs top-down before the root's
   `on_cancel`, so a dialog previewing its edits live takes them back.
 - The widget that opened a dialog doesn't see the event that closes it —
-  the dialog takes it. It learns of the change in `on_dismiss`, or pulls it
+  the dialog takes it. It learns of the change in `on_close`, or pulls it
   with `update_with`, which runs after whichever event changed it.
+- They're dialogs of the UI thread: asking for one on another thread while
+  the app runs panics in debug builds.
 
 `MockBackend` keeps the same stack over the tree it is handed: the top
 dialog takes the events a test dispatches, and `MockBackend::dialogs` lists
@@ -2142,6 +2176,113 @@ message, icon and buttons.
 Dialogs an app owns as overlays (below) still work, but shouldn't be opened
 while a dialog of the stack is up: the stack's dialog takes the input, and
 the overlay's would sit beneath it out of reach.
+
+### `DialogFrame` and `Form`
+
+A dialog of the app's own is its content in a `DialogFrame`: the content, an
+error line, and a bar of buttons — OK and Cancel (`DialogFrame::ok_cancel`),
+a single Close (`DialogFrame::close`), or OK producing a value
+(`DialogFrame::submit`). OK and Cancel are as wide as each other, Enter
+presses OK, Escape cancels. A check that returns `Err(msg)` shows `msg` in
+the error line and keeps the dialog open until the user edits the content;
+`Ok(value)` closes it and hands `value` to `on_accept`. Buttons at the left
+of the bar — `with_left_button`, `with_left_action` for a "Delete" that does
+something and closes, `with_left_widget` — and `with_ok_label`,
+`with_cancel_label` and `with_ok_enabled` fill in the rest. A handler in the
+content can decide too, with `cx.request_accept_with(value)` and
+`cx.set_dialog_error(msg)`.
+
+`Form` lays the content out: rows of an `&`-marked caption beside its
+control, the captions as wide as the widest so the controls line up —
+`row`, `row_natural` for a control that keeps its size, `row_with` for one
+with something beside it, `row_top`, `unlabeled`, `note` and `full_width`,
+each with a `push_` twin for rows added conditionally. Alt with a caption's
+letter goes to its field from anywhere in the dialog.
+
+```rust
+#[derive(Clone, Default)]
+struct Account { server: String, user: String, tls: bool }
+
+let draft = shared(Account::default());
+let form = Form::new()
+    .row("&Server:", TextInput::fit(24).bind(&draft, |a| &mut a.server))
+    .row("&User name:", TextInput::fit(24).bind(&draft, |a| &mut a.user))
+    .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls));
+let frame = DialogFrame::submit(form, move |_| {
+    let account = draft.get();
+    if account.server.trim().is_empty() {
+        return Err("Please enter the server's address.".into());
+    }
+    Ok(account)
+});
+cx.show_dialog("Add Account", frame).on_accept(|_, account| { /* add it */ });
+```
+
+### Binding controls to a model
+
+A control bound to a field of a `Shared` model shows it, writes what the
+user changes back, and shows the model anew when something else changes it
+— but not while the user is busy with the control: typing in it, dragging
+it, choosing from its open list. `bind(&model, |m| &mut m.field)` binds a
+field of the control's own type (`String` for `TextInput` and `TextEditor`,
+`bool` for `Checkbox`, `i32` for `Slider`, `f64` for `NumberInput`, the
+index of the choice for `Dropdown` and `ButtonGroup`), and `bind(&value, |v|
+v)` a model that is the value itself. `bind_with(&model, get, set)` binds
+anything else — an `f32`, an enum, text that has to parse:
+
+```rust
+let blur = NumberInput::fit(4).bind_with(&shadow, |s| s.blur.into(), |s, v| s.blur = v as f32);
+let hex = TextInput::fit(7).bind_with(&shadow, |s| s.color.to_hex(), |s, text| {
+    if let Some(c) = Rgb::parse(&text) {
+        s.color = c;
+    }
+});
+```
+
+These come from the `ValueWidget` trait, which a control of the app's own
+implements to bind the same way: `value`, `set_value`, `on_edit` (chaining a
+handler for the user's changes) and `is_editing`. The `preferences` example
+binds a row of color swatches of its own.
+
+`watch(&model, |m, cx| …)` runs a side effect whenever the model changes —
+a dialog that previews its draft on the page live.
+
+### A flow of dialogs: tasks
+
+`spawn` runs an `async` block on the UI thread, in between events, and every
+dialog handle is a future: a message box resolves to how it closed; a
+choice, a prompt, a file dialog or a `DialogFrame<T>` to `Some` of what was
+accepted, and `None` otherwise. A flow of several dialogs then reads top to
+bottom instead of as a chain of handlers:
+
+```rust
+let quit = Button::fit("&Quit").on_click(|_, _| {
+    spawn(async {
+        let choice = dialogs::show_choice("Quit", "Save the changes before quitting?")
+            .with_choice(Close::Save, "&Save")
+            .with_choice(Close::Discard, "Do&n't Save")
+            .await;
+        let saved = match choice {
+            Some(Close::Save) => match dialogs::show_save(FileDialog::new(), "Untitled.txt").await {
+                Some(path) => std::fs::write(&path, "…").is_ok(),
+                None => false,
+            },
+            Some(Close::Discard) => true,
+            None => false,
+        };
+        if saved {
+            close_window();
+        }
+    });
+});
+```
+
+There is no nested event loop: the task waits, the app goes on, and the
+answer wakes the task. A task has no `EventCtx` across an `.await`; it works
+through what needs none — the `dialogs` functions, `Shared` values,
+`close_window()` — and `next_frame().await` lets a closed dialog disappear
+from the screen before work that takes a while. The `notepad` example asks
+whether to save the changes before New, Open and Exit this way.
 
 ### `Modal`
 
@@ -2163,7 +2304,7 @@ let open = Button::fit("Set value…").on_click(|_, cx| {
         .add(Slider::fit(0, 100))
         .add(Button::fit("OK").with_default(true).on_click(|_, cx| cx.request_dismiss()));
     cx.show_modal("Set value", body)
-        .on_dismiss(|_| { /* runs however the dialog closes: commit what it edited */ })
+        .on_close(|_, _| { /* runs however the dialog closes: commit what it edited */ })
         .on_cancel(|_| { /* Escape or the close button: take it back */ });
     // .with_size(w, h) for a body with no size of its own
 });
@@ -2172,7 +2313,8 @@ let open = Button::fit("Set value…").on_click(|_, cx| {
 The body is any widget, so a dialog used in several places is a function
 that builds its body (or a widget type of the app's own) and a `show_modal`
 where it is opened; what the body changes reaches the app through the
-`Shared` values its handlers captured.
+`Shared` values its handlers captured. A body with the usual OK and Cancel is
+a `DialogFrame` (above), opened with `show_dialog`.
 
 A `Modal` can also be owned and kept, as an overlay of the root `Column`,
 painting nothing until it is shown. Whatever
@@ -2224,7 +2366,7 @@ A body can open popups of its own: a `Dropdown` in it drops its list in a
 window nested inside the dialog's. `examples/dialogs.rs` has a custom
 dialog that previews a slider's value live, keeps it on OK, and reverts it
 on Cancel, Escape, or the close button; the `circle_drawer` example opens
-its diameter slider with `show_modal`.
+its diameter slider in a `DialogFrame::close` with `show_dialog`.
 
 ### `Dialog`
 
@@ -2281,9 +2423,10 @@ dialog.update(|d| {
 Cancel is the default button and starts out with the focus, so Enter — like
 Escape and the close button — backs out without running the handler; only
 the affirmative button confirms. Asked for through the stack, the box's
-`ConfirmHandle` takes an `on_cancel` for the way out, and more actions with
-`with_button`; an owned `Dialog` runs only its `on_dismiss` on every close,
-so to tell the two apart there, have the handler note that it ran.
+`ConfirmHandle` takes an `on_cancel` for the way out, and `show_choice`
+offers more actions than one; an owned `Dialog` runs only its `on_dismiss`
+on every close, so to tell the two apart there, have the handler note that
+it ran.
 
 ### `FileDialog`
 
@@ -2297,9 +2440,9 @@ focuses its control: **Alt+L** ("Location") the list, **Alt+N** the File name
 field, **Alt+T** the File types filter.
 
 Build one with the filters and starting directory you want and hand it to
-`show_open` or `show_save` (see "Dialogs from anywhere"), with a callback
-that receives the chosen `Path` on confirm. Cancel / Escape / the window's
-close button just close it.
+`show_open` or `show_save` (see "Dialogs from anywhere"); its handle's
+`on_accept` hears the chosen path on confirm — or `.await` it in a task.
+Cancel / Escape / the window's close button just close it.
 
 ```rust
 // From a menu / button handler:
@@ -2307,7 +2450,7 @@ let dialog = FileDialog::new().with_filters(vec![
     FileFilter::new("Text Files (*.txt)", ["*.txt"]),
     FileFilter::all_files(),
 ]);
-cx.show_open(dialog, |cx, path| { /* load `path` … */ });
+cx.show_open(dialog).on_accept(|_, path| { /* load `path` … */ });
 ```
 
 It can also be owned as an overlay (`Shared<FileDialog>` added with
@@ -2344,7 +2487,11 @@ A `FileFilter` pairs a label with one or more glob patterns (`*` / `?`, matched
 case-insensitively); the list shows folders plus only the files matching the
 selected filter, and switching the "File types" dropdown re-filters in place.
 `FileFilter::all_files()` is the catch-all `*.*`. `with_directory` /
-`set_directory` choose where the next open starts.
+`set_directory` choose where the next open starts, `with_remembered_directory(key)`
+has every dialog with that key start where a file was last picked (falling
+back to `with_directory`), and `with_default_extension(ext)` adds `.ext` to a
+name saved without one. A `FileDialog` is cheap to clone: keep presets and
+hand out clones.
 
 Interaction:
 
@@ -2376,6 +2523,21 @@ The flight booker uses this to grey out the return-date field for one-way
 flights and to block the Book button until the dates are valid; it surfaces an
 _ill-formatted_ date not by recoloring the field but with a small red `Label`
 beside it.
+
+`set_enabled` is a `Widget` hook too, whose default passes it on to the
+children: a `Row`, a `Column` or a `Form` is disabled with everything in it,
+labels greyed along. `enabled_when(predicate)` keeps any widget's enabled
+state in step with a model, and `Form::enabled_group(predicate, |form| …)`
+does it for the rows the closure adds:
+
+```rust
+let remove = Button::fit("&Remove").enabled_when(clone!(list, move || has_selection(&list)));
+let form = Form::new()
+    .unlabeled(Checkbox::fit("&Sync automatically").bind(&prefs, |p| &mut p.sync))
+    .enabled_group(clone!(prefs, move || prefs.with(|p| p.sync)), |form| {
+        form.push_row_natural("E&very:", interval);
+    });
+```
 
 ## The `Widget` trait
 
