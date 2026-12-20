@@ -145,6 +145,8 @@ impl From<&str> for ListItem {
 
 /// Fills a [`List`] from its model: see [`List::with_items_from`].
 type ItemSource = Box<dyn FnMut(&mut List)>;
+type SelectHandler = Box<dyn FnMut(&mut List, &mut EventCtx, Option<usize>)>;
+type ActivateHandler = Box<dyn FnMut(&mut List, &mut EventCtx, usize)>;
 
 /// A vertically-scrolling list of labeled rows with optional icons.
 ///
@@ -200,6 +202,8 @@ pub struct List {
     /// The key [`set_selected_key`](List::set_selected_key) asked for while no
     /// row had it, to select once a row does: an `Option<K>`.
     wanted_key: Option<Box<dyn Any>>,
+    on_select: Option<SelectHandler>,
+    on_activate: Option<ActivateHandler>,
     redraw: Redraw,
 }
 
@@ -232,8 +236,48 @@ impl List {
             source: None,
             keys: None,
             wanted_key: None,
+            on_select: None,
+            on_activate: None,
             redraw: Redraw::new(),
         }
+    }
+
+    /// Call `handler` with the new primary selected index (`None` if cleared)
+    /// whenever the user changes the selection via click or keyboard.
+    pub fn on_select(
+        mut self,
+        handler: impl FnMut(&mut List, &mut EventCtx, Option<usize>) + 'static,
+    ) -> Self {
+        self.on_select = Some(Box::new(handler));
+        self
+    }
+
+    /// Install or replace the selection-change callback after construction.
+    pub fn set_on_select(
+        &mut self,
+        handler: impl FnMut(&mut List, &mut EventCtx, Option<usize>) + 'static,
+    ) {
+        self.on_select = Some(Box::new(handler));
+    }
+
+    /// Call `handler` with the row index whenever the user activates a row by
+    /// double-clicking it or pressing Enter. When installed, activations are
+    /// delivered directly to `handler` rather than waiting for
+    /// [`take_activated`](Self::take_activated).
+    pub fn on_activate(
+        mut self,
+        handler: impl FnMut(&mut List, &mut EventCtx, usize) + 'static,
+    ) -> Self {
+        self.on_activate = Some(Box::new(handler));
+        self
+    }
+
+    /// Install or replace the row-activation callback after construction.
+    pub fn set_on_activate(
+        &mut self,
+        handler: impl FnMut(&mut List, &mut EventCtx, usize) + 'static,
+    ) {
+        self.on_activate = Some(Box::new(handler));
     }
 
     pub fn with_items(mut self, items: Vec<ListItem>) -> Self {
@@ -1028,9 +1072,27 @@ impl Widget for List {
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         // An activation is the app's to answer, as a handler would.
+        let prev_selection = self.selection.clone();
         let was_activated = self.activated.is_some();
         self.handle_event(event, ctx);
+        if self.selection != prev_selection
+            && let Some(mut handler) = self.on_select.take()
+        {
+            let selected = self.selected_index();
+            handler(self, ctx, selected);
+            if self.on_select.is_none() {
+                self.on_select = Some(handler);
+            }
+            ctx.note_handler_ran();
+        }
         if !was_activated && self.activated.is_some() {
+            if let Some(mut handler) = self.on_activate.take() {
+                let row = self.activated.take().expect("checked is_some");
+                handler(self, ctx, row);
+                if self.on_activate.is_none() {
+                    self.on_activate = Some(handler);
+                }
+            }
             ctx.note_handler_ran();
         }
     }
@@ -1472,5 +1534,63 @@ mod tests {
             scrolled,
             "a relayout (e.g. on window focus change) must not jump to the selection"
         );
+    }
+
+    #[test]
+    fn on_select_and_on_activate_fire_on_click_keys_and_compose_with_action_sender() {
+        #[derive(Debug, PartialEq)]
+        enum Msg {
+            Selected(Option<usize>),
+            Activated(usize),
+        }
+
+        let (bus, tx) = crate::actions::<Msg>();
+        let rect = Rect::new(0, 0, 160, 100);
+        let mut list = List::new(rect)
+            .with_items(vec!["One".into(), "Two".into(), "Three".into()])
+            .on_select(tx.map(Msg::Selected))
+            .on_activate(tx.map(Msg::Activated));
+        list.layout(rect);
+        list.set_focused(true);
+
+        let mut ctx = EventCtx::new();
+        // Click row 1 ("Two").
+        list.event(
+            &Event::PointerDown {
+                pos: Point::new(20, TEXT_PAD_Y + ROW_HEIGHT + 4),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            &mut ctx,
+        );
+        // Move down with keyboard to row 2 ("Three").
+        list.event(
+            &Event::KeyDown {
+                key: Key::Named(NamedKey::Down),
+                modifiers: Modifiers::default(),
+            },
+            &mut ctx,
+        );
+        // Press Enter twice to prove repeated activations both fire.
+        for _ in 0..2 {
+            list.event(
+                &Event::KeyDown {
+                    key: Key::Named(NamedKey::Enter),
+                    modifiers: Modifiers::default(),
+                },
+                &mut ctx,
+            );
+        }
+
+        assert_eq!(
+            bus.drain(),
+            vec![
+                Msg::Selected(Some(1)),
+                Msg::Selected(Some(2)),
+                Msg::Activated(2),
+                Msg::Activated(2),
+            ]
+        );
+        assert_eq!(list.take_activated(), None);
     }
 }
