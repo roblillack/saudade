@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::event::{CloseOutcome, CloseRequest, Event, EventCtx, Key, NamedKey};
 use crate::geometry::{Point, Rect, Size};
 use crate::painter::Painter;
@@ -79,6 +82,9 @@ pub struct Modal {
     on_accept: Option<DismissHandler>,
     on_cancel: Option<DismissHandler>,
     on_close: Option<CloseHandler>,
+    /// Where to note how the dialog closed, for the handle of a dialog an app
+    /// keeps (see [`crate::dialogs`]).
+    outcome: Option<Rc<Cell<Option<CloseOutcome>>>>,
     /// `show` and `dismiss` open or close the dialog outside an event of its
     /// own, and repaint the whole window through it: the dialog comes and goes
     /// over everything, and with the window it may be hosted in.
@@ -98,6 +104,7 @@ impl Modal {
             on_accept: None,
             on_cancel: None,
             on_close: None,
+            outcome: None,
             redraw: Redraw::new(),
         }
     }
@@ -307,11 +314,19 @@ impl Modal {
         Point::new(px.max(b.x), py.max(b.y))
     }
 
+    /// Note how the dialog closes in `slot`, as it closes.
+    pub(crate) fn set_outcome_slot(&mut self, slot: Rc<Cell<Option<CloseOutcome>>>) {
+        self.outcome = Some(slot);
+    }
+
     /// Run `on_accept` (if accepted), `on_close(outcome)`, and `on_dismiss`,
     /// then tear the dialog down.
     fn fire_dismiss_with(&mut self, ctx: &mut EventCtx, outcome: CloseOutcome) {
         ctx.dismiss_requested = false;
         ctx.close_request = None;
+        if let Some(slot) = &self.outcome {
+            slot.set(Some(outcome));
+        }
         if outcome == CloseOutcome::Accepted
             && let Some(handler) = self.on_accept.as_mut()
         {

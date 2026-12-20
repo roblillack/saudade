@@ -1226,37 +1226,33 @@ impl EventCtx {
     }
 
     /// Ask for a file to open, in a file dialog with `dialog`'s filters and
-    /// starting directory: `on_open` runs with the path the user picks. Cancel
-    /// and Escape close it without calling back.
+    /// starting directory: [`on_accept`](ModalHandle::on_accept) hears the
+    /// path the user picks. Cancel and Escape close it without.
     ///
     /// ```
     /// # use saudade::*;
-    /// let open = Button::fit("Open…").on_click(|_, cx| {
+    /// let open = Button::fit("&Open…").on_click(|_, cx| {
     ///     let dialog = FileDialog::new().with_filters(vec![
     ///         FileFilter::new("Text Files (*.txt)", ["*.txt"]),
     ///         FileFilter::all_files(),
     ///     ]);
-    ///     cx.show_open(dialog, |_, path| println!("open {}", path.display()));
+    ///     cx.show_open(dialog).on_accept(|_, path| println!("open {}", path.display()));
     /// });
     /// ```
-    pub fn show_open(
-        &mut self,
-        dialog: FileDialog,
-        on_open: impl FnMut(&mut EventCtx, &std::path::Path) + 'static,
-    ) -> DialogHandle {
-        dialogs::show_open(dialog, on_open)
+    pub fn show_open(&mut self, dialog: FileDialog) -> ModalHandle<std::path::PathBuf> {
+        dialogs::show_open(dialog)
     }
 
     /// Ask where to save a file, in a file dialog with `dialog`'s filters and
-    /// starting directory and `suggested_name` filled in: `on_save` runs with
-    /// the path the user chooses, which need not exist yet.
+    /// starting directory and `suggested_name` filled in:
+    /// [`on_accept`](ModalHandle::on_accept) hears the path the user
+    /// chooses, which need not exist yet.
     pub fn show_save(
         &mut self,
         dialog: FileDialog,
         suggested_name: impl Into<String>,
-        on_save: impl FnMut(&mut EventCtx, &std::path::Path) + 'static,
-    ) -> DialogHandle {
-        dialogs::show_save(dialog, suggested_name, on_save)
+    ) -> ModalHandle<std::path::PathBuf> {
+        dialogs::show_save(dialog, suggested_name)
     }
 
     /// Whether any dialog is currently open — or queued to open at the end of

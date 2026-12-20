@@ -12,6 +12,17 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Tasks: `spawn(async { … })` runs a flow of several steps — save the changes?
+  → where to? → that failed — as one `async` block on the UI thread, in
+  between events, instead of a chain of handlers. Every dialog handle is a
+  future: a `DialogHandle` resolves to how the dialog closed, and a
+  `ChoiceHandle`, `ModalHandle` or `PromptHandle` to `Some` of what it
+  produced when it was accepted — the choice, the `DialogFrame`'s value, the
+  text, the file's path — and `None` otherwise. `close_window()` closes the
+  window without a handler's context, and `next_frame()` resolves once the
+  window is painted again, for a task to let a dialog disappear before work
+  that takes a while. `MockBackend` runs the tasks an event or a render wakes.
+
 - `&` mnemonics on `Button` and `Checkbox`: `Button::fit("&Delete")` shows
   *Delete* with the **D** underlined, and Alt+D presses it wherever the focus
   is; `Checkbox::fit("&Completed")` takes the focus and toggles on Alt+C.
@@ -95,8 +106,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
   `with_icon` and `with_default_button`; `show_confirm` is the one-choice box
   (a `ConfirmHandle`, `ChoiceHandle<()>`). `show_modal` and `show_dialog`
   return a `ModalHandle<T = ()>` whose `on_accept(cx, value)` hears what a
-  `DialogFrame<T>` produced; the other `show_*` functions return a
-  `DialogHandle`, which the others deref and convert into.
+  `DialogFrame<T>` produced, and `show_open(dialog)` and
+  `show_save(dialog, name)` one whose `on_accept(cx, path)` hears the file
+  chosen; the message boxes return a `DialogHandle`, which the others deref
+  and convert into.
   `dialogs::any_open`, `dialogs::top_title` and `EventCtx::has_dialog` report
   whether a dialog is open or queued and the topmost dialog's title. A dialog
   opened from a dialog is that dialog's own — over it, centered on it, and

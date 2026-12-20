@@ -60,11 +60,11 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                 .with_accel(Accel::primary('n')),
                 MenuItem::action("&Open", clone!(editor, path, move |cx| {
                     let dialog = file_dialog(&path);
-                    cx.show_open(dialog, clone!(editor, path, move |cx, chosen| {
-                        if let Ok(content) = fs::read_to_string(chosen) {
+                    cx.show_open(dialog).on_accept(clone!(editor, path, move |cx, chosen| {
+                        if let Ok(content) = fs::read_to_string(&chosen) {
                             editor.update(move |e| e.set_text(&content));
-                            path.set(chosen.to_path_buf());
-                            cx.set_window_title(title_for(chosen));
+                            cx.set_window_title(title_for(&chosen));
+                            path.set(chosen);
                         }
                     }));
                 }))
@@ -78,10 +78,10 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                         .with(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                         .unwrap_or_else(|| "Untitled.txt".to_string());
                     let dialog = file_dialog(&path);
-                    cx.show_save(dialog, suggested, clone!(editor, path, move |cx, chosen| {
-                        if fs::write(chosen, editor.with(TextEditor::text)).is_ok() {
-                            path.set(chosen.to_path_buf());
-                            cx.set_window_title(title_for(chosen));
+                    cx.show_save(dialog, suggested).on_accept(clone!(editor, path, move |cx, chosen| {
+                        if fs::write(&chosen, editor.with(TextEditor::text)).is_ok() {
+                            cx.set_window_title(title_for(&chosen));
+                            path.set(chosen);
                         }
                     }));
                 }))

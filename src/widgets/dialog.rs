@@ -343,6 +343,14 @@ impl Dialog {
         self.modal.cancel(ctx);
     }
 
+    /// See [`Modal::set_outcome_slot`].
+    pub(crate) fn set_outcome_slot(
+        &mut self,
+        slot: std::rc::Rc<std::cell::Cell<Option<crate::CloseOutcome>>>,
+    ) {
+        self.modal.set_outcome_slot(slot);
+    }
+
     /// Open the box `request` describes, measured with `painter`.
     fn open(&mut self, request: MessageRequest, painter: &Painter, theme: &Theme) {
         let MessageRequest {

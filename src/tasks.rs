@@ -1,0 +1,213 @@
+//! Tasks: `async` code on the UI thread, for flows of several steps.
+//!
+//! A flow that asks one thing and then another — *save the changes? → where
+//! to? → that failed* — is a chain of handlers, each opening the next dialog
+//! in its own callback. [`spawn`] runs it as one `async` block instead, which
+//! awaits each dialog's answer where it needs it:
+//!
+//! ```
+//! # use saudade::*;
+//! #[derive(Clone, Copy)]
+//! enum Close { Save, Discard }
+//!
+//! async fn save_as(text: &str) -> bool {
+//!     let Some(path) = dialogs::show_save(FileDialog::new(), "Untitled.txt").await else {
+//!         return false; // cancelled
+//!     };
+//!     match std::fs::write(&path, text) {
+//!         Ok(()) => true,
+//!         Err(e) => {
+//!             dialogs::show_error("Save", format!("The file couldn't be saved: {e}")).await;
+//!             false
+//!         }
+//!     }
+//! }
+//!
+//! let quit = Button::fit("&Quit").on_click(|_, _| {
+//!     spawn(async {
+//!         let choice = dialogs::show_choice("Quit", "Save the changes before quitting?")
+//!             .with_choice(Close::Save, "&Save")
+//!             .with_choice(Close::Discard, "Do&n't Save")
+//!             .with_default_button(0)
+//!             .await;
+//!         match choice {
+//!             Some(Close::Save) if save_as("…").await => close_window(),
+//!             Some(Close::Discard) => close_window(),
+//!             _ => {} // cancelled, or the save didn't happen: stay
+//!         }
+//!     });
+//! });
+//! ```
+//!
+//! Every dialog handle is a future: a [`DialogHandle`] resolves to how the
+//! dialog closed, and the handles of dialogs that produce something — a
+//! choice, a [`DialogFrame`]'s value, a prompt's text, a file's path — to
+//! `Some` of it when it was accepted and `None` otherwise.
+//!
+//! A task is not a handler: it has no [`EventCtx`] across an `.await`, and
+//! does what it does through what needs none — the [`dialogs`] functions,
+//! [`Shared`] values, which repaint the widgets that show them, and
+//! [`close_window`]. It runs on the UI thread, in between events, and
+//! needs nothing to be `Send`. What it awaits from another thread wakes the
+//! app's event loop (see [`Waker`](crate::Waker)).
+//!
+//! [`DialogHandle`]: crate::DialogHandle
+//! [`DialogFrame`]: crate::DialogFrame
+//! [`EventCtx`]: crate::EventCtx
+//! [`dialogs`]: crate::dialogs
+//! [`Shared`]: crate::Shared
+
+use std::cell::{Cell, RefCell};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake};
+
+type Task = Pin<Box<dyn Future<Output = ()>>>;
+
+thread_local! {
+    /// The tasks running on this thread, each with what wakes it.
+    static TASKS: RefCell<Vec<(Task, Arc<TaskWaker>)>> = const { RefCell::new(Vec::new()) };
+    /// Whether [`run_ready`] is polling: a task spawned meanwhile waits for
+    /// the loop to come round.
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
+    /// Frames painted so far, and the tasks waiting for the next one.
+    static FRAMES: Cell<u64> = const { Cell::new(0) };
+    static FRAME_WAITERS: RefCell<Vec<std::task::Waker>> = const { RefCell::new(Vec::new()) };
+    /// Whether [`close_window`] was called.
+    static CLOSE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The running app's waker, which a task woken from another thread wakes the
+/// event loop with. `None` before an [`App`](crate::App) runs, and in tests.
+static APP_WAKER: Mutex<Option<crate::Waker>> = Mutex::new(None);
+
+/// Wakes one task: marks it ready, and wakes the event loop to run it.
+struct TaskWaker {
+    ready: AtomicBool,
+}
+
+impl Wake for TaskWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.ready.store(true, Ordering::SeqCst);
+        if let Ok(waker) = APP_WAKER.lock()
+            && let Some(waker) = waker.as_ref()
+        {
+            waker.wake();
+        }
+    }
+}
+
+/// Run `future` on the UI thread: from now, in between events, until it is
+/// done. See [the module](self) for what that is good for.
+///
+/// Spawned from a handler, it starts once the event is handled; spawned
+/// before the app runs, once it does.
+pub fn spawn(future: impl Future<Output = ()> + 'static) {
+    let waker = Arc::new(TaskWaker {
+        ready: AtomicBool::new(true),
+    });
+    TASKS.with_borrow_mut(|tasks| tasks.push((Box::pin(future), waker)));
+}
+
+/// Poll every task that was woken, until none is: what the runtime does after
+/// each event, before it opens the dialogs asked for. Whether any ran.
+pub(crate) fn run_ready() -> bool {
+    if RUNNING.replace(true) {
+        return false;
+    }
+    let mut ran = false;
+    loop {
+        // Take the ready tasks out, so that one can spawn another as it runs.
+        let ready: Vec<(Task, Arc<TaskWaker>)> = TASKS.with_borrow_mut(|tasks| {
+            let (ready, waiting) = std::mem::take(tasks)
+                .into_iter()
+                .partition(|(_, waker)| waker.ready.swap(false, Ordering::SeqCst));
+            *tasks = waiting;
+            ready
+        });
+        if ready.is_empty() {
+            break;
+        }
+        ran = true;
+        for (mut task, waker) in ready {
+            let std_waker = std::task::Waker::from(waker.clone());
+            let mut cx = Context::from_waker(&std_waker);
+            if task.as_mut().poll(&mut cx).is_pending() {
+                TASKS.with_borrow_mut(|tasks| tasks.push((task, waker)));
+            }
+        }
+    }
+    RUNNING.set(false);
+    ran
+}
+
+/// Close the app's window, as [`EventCtx::close`](crate::EventCtx::close)
+/// does from a handler: for a [task](spawn), or other code with no handler's
+/// context. The window closes once the code that asked has run.
+pub fn close_window() {
+    CLOSE.set(true);
+}
+
+/// Whether [`close_window`] was called since the last time this asked.
+pub(crate) fn take_close_request() -> bool {
+    CLOSE.replace(false)
+}
+
+/// Note the app's waker, for tasks woken from other threads.
+pub(crate) fn set_app_waker(waker: crate::Waker) {
+    if let Ok(mut slot) = APP_WAKER.lock() {
+        *slot = Some(waker);
+    }
+}
+
+/// A frame of the main window was painted: wake the tasks waiting for one.
+pub(crate) fn frame_painted() {
+    FRAMES.set(FRAMES.get() + 1);
+    for waker in FRAME_WAITERS.take() {
+        waker.wake();
+    }
+}
+
+/// Resolves once the window has been painted again — for a task that closed
+/// a dialog to see it gone before it does something that takes a while:
+///
+/// ```
+/// # use saudade::*;
+/// spawn(async {
+///     if dialogs::show_confirm("Sync", "Sync all calendars now?", "&Sync", |_| {}).await.is_some() {
+///         next_frame().await; // the box is gone from the screen
+///         // … the slow work …
+///     }
+/// });
+/// ```
+pub fn next_frame() -> NextFrame {
+    NextFrame {
+        after: FRAMES.get(),
+    }
+}
+
+/// The future [`next_frame`] returns.
+#[derive(Debug)]
+#[must_use = "a future does nothing unless awaited"]
+pub struct NextFrame {
+    after: u64,
+}
+
+impl Future for NextFrame {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if FRAMES.get() > self.after {
+            Poll::Ready(())
+        } else {
+            FRAME_WAITERS.with_borrow_mut(|w| w.push(cx.waker().clone()));
+            Poll::Pending
+        }
+    }
+}

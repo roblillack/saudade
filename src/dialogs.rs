@@ -48,7 +48,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Deref;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::event::{CloseOutcome, EventCtx};
@@ -118,6 +118,11 @@ struct HandleState {
     request: RefCell<Option<Request>>,
     /// [`DialogHandle::close`] was called on it while it was open.
     close_requested: Cell<bool>,
+    /// How it closed, noted by its window as it closes — `None` until then,
+    /// and for one closed from outside, without its handlers.
+    outcome: Rc<Cell<Option<CloseOutcome>>>,
+    /// The tasks awaiting it, woken as it closes.
+    waiting: RefCell<Vec<std::task::Waker>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -263,6 +268,8 @@ impl DialogHandle {
             phase: Cell::new(Phase::Waiting),
             request: RefCell::new(Some(request)),
             close_requested: Cell::new(false),
+            outcome: Rc::new(Cell::new(None)),
+            waiting: RefCell::new(Vec::new()),
         }));
         let openers = OPENER.with_borrow(Vec::clone);
         QUEUE.with_borrow_mut(|queue| {
@@ -341,10 +348,7 @@ impl DialogHandle {
     /// does.
     pub fn close(&self) {
         match self.0.phase.get() {
-            Phase::Waiting => {
-                self.0.request.borrow_mut().take();
-                self.0.phase.set(Phase::Closed);
-            }
+            Phase::Waiting => self.set_closed(),
             Phase::Open => {
                 self.0.close_requested.set(true);
                 CLOSING.set(true);
@@ -370,8 +374,16 @@ impl DialogHandle {
         self.0.phase.set(Phase::Open);
     }
 
+    /// Where the dialog's window notes how it closed.
+    pub(crate) fn outcome_slot(&self) -> Rc<Cell<Option<CloseOutcome>>> {
+        self.0.outcome.clone()
+    }
+
     pub(crate) fn set_closed(&self) {
         self.0.phase.set(Phase::Closed);
+        for waker in self.0.waiting.take() {
+            waker.wake();
+        }
         self.0.request.borrow_mut().take();
     }
 
@@ -381,6 +393,50 @@ impl DialogHandle {
 }
 
 /// Two handles are equal when they are handles of the same dialog.
+/// Await a dialog: how it closed — see [`crate::tasks`]. One closed from
+/// outside, with [`DialogHandle::close`], counts as dismissed.
+impl std::future::IntoFuture for DialogHandle {
+    type Output = CloseOutcome;
+    type IntoFuture = DialogFuture<CloseOutcome>;
+
+    fn into_future(self) -> DialogFuture<CloseOutcome> {
+        DialogFuture {
+            handle: self,
+            take: Box::new(|outcome| outcome.unwrap_or(CloseOutcome::Dismissed)),
+        }
+    }
+}
+
+/// What awaiting a dialog handle is: it resolves as the dialog closes. See
+/// [`crate::tasks`].
+#[must_use = "a future does nothing unless awaited"]
+pub struct DialogFuture<O> {
+    handle: DialogHandle,
+    /// What it resolves to, made of how the dialog closed.
+    take: Box<dyn FnMut(Option<CloseOutcome>) -> O>,
+}
+
+impl<O> std::future::Future for DialogFuture<O> {
+    type Output = O;
+
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<O> {
+        let this = self.get_mut();
+        let state = &this.handle.0;
+        if state.phase.get() == Phase::Closed {
+            std::task::Poll::Ready((this.take)(state.outcome.get()))
+        } else {
+            state.waiting.borrow_mut().push(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    }
+}
+
+impl<O> fmt::Debug for DialogFuture<O> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("DialogFuture").field(&self.handle).finish()
+    }
+}
+
 impl PartialEq for DialogHandle {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -441,6 +497,25 @@ macro_rules! typed_handle {
         impl<$t> From<$name<$t>> for DialogHandle {
             fn from(handle: $name<$t>) -> Self {
                 handle.handle
+            }
+        }
+
+        /// Await the dialog: `Some` of what it produced when it was
+        /// accepted, `None` when it closed otherwise. See [`crate::tasks`].
+        /// An [`on_accept`](Self::on_accept) handler takes the value first.
+        impl<$t: 'static> std::future::IntoFuture for $name<$t> {
+            type Output = Option<$t>;
+            type IntoFuture = DialogFuture<Option<$t>>;
+
+            fn into_future(self) -> DialogFuture<Option<$t>> {
+                let result = self.result;
+                DialogFuture {
+                    handle: self.handle,
+                    take: Box::new(move |outcome| match outcome {
+                        Some(CloseOutcome::Accepted) => result.borrow_mut().take(),
+                        _ => None,
+                    }),
+                }
             }
         }
 
@@ -862,23 +937,38 @@ pub fn show_prompt_parsed<T: 'static>(
 
 /// Ask for a file to open, in a file dialog with `dialog`'s filters and
 /// starting directory. See [`EventCtx::show_open`].
-pub fn show_open(
-    dialog: FileDialog,
-    on_open: impl FnMut(&mut EventCtx, &Path) + 'static,
-) -> DialogHandle {
-    DialogHandle::queue(Request::Modal(dialog.open_request(Box::new(on_open))))
+pub fn show_open(dialog: FileDialog) -> ModalHandle<PathBuf> {
+    let (result, on_accept) = path_slot();
+    ModalHandle {
+        handle: DialogHandle::queue(Request::Modal(dialog.open_request(on_accept))),
+        result,
+    }
 }
 
 /// Ask where to save a file, in a file dialog with `dialog`'s filters and
 /// starting directory, `suggested_name` filled in. See
 /// [`EventCtx::show_save`].
-pub fn show_save(
-    dialog: FileDialog,
-    suggested_name: impl Into<String>,
-    on_save: impl FnMut(&mut EventCtx, &Path) + 'static,
-) -> DialogHandle {
-    let request = dialog.save_request(suggested_name.into(), Box::new(on_save));
-    DialogHandle::queue(Request::Modal(request))
+pub fn show_save(dialog: FileDialog, suggested_name: impl Into<String>) -> ModalHandle<PathBuf> {
+    let (result, on_accept) = path_slot();
+    let request = dialog.save_request(suggested_name.into(), on_accept);
+    ModalHandle {
+        handle: DialogHandle::queue(Request::Modal(request)),
+        result,
+    }
+}
+
+/// Where a file dialog puts the path the user accepts, and what puts it there.
+#[allow(clippy::type_complexity)]
+fn path_slot() -> (
+    Rc<RefCell<Option<PathBuf>>>,
+    Box<dyn FnMut(&mut EventCtx, &Path)>,
+) {
+    let result = Rc::new(RefCell::new(None));
+    let slot = result.clone();
+    let on_accept = Box::new(move |_: &mut EventCtx, path: &Path| {
+        *slot.borrow_mut() = Some(path.to_path_buf());
+    });
+    (result, on_accept)
 }
 
 #[cfg(test)]

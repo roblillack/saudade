@@ -526,6 +526,15 @@ impl MockBackend {
         ctx.dragging_out = self.dragging_out.get();
         root.event(event, &mut ctx);
         self.redraw.update(root, &mut ctx);
+        // The tasks the event woke, and what they changed, as the live
+        // runtime runs them before it waits again.
+        if crate::tasks::run_ready() {
+            root.event(&Event::Tick, &mut ctx);
+            self.redraw.update(root, &mut ctx);
+        }
+        if crate::tasks::take_close_request() {
+            ctx.close_requested = true;
+        }
         // A dialog asked for from an `on_update`, or by code that isn't a
         // handler: what the live runtime opens before it waits again.
         if self.dialogs.borrow_mut().update(Some(&mut ctx)) {
@@ -563,7 +572,9 @@ impl MockBackend {
         // The bare client-area pass stays plain, like the live popup/dialog
         // pass; the window background pattern is reserved for the framed,
         // regular-window path (see [`Self::render_framed`]).
-        self.render_backdrop(root, Backdrop::Plain, true)
+        let snapshot = self.render_backdrop(root, Backdrop::Plain, true);
+        crate::tasks::frame_painted();
+        snapshot
     }
 
     /// Shared body of [`Self::render`] and the content pass of
@@ -589,8 +600,9 @@ impl MockBackend {
         // Widgets not yet laid out fit what they show first, as in the live
         // runtime before its window opens.
         self.fit(root);
-        // What was asked for outside a dispatch — by a test, at startup — is
-        // open by the time the live runtime paints.
+        // What was asked for outside a dispatch — by a test, at startup, a
+        // task — is open by the time the live runtime paints.
+        crate::tasks::run_ready();
         self.dialogs.borrow_mut().update(None);
         root.layout(Rect::new(0, 0, logical_w, logical_h));
         // A whole frame shows everything as it is now: whatever the widgets'

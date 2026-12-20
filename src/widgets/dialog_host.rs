@@ -439,6 +439,11 @@ impl Dialogs {
                 (Window::Modal(modal), shown)
             }
         };
+        let mut window = window;
+        match &mut window {
+            Window::Message(d) => d.set_outcome_slot(handle.outcome_slot()),
+            Window::Modal(m) => m.set_outcome_slot(handle.outcome_slot()),
+        }
         handle.set_open();
         siblings.push(Entry {
             window,

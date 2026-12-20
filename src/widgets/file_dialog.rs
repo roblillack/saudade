@@ -136,10 +136,10 @@ impl FileFilter {
 /// [`EventCtx::show_open`](crate::EventCtx::show_open) /
 /// [`EventCtx::show_save`](crate::EventCtx::show_save) — or
 /// [`dialogs::show_open`](crate::dialogs::show_open) /
-/// [`dialogs::show_save`](crate::dialogs::show_save) outside a handler — with a
-/// callback that receives the chosen [`Path`] when the user confirms.
-/// Cancelling (the Cancel button, Escape, or the window's close button) closes
-/// the dialog without calling back.
+/// [`dialogs::show_save`](crate::dialogs::show_save) outside a handler. Its
+/// handle's `on_accept` hears the chosen path when the user confirms — or
+/// `.await` it in a [task](crate::tasks). Cancelling (the Cancel button,
+/// Escape, or the window's close button) closes the dialog without.
 ///
 /// ```no_run
 /// use saudade::{Button, FileDialog, FileFilter};
@@ -150,9 +150,8 @@ impl FileFilter {
 /// ]);
 ///
 /// let open = Button::fit("Open…").on_click(move |_, cx| {
-///     cx.show_open(files.clone(), |cx, path| {
+///     cx.show_open(files.clone()).on_accept(|_, path| {
 ///         // load `path` …
-///         cx.request_paint();
 ///     });
 /// });
 /// ```
@@ -526,7 +525,7 @@ impl FileDialogBody {
             let signals = signals.clone();
             move |_, _cx| signals.accept.set(true)
         });
-        let cancel = Button::new(geo.cancel, "Cancel").on_click(|_, cx| cx.request_dismiss());
+        let cancel = Button::new(geo.cancel, "Cancel").on_click(|_, cx| cx.request_cancel());
 
         // Add order == Tab order: name field, list, filter, OK, Cancel. Must
         // match the IDX_LIST constant above.
@@ -700,7 +699,7 @@ impl FileDialogBody {
             });
         }
         (self.on_accept)(ctx, &candidate);
-        ctx.request_dismiss();
+        ctx.request_accept();
     }
 
     /// Drain the post-dispatch signals and list activations. Returns once any
@@ -1480,7 +1479,7 @@ mod tests {
         let open_dlg = FileDialog::new()
             .with_directory(&dir)
             .with_title("Insert Image");
-        crate::dialogs::show_open(open_dlg, |_, _| {});
+        crate::dialogs::show_open(open_dlg);
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Insert Image");
         backend.dispatch(&mut root, &key(NamedKey::Escape, true));
@@ -1488,7 +1487,7 @@ mod tests {
         let save_dlg = FileDialog::new()
             .with_directory(&dir)
             .with_title("Export PowerPoint");
-        crate::dialogs::show_save(save_dlg, "deck.pptx", |_, _| {});
+        crate::dialogs::show_save(save_dlg, "deck.pptx");
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Export PowerPoint");
 
@@ -1515,7 +1514,8 @@ mod tests {
             .with_directory(&base)
             .with_remembered_directory(&remember_key);
         let slot = chosen.clone();
-        crate::dialogs::show_open(dlg, move |_, p| *slot.borrow_mut() = Some(p.to_path_buf()));
+        crate::dialogs::show_open(dlg)
+            .on_accept(move |_, p: std::path::PathBuf| *slot.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
 
         // Accepting an absolute path inside `sub` records `sub` under `remember_key`.
@@ -1530,9 +1530,8 @@ mod tests {
             .with_directory(&base)
             .with_remembered_directory(&remember_key);
         let slot2 = chosen2.clone();
-        crate::dialogs::show_open(dlg2, move |_, p| {
-            *slot2.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(dlg2)
+            .on_accept(move |_, p: std::path::PathBuf| *slot2.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, "note.txt");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
@@ -1581,9 +1580,8 @@ mod tests {
 
         let chosen1: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot1 = chosen1.clone();
-        crate::dialogs::show_open(preset.clone(), move |_, p| {
-            *slot1.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(preset.clone())
+            .on_accept(move |_, p: std::path::PathBuf| *slot1.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, &target.to_string_lossy());
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
@@ -1593,9 +1591,8 @@ mod tests {
 
         let chosen2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot2 = chosen2.clone();
-        crate::dialogs::show_open(preset.clone(), move |_, p| {
-            *slot2.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(preset.clone())
+            .on_accept(move |_, p: std::path::PathBuf| *slot2.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, "note.txt");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
@@ -1642,9 +1639,8 @@ mod tests {
         // Save without extension → gets ".deck".
         let saved1: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot1 = saved1.clone();
-        crate::dialogs::show_save(preset.clone(), "slides", move |_, p| {
-            *slot1.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_save(preset.clone(), "slides")
+            .on_accept(move |_, p: std::path::PathBuf| *slot1.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
         backend.dispatch(&mut root, &key(NamedKey::Enter, false));
@@ -1656,9 +1652,8 @@ mod tests {
         // Save with explicit extension → preserved.
         let saved2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot2 = saved2.clone();
-        crate::dialogs::show_save(preset.clone(), "export.pptx", move |_, p| {
-            *slot2.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_save(preset.clone(), "export.pptx")
+            .on_accept(move |_, p: std::path::PathBuf| *slot2.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
         backend.dispatch(&mut root, &key(NamedKey::Enter, false));
@@ -1672,9 +1667,8 @@ mod tests {
         std::fs::write(&bare, b"hi").unwrap();
         let opened: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot3 = opened.clone();
-        crate::dialogs::show_open(preset, move |_, p| {
-            *slot3.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(preset)
+            .on_accept(move |_, p: std::path::PathBuf| *slot3.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, "README");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
