@@ -12,6 +12,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Single-projector two-way bindings (`bind_field(&model, |m| &mut m.field)`) on
+  `TextInput`, `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and
+  `ButtonGroup`, plus `Form::bound(&model)` (`BoundForm<M>`) for concise
+  model-bound forms with `.text`, `.password`, `.check`, `.number`, `.slider`,
+  `.dropdown`, and `.button_group`. (#164)
 - `ActionBus::drive_shared` / `drive_shared_dialog` (sharing `Shared<S>` across
   `Driven` and `DialogFrame` predicates), `DialogFrameBuilder::with_left_submit`
   (for typed left-side outcomes such as Save/Delete enums), and `Button::from`

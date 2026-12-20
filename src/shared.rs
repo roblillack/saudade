@@ -118,6 +118,25 @@ impl<T: 'static> Shared<T> {
         self.with_mut(true, f)
     }
 
+    /// Read through a mutable field projector (`|m| &mut m.field`) without
+    /// bumping the model's version, while still recording the read for
+    /// dependency tracking.
+    pub(crate) fn read_through<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        note_read(&self.0);
+        let result = {
+            let mut value = self.0.value.try_borrow_mut().unwrap_or_else(|_| {
+                panic!(
+                    "a Shared<{}> was read while it was being changed; a handler \
+                     reaches its own widget through its first argument",
+                    type_name::<T>()
+                )
+            });
+            f(&mut value)
+        };
+        self.flush();
+        result
+    }
+
     /// Make the changes that waited, if the value is free. One of them may ask
     /// for more, which are made in turn.
     fn flush(&self) {
