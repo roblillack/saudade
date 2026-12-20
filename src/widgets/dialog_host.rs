@@ -748,14 +748,6 @@ mod tests {
             )
     }
 
-    /// Where the button at `index` of a confirmation box's row is, its
-    /// buttons each 70 wide (the labels here are short) and 10 apart.
-    fn row_button(rect: Rect, count: i32, index: i32) -> Point {
-        let total = count * 70 + (count - 1) * 10;
-        let x = rect.x + (rect.w - total) / 2 + index * 80 + 35;
-        Point::new(x, rect.bottom() - 16 - 13)
-    }
-
     #[test]
     fn a_handler_shows_a_box_without_a_dialog_of_its_own() {
         let (backend, mut host, _) = window(|cx| {
@@ -856,8 +848,9 @@ mod tests {
             });
         });
         click(&backend, &mut host, center(SHOW));
-        let confirm = windows(&host).pop().expect("the confirmation is up").rect;
-        click(&backend, &mut host, row_button(confirm, 2, 0));
+        assert!(host.dialogs.borrow_mut().top_button_rect("Yes").is_some());
+        let rect = host.dialogs.borrow_mut().top_button_rect("Yes").unwrap();
+        click(&backend, &mut host, center(rect));
         assert!(confirmed.get(), "Yes runs the handler");
         assert_eq!(
             titles(&host),
@@ -877,11 +870,11 @@ mod tests {
                     .on_cancel(move |_| x.set(x.get() + 1));
             });
             click(&backend, &mut host, center(SHOW));
-            let rect = windows(&host)[0].rect;
             match how {
                 "escape" => backend.dispatch(&mut host, &key(NamedKey::Escape)),
                 "button" => {
-                    click(&backend, &mut host, row_button(rect, 2, 1));
+                    let rect = host.dialogs.borrow_mut().top_button_rect("Cancel").unwrap();
+                    click(&backend, &mut host, center(rect));
                     Default::default()
                 }
                 _ => {
@@ -943,8 +936,8 @@ mod tests {
         let shown = host.dialogs.borrow().shown();
         assert_eq!(shown[0].buttons, ["Save", "Discard", "Cancel"]);
 
-        let rect = windows(&host)[0].rect;
-        click(&backend, &mut host, row_button(rect, 3, 1));
+        let rect = host.dialogs.borrow_mut().top_button_rect("Discard").unwrap();
+        click(&backend, &mut host, center(rect));
         assert_eq!(*chosen.borrow(), ["discard"]);
         assert!(titles(&host).is_empty());
     }
