@@ -1,6 +1,3 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::event::{CloseOutcome, Event, EventCtx};
 use crate::font::FontFamily;
 use crate::geometry::{Rect, Size};
@@ -132,10 +129,6 @@ pub struct Dialog {
 }
 
 type Handler = Box<dyn FnMut(&mut EventCtx)>;
-
-/// What the cancel handler of the box on show is kept in: Escape and the
-/// close button reach it through the [`Modal`], the Cancel button directly.
-type SharedHandler = Rc<RefCell<Option<Handler>>>;
 
 /// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, or one asked
 /// for with [`show_info`](crate::dialogs::show_info) and its siblings, on its
@@ -349,7 +342,6 @@ impl Dialog {
         } = request;
         let message = Label::new(Rect::new(0, 0, 0, 0), message);
         let size = size.or(self.size);
-        let cancel: SharedHandler = Rc::new(RefCell::new(on_cancel));
         let body: Box<dyn Widget>;
         let size = if buttons.is_empty() {
             let size = size.unwrap_or_else(|| fit(painter, theme, &message, icon, BUTTON_W));
@@ -378,18 +370,12 @@ impl Dialog {
                 let gaps = CONFIRM_BTN_GAP * (row.len() as i32 - 1);
                 fit(painter, theme, &message, icon, total + gaps)
             });
-            body = Box::new(ConfirmBody::new(
-                icon,
-                message,
-                row,
-                cancel.clone(),
-                default_index,
-                size,
-            ));
+            body = Box::new(ConfirmBody::new(icon, message, row, default_index, size));
             size
         };
+        let mut on_cancel = on_cancel;
         self.modal.set_on_cancel(move |ctx| {
-            if let Some(handler) = cancel.borrow_mut().as_mut() {
+            if let Some(handler) = on_cancel.as_mut() {
                 handler(ctx);
             }
         });
@@ -541,12 +527,11 @@ struct ConfirmBody {
 
 impl ConfirmBody {
     /// `row` is the buttons left to right, each with the width measured for
-    /// its label and what it runs — `None` for Cancel, which runs `cancel`.
+    /// its label and what it runs — `None` for Cancel, which requests cancel.
     fn new(
         icon: DialogIcon,
         message: Label,
         row: Vec<(String, i32, Option<Handler>)>,
-        cancel: SharedHandler,
         default_index: usize,
         size: Size,
     ) -> Self {
@@ -562,17 +547,11 @@ impl ConfirmBody {
             let button = match handler {
                 Some(mut handler) => Button::new(rect, label).on_click(move |_, ctx| {
                     handler(ctx);
-                    ctx.request_dismiss();
+                    ctx.request_accept();
                 }),
-                None => {
-                    let cancel = cancel.clone();
-                    Button::new(rect, label).on_click(move |_, ctx| {
-                        if let Some(handler) = cancel.borrow_mut().as_mut() {
-                            handler(ctx);
-                        }
-                        ctx.request_dismiss();
-                    })
-                }
+                None => Button::new(rect, label).on_click(|_, ctx| {
+                    ctx.request_cancel();
+                }),
             };
             let button = if i == default_index {
                 button.with_default(true)

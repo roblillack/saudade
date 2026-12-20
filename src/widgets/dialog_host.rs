@@ -863,11 +863,13 @@ mod tests {
     fn cancelling_runs_the_cancel_handler_however_it_is_cancelled() {
         for how in ["escape", "button", "enter"] {
             let (confirmed, cancelled) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-            let (c, x) = (confirmed.clone(), cancelled.clone());
+            let outcomes = Rc::new(RefCell::new(Vec::new()));
+            let (c, x, o) = (confirmed.clone(), cancelled.clone(), outcomes.clone());
             let (backend, mut host, _) = window(move |cx| {
-                let (c, x) = (c.clone(), x.clone());
+                let (c, x, o) = (c.clone(), x.clone(), o.clone());
                 cx.show_confirm("Delete", "Delete it?", "Yes", move |_| c.set(c.get() + 1))
-                    .on_cancel(move |_| x.set(x.get() + 1));
+                    .on_cancel(move |_| x.set(x.get() + 1))
+                    .on_close(move |_, outcome| o.borrow_mut().push(outcome));
             });
             click(&backend, &mut host, center(SHOW));
             match how {
@@ -884,8 +886,29 @@ mod tests {
             };
             assert_eq!(confirmed.get(), 0, "{how} doesn't confirm");
             assert_eq!(cancelled.get(), 1, "{how} cancels, once");
+            assert_eq!(
+                *outcomes.borrow(),
+                [crate::CloseOutcome::Cancelled],
+                "{how} reports Cancelled"
+            );
             assert!(titles(&host).is_empty(), "{how} closes the box");
         }
+    }
+
+    #[test]
+    fn confirming_reports_accepted_close_outcome() {
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let o = outcomes.clone();
+        let (backend, mut host, _) = window(move |cx| {
+            let o = o.clone();
+            cx.show_confirm("Delete", "Delete it?", "Delete", |_| {})
+                .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+        });
+        click(&backend, &mut host, center(SHOW));
+        let rect = host.dialogs.borrow_mut().top_button_rect("Delete").unwrap();
+        click(&backend, &mut host, center(rect));
+        assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Accepted]);
+        assert!(titles(&host).is_empty());
     }
 
     #[test]
