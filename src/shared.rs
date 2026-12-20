@@ -110,6 +110,10 @@ impl<T: 'static> Shared<T> {
         Rc::ptr_eq(&self.0, &other.0)
     }
 
+    pub(crate) fn version(&self) -> u64 {
+        self.0.version.get()
+    }
+
     /// Make the changes that waited, if the value is free. One of them may ask
     /// for more, which are made in turn.
     fn flush(&self) {
