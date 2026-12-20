@@ -19,7 +19,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   `tx.map_str(...)`, `tx.send(...)`, `bus.drive(...)` and `bus.drive_dialog(...)`
   with initial-running `.on_sync`, `.on_key`, and `.on_cancel`, plus
   `DialogContent<T>` and `DialogFrameBuilder::on_ok_click` so driven frames
-  compose with `show_dialog`).
+  compose with `show_dialog`). (#155)
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
   captions on the left with typed controls on the right (`row`, `row_natural`,
   `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,
