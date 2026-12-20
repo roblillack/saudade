@@ -62,13 +62,11 @@ fn build_app() -> (SharedValue, SharedStatus, Column) {
         r
     };
 
-    let info = Button::new(next_row(), "Information message").on_click(clone!(
-        status,
-        move |_, cx| {
+    let info =
+        Button::new(next_row(), "Information message").on_click(clone!(status, move |_, cx| {
             cx.show_info("Information", "Your changes have been saved.");
             status.set("Showed an information box.".to_string());
-        }
-    ));
+        }));
     let warning =
         Button::new(next_row(), "Warning message").on_click(clone!(status, move |_, cx| {
             cx.show_warning("Warning", "This may overwrite existing data.");
@@ -278,8 +276,8 @@ impl NumberDialog {
         let ok = Button::new(Self::ok_rect(local), "OK")
             .with_default(true)
             .on_click(|_, cx| cx.request_accept());
-        let cancel = Button::new(Self::cancel_rect(local), "Cancel")
-            .on_click(|_, cx| cx.request_cancel());
+        let cancel =
+            Button::new(Self::cancel_rect(local), "Cancel").on_click(|_, cx| cx.request_cancel());
 
         let body = Container::new(CUSTOM_W, CUSTOM_H)
             .add(Label::new(

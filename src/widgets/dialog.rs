@@ -129,6 +129,7 @@ pub struct Dialog {
 }
 
 type Handler = Box<dyn FnMut(&mut EventCtx)>;
+type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
 
 /// A box [`Dialog::show`] or [`Dialog::show_confirm`] asked for, or one asked
 /// for with [`show_info`](crate::dialogs::show_info) and its siblings, on its
@@ -150,7 +151,7 @@ pub(crate) struct MessageRequest {
     size: Option<Size>,
     on_dismiss: Option<Handler>,
     on_cancel: Option<Handler>,
-    on_close: Option<Box<dyn FnMut(&mut EventCtx, CloseOutcome)>>,
+    on_close: Option<CloseHandler>,
 }
 
 impl MessageRequest {
@@ -243,7 +244,7 @@ impl MessageRequest {
         self.on_cancel = Some(handler);
     }
 
-    pub(crate) fn set_on_close(&mut self, handler: Box<dyn FnMut(&mut EventCtx, CloseOutcome)>) {
+    pub(crate) fn set_on_close(&mut self, handler: CloseHandler) {
         self.on_close = Some(handler);
     }
 }

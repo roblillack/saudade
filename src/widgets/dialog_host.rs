@@ -926,7 +926,10 @@ mod tests {
             .on_cancel(move |_| x.set(x.get() + 1));
         });
         click(&backend, &mut host, center(SHOW));
-        assert_eq!(host.dialogs.borrow().shown()[0].buttons, ["Replace", "Keep"]);
+        assert_eq!(
+            host.dialogs.borrow().shown()[0].buttons,
+            ["Replace", "Keep"]
+        );
         press(&backend, &mut host, NamedKey::Enter);
         assert_eq!((confirmed.get(), cancelled.get()), (1, 0));
 
@@ -969,7 +972,11 @@ mod tests {
         let shown = host.dialogs.borrow().shown();
         assert_eq!(shown[0].buttons, ["Save", "Discard", "Cancel"]);
 
-        let rect = host.dialogs.borrow_mut().top_button_rect("Discard").unwrap();
+        let rect = host
+            .dialogs
+            .borrow_mut()
+            .top_button_rect("Discard")
+            .unwrap();
         click(&backend, &mut host, center(rect));
         assert_eq!(*chosen.borrow(), ["discard"]);
         assert!(titles(&host).is_empty());
@@ -1061,16 +1068,25 @@ mod tests {
         });
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
-        assert_eq!((accepted.get(), cancelled.get(), dismissed.get()), (1, 0, 1));
+        assert_eq!(
+            (accepted.get(), cancelled.get(), dismissed.get()),
+            (1, 0, 1)
+        );
         assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Accepted]);
 
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Tab);
         press(&backend, &mut host, NamedKey::Space);
-        assert_eq!((accepted.get(), cancelled.get(), dismissed.get()), (1, 1, 2));
+        assert_eq!(
+            (accepted.get(), cancelled.get(), dismissed.get()),
+            (1, 1, 2)
+        );
         assert_eq!(
             *outcomes.borrow(),
-            [crate::CloseOutcome::Accepted, crate::CloseOutcome::Cancelled]
+            [
+                crate::CloseOutcome::Accepted,
+                crate::CloseOutcome::Cancelled
+            ]
         );
     }
 
@@ -1491,17 +1507,19 @@ mod tests {
         let seen_before = Rc::new(Cell::new(true));
         let seen_after = Rc::new(Cell::new(false));
         let seen_in_tick = Rc::new(Cell::new(false));
-        let (sb, sa, st) = (seen_before.clone(), seen_after.clone(), seen_in_tick.clone());
+        let (sb, sa, st) = (
+            seen_before.clone(),
+            seen_after.clone(),
+            seen_in_tick.clone(),
+        );
 
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300)
             .add(Button::new(SHOW, "Show").on_click(move |_, cx| {
                 sb.set(cx.has_dialog());
-                let more = Button::fit("More…")
-                    .with_default(true)
-                    .on_click(|_, cx| {
-                        cx.show_modal("Inner", body("Child"));
-                    });
+                let more = Button::fit("More…").with_default(true).on_click(|_, cx| {
+                    cx.show_modal("Inner", body("Child"));
+                });
                 cx.show_modal("Outer", Column::new().with_padding(16).add(more));
                 sa.set(cx.has_dialog());
             }))

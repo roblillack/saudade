@@ -143,19 +143,13 @@ impl Modal {
 
     /// Install a handler told how the dialog closed (`Accepted`, `Cancelled`,
     /// or `Dismissed`), run before [`on_dismiss`](Self::on_dismiss).
-    pub fn on_close(
-        mut self,
-        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
-    ) -> Self {
+    pub fn on_close(mut self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
         self.on_close = Some(Box::new(handler));
         self
     }
 
     /// Install (or replace) the close-outcome handler after construction.
-    pub fn set_on_close(
-        &mut self,
-        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
-    ) {
+    pub fn set_on_close(&mut self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) {
         self.on_close = Some(Box::new(handler));
     }
 

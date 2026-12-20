@@ -359,7 +359,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
         let mut submit = self.submit;
         let dismiss_on_ok = self.dismiss_on_ok;
         let mut ok_enabled = self.ok_enabled;
-        let initial_enabled = ok_enabled.as_mut().map_or(true, |p| p());
+        let initial_enabled = ok_enabled.as_mut().is_none_or(|p| p());
         let ok = Button::fit(self.ok_label)
             .with_default(true)
             .with_enabled(initial_enabled)
@@ -481,7 +481,10 @@ mod tests {
         // Empty input: validation fails, error is shown, dialog stays open.
         press_enter(&backend, &mut root);
         assert_eq!(backend.dialogs().len(), 1);
-        assert_eq!(err_label.with(|l| l.text().to_string()), "Name is required.");
+        assert_eq!(
+            err_label.with(|l| l.text().to_string()),
+            "Name is required."
+        );
 
         // Non-empty input: validation passes, dialog accepts and closes.
         input.update(|t| t.set_text("Alice"));
@@ -499,7 +502,11 @@ mod tests {
         let mut root = Container::new(320, 200);
         crate::dialogs::show_modal("Confirm", frame.clone()).with_size(300, 140);
         backend.render(&mut root);
-        assert_eq!(err_label.bounds().w, 0, "not mounted before an error is set");
+        assert_eq!(
+            err_label.bounds().w,
+            0,
+            "not mounted before an error is set"
+        );
 
         frame.update(|f| f.set_error("Something went wrong."));
         backend.render(&mut root);

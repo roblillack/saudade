@@ -1471,7 +1471,10 @@ mod tests {
         let target = sub.join("note.txt");
         std::fs::write(&target, b"hello").unwrap();
 
-        let remember_key = format!("test-remember-{}", base.file_name().unwrap().to_string_lossy());
+        let remember_key = format!(
+            "test-remember-{}",
+            base.file_name().unwrap().to_string_lossy()
+        );
         let backend = MockBackend::new(DIALOG_W, DIALOG_H);
         let mut root = Container::new(DIALOG_W, DIALOG_H);
 
@@ -1495,7 +1498,9 @@ mod tests {
             .with_directory(&base)
             .with_remembered_directory(&remember_key);
         let slot2 = chosen2.clone();
-        crate::dialogs::show_open(dlg2, move |_, p| *slot2.borrow_mut() = Some(p.to_path_buf()));
+        crate::dialogs::show_open(dlg2, move |_, p| {
+            *slot2.borrow_mut() = Some(p.to_path_buf())
+        });
         backend.render(&mut root);
         type_text(&backend, &mut root, "note.txt");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));

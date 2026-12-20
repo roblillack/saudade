@@ -214,10 +214,7 @@ impl DialogHandle {
     /// Run `handler` when the dialog closes, telling it whether it was
     /// `Accepted`, `Cancelled`, or `Dismissed`, before
     /// [`on_dismiss`](Self::on_dismiss).
-    pub fn on_close(
-        self,
-        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
-    ) -> Self {
+    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
         self.configure(|request| match request {
             Request::Message(m) => m.set_on_close(Box::new(handler)),
             Request::Modal(m) => m.on_close = Some(Box::new(handler)),
@@ -330,10 +327,7 @@ impl ConfirmHandle {
     }
 
     /// See [`DialogHandle::on_close`].
-    pub fn on_close(
-        self,
-        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
-    ) -> Self {
+    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
         Self(self.0.on_close(handler))
     }
 
@@ -482,10 +476,7 @@ impl<T: 'static> ModalHandle<T> {
     }
 
     /// See [`DialogHandle::on_close`].
-    pub fn on_close(
-        self,
-        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
-    ) -> Self {
+    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
         Self {
             handle: self.handle.on_close(handler),
             result: self.result,
