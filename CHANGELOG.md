@@ -36,19 +36,20 @@ While pre-1.0, the minor version is bumped for breaking changes.
   keeps the same stack over the tree it is handed, clears stale queued dialogs
   in `MockBackend::new`, lists open dialogs with `MockBackend::dialogs`, and
   drives them with `click_dialog_button`, `cancel_dialog` and `close_dialog`.
-  The `notepad`, `flight_booker` and `circle_drawer` examples open their
-  dialogs this way. (#151)
+  The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
+  their dialogs this way. (#151)
 - `DialogFrame` (and `DialogFrameBuilder`): wraps dialog content with a
   standard button bar (`ok_cancel`, `close`, `on_ok`, or `builder` with
   `with_ok_label`, `with_cancel_label`, `without_cancel`, `with_left_button`,
-  `with_padding` and `with_spacing`) and an optional inline validation error
-  line that vetoes closing on `Err(msg)`. (#151)
+  `with_padding` and `with_spacing`), matched OK/Cancel button widths, and an
+  inline validation error line (`on_ok` vetoes closing on `Err(msg)`, and
+  `set_error` mounts the error line on demand). (#151)
 - `CloseOutcome` (`Accepted`, `Cancelled`, `Dismissed`),
   `EventCtx::request_accept` and `EventCtx::request_cancel`, and
   `Modal::on_accept`, `Modal::set_on_accept`, `Modal::on_cancel`,
-  `Modal::set_on_cancel`, `Modal::on_close` and `Modal::set_on_close`: let a
-  modal distinguish OK/accept from Escape/cancel and closing without extra
-  flags. (#151)
+  `Modal::set_on_cancel`, `Modal::on_close` and `Modal::set_on_close`: let
+  modals and confirmation boxes distinguish OK/accept from Cancel/Escape and
+  plain dismissal without extra flags. (#151)
 - `FileDialog::with_title`, `FileDialog::set_title` and
   `FileDialog::with_remembered_directory(key)`, plus `Clone` for `FileDialog`
   presets that share their last accepted directory across calls. (#151)
