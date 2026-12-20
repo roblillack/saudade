@@ -173,8 +173,16 @@ impl DialogHandle {
 
     /// Change the request, as long as it hasn't opened.
     fn configure(self, f: impl FnOnce(&mut Request)) -> Self {
-        if let Some(request) = self.0.request.borrow_mut().as_mut() {
-            f(request);
+        {
+            let mut slot = self.0.request.borrow_mut();
+            debug_assert!(
+                slot.is_some(),
+                "DialogHandle cannot be configured after the dialog has opened or closed (phase: {:?})",
+                self.0.phase.get()
+            );
+            if let Some(request) = slot.as_mut() {
+                f(request);
+            }
         }
         self
     }
@@ -589,5 +597,26 @@ mod tests {
             queued[0].openers.is_empty(),
             "panic inside with_opener must not leave OPENER set"
         );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "DialogHandle cannot be configured")]
+    fn configuring_handle_after_opening_panics_in_debug() {
+        let _ = take_queued();
+        let handle = show_info("Info", "Body");
+        let _ = handle.take_request();
+        handle.set_open();
+        let _ = handle.with_size(300, 120);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "DialogHandle cannot be configured")]
+    fn configuring_handle_after_closing_panics_in_debug() {
+        let _ = take_queued();
+        let handle = show_info("Info", "Body");
+        handle.close();
+        let _ = handle.on_dismiss(|_| {});
     }
 }
