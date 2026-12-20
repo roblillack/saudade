@@ -37,6 +37,7 @@ mod actions;
 mod app;
 mod appearance;
 mod background;
+mod bindings;
 pub mod chrome;
 #[cfg(target_os = "macos")]
 mod coretext;

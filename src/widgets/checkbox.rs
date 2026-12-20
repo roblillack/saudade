@@ -104,6 +104,10 @@ impl Checkbox {
         self
     }
 
+    pub(crate) fn take_on_toggle(&mut self) -> Option<ToggleHandler> {
+        self.on_toggle.take()
+    }
+
     pub fn is_checked(&self) -> bool {
         self.checked
     }

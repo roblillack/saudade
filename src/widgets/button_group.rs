@@ -205,6 +205,10 @@ impl ButtonGroup {
         self.on_change = Some(Box::new(handler));
     }
 
+    pub(crate) fn take_on_change(&mut self) -> Option<ChangeHandler> {
+        self.on_change.take()
+    }
+
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         self.set_enabled(enabled);
         self

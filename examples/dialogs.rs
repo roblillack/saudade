@@ -15,26 +15,20 @@
 //!   and reverts on [`ModalHandle::on_cancel`](saudade::ModalHandle::on_cancel)
 //!   (Cancel, Escape, or the window's close button).
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use saudade::{
-    App, Button, Column, Container, DialogIcon, Event, EventCtx, Label, Painter, Rect, Redraw,
-    Shared, Slider, Theme, Widget, WindowConfig, clone, shared,
+    Align, App, Button, Column, Container, DialogFrame, DialogIcon, Event, EventCtx, Label,
+    Painter, Rect, Redraw, Shared, Slider, Theme, Widget, WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
 const H: i32 = 320;
-/// Logical size of the custom dialog.
-const CUSTOM_W: i32 = 280;
-const CUSTOM_H: i32 = 160;
 /// Standard launcher-button geometry.
 const BTN_X: i32 = 16;
 const BTN_W: i32 = W - 32;
 const BTN_H: i32 = 26;
 
 type SharedStatus = Shared<String>;
-type SharedValue = Rc<Cell<i32>>;
+type SharedValue = Shared<i32>;
 
 fn main() {
     let (config, root) = window();
@@ -53,7 +47,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 /// renders.
 fn build_app() -> (SharedValue, SharedStatus, Column) {
     let status: SharedStatus = shared("Pick a dialog to open.".to_string());
-    let value: SharedValue = Rc::new(Cell::new(42));
+    let value: SharedValue = shared(42);
 
     let mut y = 70;
     let mut next_row = || {
@@ -134,9 +128,19 @@ fn build_app() -> (SharedValue, SharedStatus, Column) {
     (value, status, root)
 }
 
+fn number_dialog(value: &SharedValue) -> DialogFrame<()> {
+    let body = Column::new()
+        .with_spacing(10)
+        .with_align(Align::Center)
+        .add(Label::fit("Drag to set the value (previews live):"))
+        .add(Label::from(clone!(value, move || value.get().to_string())).with_size(24.0))
+        .add(Slider::fit(0, 100).bind_value(value));
+    DialogFrame::ok_cancel(body)
+}
+
 fn open_custom(cx: &mut EventCtx, value: &SharedValue, status: &SharedStatus) {
     let original = value.get();
-    cx.show_modal("Set value", NumberDialog::new(value.clone()))
+    cx.show_dialog("Set value", number_dialog(value))
         .on_accept(clone!(value, status, move |_, _| {
             status.set(format!("Kept the value at {}.", value.get()));
         }))
@@ -247,135 +251,11 @@ impl Widget for Launcher {
     }
 }
 
-// ============================================================================
-// NumberDialog — a custom modal body. Just a Container of standard widgets that
-// previews `value` live (the launcher reads it while the dialog is open), keeps
-// the change on OK, and reverts it on Cancel / Escape / window-close.
-// ============================================================================
-
-struct NumberDialog {
-    value: SharedValue,
-    body: Container,
-    rect: Rect,
-    /// The value its readout showed at the last `on_update`.
-    shown: i32,
-    /// Polls: `on_update` runs after every event.
-    redraw: Redraw,
-}
-
-impl NumberDialog {
-    fn new(value: SharedValue) -> Self {
-        let original = value.get();
-        let local = Rect::new(0, 0, CUSTOM_W, CUSTOM_H);
-
-        // The slider writes the shared value live, so both this dialog's readout
-        // and the launcher behind it update as it moves.
-        let slider = Slider::new(Self::slider_rect(local), 0, 100)
-            .with_value(original)
-            .on_change(clone!(value, move |_, _, v| value.set(v)));
-        let ok = Button::new(Self::ok_rect(local), "OK")
-            .with_default(true)
-            .on_click(|_, cx| cx.request_accept());
-        let cancel =
-            Button::new(Self::cancel_rect(local), "Cancel").on_click(|_, cx| cx.request_cancel());
-
-        let body = Container::new(CUSTOM_W, CUSTOM_H)
-            .add(Label::new(
-                Rect::new(16, 14, CUSTOM_W - 32, 16),
-                "Drag to set the value (previews live):",
-            ))
-            .add(slider)
-            .add(ok)
-            .add(cancel);
-
-        Self {
-            redraw: Redraw::polling(),
-            value,
-            body,
-            // As big as the dialog it fills, until it is laid out there.
-            rect: local,
-            shown: original,
-        }
-    }
-
-    /// Where the value shows, big, above the slider.
-    fn readout_rect(base: Rect) -> Rect {
-        Rect::new(base.x, base.y + 36, base.w, 32)
-    }
-
-    fn slider_rect(base: Rect) -> Rect {
-        Rect::new(base.x + 16, base.y + 84, base.w - 32, 20)
-    }
-
-    fn ok_rect(base: Rect) -> Rect {
-        Rect::new(
-            base.right() - 16 - 70 - 10 - 70,
-            base.bottom() - 16 - 26,
-            70,
-            26,
-        )
-    }
-
-    fn cancel_rect(base: Rect) -> Rect {
-        Rect::new(base.right() - 16 - 70, base.bottom() - 16 - 26, 70, 26)
-    }
-}
-
-impl Widget for NumberDialog {
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.body);
-    }
-
-    fn bounds(&self) -> Rect {
-        self.rect
-    }
-
-    fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
-        self.body.layout(bounds);
-    }
-
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        painter.text_centered(
-            Self::readout_rect(self.rect),
-            &self.value.get().to_string(),
-            28.0,
-            theme.text,
-        );
-        self.body.paint(painter, theme);
-    }
-
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.body.event(event, ctx);
-    }
-
-    /// The slider's handler sets the value: repaint the readout when it did.
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        if self.value.get() != self.shown {
-            self.shown = self.value.get();
-            ctx.request_paint_rect(Self::readout_rect(self.rect));
-        }
-    }
-
-    fn focusable(&self) -> bool {
-        self.body.focusable()
-    }
-
-    fn focus_first(&mut self) -> bool {
-        self.body.focus_first()
-    }
-
-    fn captures_pointer(&self) -> bool {
-        self.body.captures_pointer()
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
     use saudade::dialogs;
     use saudade::mock::MockBackend;
@@ -383,7 +263,7 @@ mod tests {
 
     fn show_custom(value: &SharedValue, status: &SharedStatus) {
         let original = value.get();
-        dialogs::show_modal("Set value", NumberDialog::new(value.clone()))
+        dialogs::show_dialog("Set value", number_dialog(value))
             .on_accept(clone!(value, status, move |_, _| {
                 status.set(format!("Kept the value at {}.", value.get()));
             }))
