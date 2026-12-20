@@ -15,7 +15,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `ActionBus::drive_shared` / `drive_shared_dialog` (sharing `Shared<S>` across
   `Driven` and `DialogFrame` predicates), `DialogFrameBuilder::with_left_submit`
   (for typed left-side outcomes such as Save/Delete enums), and `Button::from`
-  for reactive button labels.
+  for reactive button labels. (#163)
 - Reactive model watchers: `WidgetExt::watch(&shared, on_change)` (`Watching`)
   and `DialogFrameBuilder::on_model_change(&shared, on_change)` for live-preview
   side effects without duplicating callbacks across bound controls. (#162)
