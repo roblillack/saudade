@@ -188,6 +188,20 @@ fn find_mut<'a>(entries: &'a mut [Entry], handle: &DialogHandle) -> Option<&'a m
     None
 }
 
+/// Close the dialogs among `entries` (and their descendants) that were closed
+/// from outside via [`DialogHandle::close`], without running any handlers.
+fn prune_requested(entries: &mut Vec<Entry>) {
+    entries.retain_mut(|entry| {
+        if entry.handle.close_requested() {
+            entry.close(&mut None);
+            false
+        } else {
+            prune_requested(&mut entry.children);
+            true
+        }
+    });
+}
+
 /// Forget the dialogs among `entries` that closed — closing what they opened
 /// with them — and do the same among the children of those still open.
 fn prune(entries: &mut Vec<Entry>, ctx: &mut Option<&mut EventCtx>) {
@@ -276,11 +290,7 @@ impl Dialogs {
         let before = self.fingerprint();
         let (queued, closing) = dialogs::take_queued();
         if closing {
-            walk_mut(&mut self.open, &mut Vec::new(), &mut |entry, _| {
-                if entry.handle.close_requested() {
-                    entry.window.dismiss();
-                }
-            });
+            prune_requested(&mut self.open);
         }
         self.prune(&mut ctx);
         for request in queued {
@@ -1140,6 +1150,74 @@ mod tests {
             inner_cancels.get(),
             0,
             "closed from outside, no handler runs"
+        );
+    }
+
+    #[test]
+    fn closing_a_dialog_from_outside_in_an_event_runs_no_child_handlers() {
+        let outer_handle: Rc<RefCell<Option<DialogHandle>>> = Rc::new(RefCell::new(None));
+        let close_now = Rc::new(Cell::new(false));
+        let (outer_cancels, outer_dismisses) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (inner_cancels, inner_dismisses) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+
+        let outer_slot = outer_handle.clone();
+        let (oc, od, ic, id) = (
+            outer_cancels.clone(),
+            outer_dismisses.clone(),
+            inner_cancels.clone(),
+            inner_dismisses.clone(),
+        );
+        let flag = close_now.clone();
+        let content = Container::new(400, 300)
+            .add(Button::new(SHOW, "Show").on_click(move |_, cx| {
+                let (ic, id) = (ic.clone(), id.clone());
+                let (oc, od) = (oc.clone(), od.clone());
+                let more = Button::fit("More…")
+                    .with_default(true)
+                    .on_click(move |_, cx| {
+                        let (ic, id) = (ic.clone(), id.clone());
+                        cx.show_modal("Inner", body("Child"))
+                            .on_cancel(move |_| ic.set(ic.get() + 1))
+                            .on_dismiss(move |_| id.set(id.get() + 1));
+                    });
+                let outer = cx
+                    .show_modal("Outer", Column::new().with_padding(16).add(more))
+                    .on_cancel(move |_| oc.set(oc.get() + 1))
+                    .on_dismiss(move |_| od.set(od.get() + 1));
+                *outer_slot.borrow_mut() = Some(outer);
+            }))
+            .add(
+                crate::widgets::Timer::new(std::time::Duration::ZERO).on_tick(move |_, _, _| {
+                    if flag.get()
+                        && let Some(h) = outer_handle.borrow().as_ref()
+                    {
+                        h.close();
+                    }
+                }),
+            );
+        let mut host = DialogHost::new(Box::new(content) as Box<dyn Widget>, Dialogs::handle());
+        let backend = MockBackend::new(400, 300);
+        backend.render(&mut host);
+
+        click(&backend, &mut host, center(SHOW));
+        press(&backend, &mut host, NamedKey::Enter);
+        assert_eq!(titles(&host), ["Outer", "Inner"]);
+
+        // Arm the timer so it calls `outer.close()` during an event dispatch
+        // (`update(Some(ctx))`), not `update(None)`.
+        close_now.set(true);
+        backend.dispatch(&mut host, &Event::Tick);
+        backend.dispatch(&mut host, &Event::Tick);
+        assert!(titles(&host).is_empty());
+        assert_eq!(
+            (
+                outer_cancels.get(),
+                outer_dismisses.get(),
+                inner_cancels.get(),
+                inner_dismisses.get()
+            ),
+            (0, 0, 0, 0),
+            "closing from outside runs neither the dialog's nor its children's handlers"
         );
     }
 
