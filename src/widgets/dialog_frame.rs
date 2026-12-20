@@ -4,7 +4,9 @@
 use crate::decorator::Decorator;
 use crate::event::EventCtx;
 use crate::geometry::{Color, Rect};
+use crate::painter::Painter;
 use crate::shared::Shared;
+use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widget_ext::WidgetExt;
 use crate::widgets::{Align, Button, Column, Container, Label, Row};
@@ -39,6 +41,8 @@ type ClickAction = Box<dyn FnMut(&mut EventCtx)>;
 /// ```
 pub struct DialogFrame {
     inner: Column,
+    bar: Shared<Row>,
+    right_buttons: Option<(Shared<Button>, Shared<Button>)>,
     error: Shared<Label>,
     error_mounted: bool,
 }
@@ -57,12 +61,14 @@ impl DialogFrame {
             .build()
     }
 
-    /// Wrap `content` with a single right-aligned Close (default) button.
+    /// Wrap `content` with a single right-aligned Close (default) button that
+    /// dismisses the dialog via [`EventCtx::request_dismiss`].
     pub fn close(content: impl Widget + 'static) -> Self {
-        Self::builder(content)
+        let mut builder = Self::builder(content)
             .with_ok_label("Close")
-            .without_cancel()
-            .build()
+            .without_cancel();
+        builder.dismiss_on_ok = true;
+        builder.build()
     }
 
     /// Start configuring a [`DialogFrame`] around `content`.
@@ -71,6 +77,7 @@ impl DialogFrame {
             content: Box::new(content),
             ok_label: "OK".to_string(),
             cancel_label: Some("Cancel".to_string()),
+            dismiss_on_ok: false,
             padding: DEFAULT_PADDING,
             spacing: DEFAULT_SPACING,
             on_ok: None,
@@ -78,9 +85,10 @@ impl DialogFrame {
         }
     }
 
-    /// Attach a validation hook to the OK/primary button (re-builds the frame
-    /// with the hook wired in). For full button-bar customization, use
-    /// [`DialogFrame::builder`].
+    /// Wrap `content` with an OK (default) / Cancel button bar and an inline
+    /// validation hook on OK. Clicking OK runs `validate`; `Ok(())` accepts and
+    /// closes the dialog, while `Err(msg)` displays `msg` inline and keeps it
+    /// open. For full button-bar customization, use [`DialogFrame::builder`].
     pub fn on_ok(
         content: impl Widget + 'static,
         validate: impl FnMut(&mut EventCtx) -> Result<(), String> + 'static,
@@ -120,6 +128,20 @@ impl Decorator for DialogFrame {
     fn inner_mut(&mut self) -> &mut Column {
         &mut self.inner
     }
+
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if let Some((ok, cancel)) = &self.right_buttons {
+            let w = ok.bounds().w.max(cancel.bounds().w);
+            for button in [ok, cancel] {
+                button.update(move |b| {
+                    let r = b.bounds();
+                    b.set_rect(Rect::new(r.x, r.y, w, r.h));
+                });
+            }
+            self.bar.for_each_child(&mut |bar| bar.fit(painter, theme));
+            self.inner.fit(painter, theme);
+        }
+    }
 }
 
 /// Builder for [`DialogFrame`], allowing custom button labels, an optional
@@ -129,6 +151,7 @@ pub struct DialogFrameBuilder {
     content: Box<dyn Widget>,
     ok_label: String,
     cancel_label: Option<String>,
+    dismiss_on_ok: bool,
     padding: i32,
     spacing: i32,
     on_ok: Option<ValidateHandler>,
@@ -205,28 +228,42 @@ impl DialogFrameBuilder {
 
         let ok_err = error.clone();
         let mut validate = self.on_ok;
+        let dismiss_on_ok = self.dismiss_on_ok;
         let ok = Button::fit(self.ok_label)
             .with_default(true)
             .on_click(move |_, cx| {
+                let close = |cx: &mut EventCtx| {
+                    if dismiss_on_ok {
+                        cx.request_dismiss();
+                    } else {
+                        cx.request_accept();
+                    }
+                };
                 if let Some(f) = validate.as_mut() {
                     match f(cx) {
                         Ok(()) => {
                             ok_err.update(|l| l.set_text(""));
-                            cx.request_accept();
+                            close(cx);
                         }
                         Err(msg) => {
                             ok_err.update(move |l| l.set_text(msg));
                         }
                     }
                 } else {
-                    cx.request_accept();
+                    close(cx);
                 }
-            });
-        bar.push(ok);
+            })
+            .shared();
+        bar.push(ok.clone());
 
-        if let Some(cancel_label) = self.cancel_label {
-            bar.push(Button::fit(cancel_label).on_click(|_, cx| cx.request_cancel()));
-        }
+        let right_buttons = self.cancel_label.map(|cancel_label| {
+            let cancel = Button::fit(cancel_label)
+                .on_click(|_, cx| cx.request_cancel())
+                .shared();
+            bar.push(cancel.clone());
+            (ok, cancel)
+        });
+        let bar = bar.shared();
 
         let mut col = Column::new()
             .with_padding(self.padding)
@@ -235,10 +272,12 @@ impl DialogFrameBuilder {
         if has_validate {
             col.push(error.clone());
         }
-        col.push(bar);
+        col.push(bar.clone());
 
         DialogFrame {
             inner: col,
+            bar,
+            right_buttons,
             error,
             error_mounted: has_validate,
         }
@@ -329,5 +368,42 @@ mod tests {
             err_label.bounds().w > 0 && err_label.bounds().h > 0,
             "error label is mounted and laid out inside the frame"
         );
+    }
+
+    #[test]
+    fn close_frame_reports_dismissed_outcome() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let seen = outcomes.clone();
+        let backend = MockBackend::new(320, 200);
+        let mut root = Container::new(320, 200);
+        crate::dialogs::show_modal("About", DialogFrame::close(Label::fit("Hello")))
+            .on_close(move |_, o| seen.borrow_mut().push(o));
+        backend.render(&mut root);
+
+        assert!(backend.click_dialog_button(&mut root, "Close"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Dismissed]);
+    }
+
+    #[test]
+    fn ok_and_cancel_buttons_match_widths_after_fit() {
+        let frame = DialogFrame::builder(Label::fit("Save changes?"))
+            .with_ok_label("Save Changes Now")
+            .with_cancel_label("Cancel")
+            .build();
+        let (ok, cancel) = frame.right_buttons.clone().unwrap();
+
+        let font = include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(360, 200)
+            .with_sans_font(crate::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"));
+        let mut root = Container::new(360, 200);
+        crate::dialogs::show_modal("Save", frame);
+        backend.render(&mut root);
+
+        assert_eq!(ok.bounds().w, cancel.bounds().w);
+        assert!(ok.bounds().w > 72, "widened to fit longer label");
     }
 }
