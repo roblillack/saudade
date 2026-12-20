@@ -830,7 +830,7 @@ pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> M
 /// What [`show_dialog`] opens: a dialog body that produces a `T` when it is
 /// accepted — a [`DialogFrame<T>`], the [`DialogFrameBuilder<T>`] that makes
 /// one, a [`Shared`](crate::Shared) frame, or a frame wrapped by
-/// [`WidgetExt::watch`](crate::WidgetExt::watch).
+/// [`WidgetExt::watch`].
 pub trait DialogContent<T>: 'static {
     /// Where the dialog puts what it produces as it is accepted.
     fn result_slot(&self) -> Rc<RefCell<Option<T>>>;
