@@ -68,6 +68,37 @@ impl TextInput {
         self.bind(model, Clone::clone, |m, v| *m = v)
     }
 
+    /// Two-way bind this text field to a `String` field inside `model` using a
+    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
+    /// installed [`on_change`](Self::on_change) handler.
+    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
+    where
+        M: 'static,
+        P: Fn(&mut M) -> &mut String + 'static,
+    {
+        let project = Rc::new(project);
+        let initial = model.read_through(|m| project(m).clone());
+        let write_model = model.clone();
+        let read_model = model.clone();
+        let write_proj = project.clone();
+        let mut prev = self.take_on_change();
+        self.with_text(initial)
+            .on_change(move |w, cx, text| {
+                let text_owned = text.to_owned();
+                let proj = write_proj.clone();
+                write_model.update(move |m| *proj(m) = text_owned);
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, text);
+                }
+            })
+            .update_with(move |input, _| {
+                let target = read_model.read_through(|m| project(m).clone());
+                if !input.is_focused() && input.text() != target {
+                    input.set_text(&target);
+                }
+            })
+    }
+
     /// Two-way bind this text field to a formatted/parsed value inside `model`
     /// (e.g. a hex color or numeric string).
     ///
@@ -147,6 +178,34 @@ impl Checkbox {
     pub fn bind_value(self, model: &Shared<bool>) -> Updating<Self> {
         self.bind(model, |v| *v, |m, v| *m = v)
     }
+
+    /// Two-way bind this checkbox to a `bool` field inside `model` using a
+    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
+    /// installed [`on_toggle`](Self::on_toggle) handler.
+    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
+    where
+        M: 'static,
+        P: Fn(&mut M) -> &mut bool + 'static,
+    {
+        let project = Rc::new(project);
+        let initial = model.read_through(|m| *project(m));
+        let write_model = model.clone();
+        let read_model = model.clone();
+        let write_proj = project.clone();
+        let mut prev = self.take_on_toggle();
+        self.with_checked(initial)
+            .on_toggle(move |w, cx, checked| {
+                let proj = write_proj.clone();
+                write_model.update(move |m| *proj(m) = checked);
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, checked);
+                }
+            })
+            .update_with(move |check, _| {
+                let target = read_model.read_through(|m| *project(m));
+                check.set_checked(target);
+            })
+    }
 }
 
 impl Slider {
@@ -184,6 +243,36 @@ impl Slider {
     /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<i32>`.
     pub fn bind_value(self, model: &Shared<i32>) -> Updating<Self> {
         self.bind(model, |v| *v, |m, v| *m = v)
+    }
+
+    /// Two-way bind this slider to an `i32` field inside `model` using a
+    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
+    /// installed [`on_change`](Self::on_change) handler.
+    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
+    where
+        M: 'static,
+        P: Fn(&mut M) -> &mut i32 + 'static,
+    {
+        let project = Rc::new(project);
+        let initial = model.read_through(|m| *project(m));
+        let write_model = model.clone();
+        let read_model = model.clone();
+        let write_proj = project.clone();
+        let mut prev = self.take_on_change();
+        self.with_value(initial)
+            .on_change(move |w, cx, value| {
+                let proj = write_proj.clone();
+                write_model.update(move |m| *proj(m) = value);
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, value);
+                }
+            })
+            .update_with(move |slider, _| {
+                let target = read_model.read_through(|m| *project(m));
+                if !slider.captures_pointer() && slider.value() != target {
+                    slider.set_value(target);
+                }
+            })
     }
 }
 
@@ -223,6 +312,36 @@ impl NumberInput {
     pub fn bind_value(self, model: &Shared<f64>) -> Updating<Self> {
         self.bind(model, |v| *v, |m, v| *m = v)
     }
+
+    /// Two-way bind this number input to an `f64` field inside `model` using a
+    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
+    /// installed [`on_change`](Self::on_change) handler.
+    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
+    where
+        M: 'static,
+        P: Fn(&mut M) -> &mut f64 + 'static,
+    {
+        let project = Rc::new(project);
+        let initial = model.read_through(|m| *project(m));
+        let write_model = model.clone();
+        let read_model = model.clone();
+        let write_proj = project.clone();
+        let mut prev = self.take_on_change();
+        self.with_value(initial)
+            .on_change(move |w, cx, value| {
+                let proj = write_proj.clone();
+                write_model.update(move |m| *proj(m) = value);
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, value);
+                }
+            })
+            .update_with(move |input, _| {
+                let target = read_model.read_through(|m| *project(m));
+                if !input.is_focused() && input.value() != target {
+                    input.set_value(target);
+                }
+            })
+    }
 }
 
 impl Dropdown {
@@ -261,6 +380,37 @@ impl Dropdown {
     pub fn bind_value(self, model: &Shared<usize>) -> Updating<Self> {
         self.bind(model, |v| *v, |m, v| *m = v)
     }
+
+    /// Two-way bind this dropdown's selected index to a `usize` field inside
+    /// `model` using a single mutable projector (`|m| &mut m.field`). Skips
+    /// pulling updates while the dropdown popup is open, and preserves any
+    /// previously installed [`on_change`](Self::on_change) handler.
+    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
+    where
+        M: 'static,
+        P: Fn(&mut M) -> &mut usize + 'static,
+    {
+        let project = Rc::new(project);
+        let initial = model.read_through(|m| *project(m));
+        let write_model = model.clone();
+        let read_model = model.clone();
+        let write_proj = project.clone();
+        let mut prev = self.take_on_change();
+        self.with_selected(initial)
+            .on_change(move |w, cx, idx| {
+                let proj = write_proj.clone();
+                write_model.update(move |m| *proj(m) = idx);
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, idx);
+                }
+            })
+            .update_with(move |dd, _| {
+                let target = read_model.read_through(|m| *project(m));
+                if !dd.is_open() && dd.selected_index() != Some(target) {
+                    dd.set_selected(Some(target));
+                }
+            })
+    }
 }
 
 impl ButtonGroup {
@@ -295,6 +445,34 @@ impl ButtonGroup {
     /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<usize>`.
     pub fn bind_value(self, model: &Shared<usize>) -> Updating<Self> {
         self.bind(model, |v| *v, |m, v| *m = v)
+    }
+
+    /// Two-way bind this button group's selected index to a `usize` field
+    /// inside `model` using a single mutable projector (`|m| &mut m.field`).
+    /// Preserves any previously installed [`on_change`](Self::on_change) handler.
+    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
+    where
+        M: 'static,
+        P: Fn(&mut M) -> &mut usize + 'static,
+    {
+        let project = Rc::new(project);
+        let initial = model.read_through(|m| *project(m));
+        let write_model = model.clone();
+        let read_model = model.clone();
+        let write_proj = project.clone();
+        let mut prev = self.take_on_change();
+        self.with_selected(initial)
+            .on_change(move |w, cx, idx| {
+                let proj = write_proj.clone();
+                write_model.update(move |m| *proj(m) = idx);
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, idx);
+                }
+            })
+            .update_with(move |group, _| {
+                let target = read_model.read_through(|m| *project(m));
+                group.set_selected(Some(target));
+            })
     }
 }
 
