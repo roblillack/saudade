@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `TextInput::with_select_all`, `Form::row_top` / `push_row_top` for
+  top-aligned labels beside tall controls, and automatic clearing of
+  `DialogFrame` inline validation errors when the user edits dialog content.
+  (#160)
 - Two-way `Shared<M>` widget bindings: `bind` and `bind_value` on `TextInput`,
   `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and `ButtonGroup`, plus
   `TextInput::bind_parsed` for formatted/parsed fields (e.g. hex colors),

@@ -157,6 +157,15 @@ impl TextInput {
         self
     }
 
+    /// Pre-select the current text so the user's first keystroke replaces it
+    /// (e.g. in rename or find dialogs). Call after [`with_text`](Self::with_text).
+    pub fn with_select_all(mut self, select: bool) -> Self {
+        if select {
+            self.select_all();
+        }
+        self
+    }
+
     pub fn with_font_size(mut self, size: f32) -> Self {
         self.font_size = Some(size);
         self

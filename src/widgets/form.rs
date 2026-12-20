@@ -123,10 +123,32 @@ impl Form {
 
     /// Append a labeled row — convenient when adding rows conditionally.
     pub fn push_row(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+        self.push_row_aligned(label, control, Align::Center);
+    }
+
+    /// Add a labeled row whose caption is top-aligned beside a tall `control`
+    /// (such as a multi-line [`TextEditor`](crate::TextEditor), [`List`](crate::List),
+    /// or custom picker grid).
+    pub fn row_top(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
+        self.push_row_top(label, control);
+        self
+    }
+
+    /// Append a top-aligned labeled row.
+    pub fn push_row_top(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+        self.push_row_aligned(label, control, Align::Start);
+    }
+
+    fn push_row_aligned(
+        &mut self,
+        label: impl AsRef<str>,
+        control: impl Widget + 'static,
+        align: Align,
+    ) {
         let caption = FocusLabel::fit(label).shared();
         let row = Row::new()
             .with_spacing(self.column_gap)
-            .with_align(Align::Center)
+            .with_align(align)
             .add(caption.clone())
             .add_fill(control)
             .shared();
@@ -439,5 +461,24 @@ mod tests {
         assert!(check.bounds().w > 80 && check.bounds().h >= 17);
         assert_eq!(divider.bounds().h, 2);
         assert!(divider.bounds().w > 100);
+    }
+
+    #[test]
+    fn row_top_aligns_caption_to_top_of_tall_control() {
+        let font = include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(400, 260)
+            .with_sans_font(crate::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"));
+
+        let tall = Container::new(180, 96).shared();
+        let mut form = Form::new().row_top("&Notes:", tall.clone());
+        let caption = form.labels[0].clone();
+
+        backend.render(&mut form);
+
+        assert_eq!(
+            caption.bounds().y,
+            tall.bounds().y,
+            "top-aligned label starts flush with the top of a tall control"
+        );
     }
 }
