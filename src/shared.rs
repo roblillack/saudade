@@ -114,6 +114,10 @@ impl<T: 'static> Shared<T> {
         self.0.version.get()
     }
 
+    pub(crate) fn with_mut_now<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        self.with_mut(true, f)
+    }
+
     /// Make the changes that waited, if the value is free. One of them may ask
     /// for more, which are made in turn.
     fn flush(&self) {
