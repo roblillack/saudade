@@ -40,6 +40,7 @@ type ClickAction = Box<dyn FnMut(&mut EventCtx)>;
 pub struct DialogFrame {
     inner: Column,
     error: Shared<Label>,
+    error_mounted: bool,
 }
 
 impl DialogFrame {
@@ -90,7 +91,17 @@ impl DialogFrame {
     /// Show or clear the inline error message directly.
     pub fn set_error(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
+        let non_empty = !msg.is_empty();
         self.error.update(move |l| l.set_text(msg));
+        if non_empty && !self.error_mounted {
+            self.error_mounted = true;
+            // Insert between content (0) and the button bar (1).
+            self.inner.insert(1, self.error.clone());
+            if self.inner.is_laid_out() {
+                let bounds = self.inner.bounds();
+                self.inner.layout(bounds);
+            }
+        }
     }
 
     /// Clear the inline error message.
@@ -226,7 +237,11 @@ impl DialogFrameBuilder {
         }
         col.push(bar);
 
-        DialogFrame { inner: col, error }
+        DialogFrame {
+            inner: col,
+            error,
+            error_mounted: has_validate,
+        }
     }
 }
 
@@ -291,5 +306,28 @@ mod tests {
         press_enter(&backend, &mut root);
         assert!(backend.dialogs().is_empty());
         assert_eq!(err_label.with(|l| l.text().to_string()), "");
+    }
+
+    #[test]
+    fn set_error_mounts_error_line_on_frame_without_on_ok() {
+        let frame = DialogFrame::ok_cancel(Label::fit("Are you sure?")).shared();
+        let err_label = frame.with(|f| f.error.clone());
+
+        let backend = MockBackend::new(320, 200);
+        let mut root = Container::new(320, 200);
+        crate::dialogs::show_modal("Confirm", frame.clone()).with_size(300, 140);
+        backend.render(&mut root);
+        assert_eq!(err_label.bounds().w, 0, "not mounted before an error is set");
+
+        frame.update(|f| f.set_error("Something went wrong."));
+        backend.render(&mut root);
+        assert_eq!(
+            err_label.with(|l| l.text().to_string()),
+            "Something went wrong."
+        );
+        assert!(
+            err_label.bounds().w > 0 && err_label.bounds().h > 0,
+            "error label is mounted and laid out inside the frame"
+        );
     }
 }
