@@ -118,13 +118,13 @@ pub use shared::{Shared, shared};
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these
 // re-exports are also the names its output references.
+pub use bindings::ValueWidget;
 pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use theme::Theme;
 pub use waker::Waker;
 pub use widget::{Pane, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, Watching, WidgetExt};
-pub use widgets::BoundForm;
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
     DialogFrame, DialogFrameBuilder, DialogIcon, Drawing, Dropdown, FileDialog, FileFilter,

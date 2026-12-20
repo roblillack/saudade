@@ -10,17 +10,12 @@ use crate::shared::Shared;
 use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widget_ext::WidgetExt;
-use crate::widgets::{
-    Align, ButtonGroup, Checkbox, Column, Dropdown, FocusLabel, GroupButton, Label, NumberInput,
-    Row, Slider, TextInput,
-};
+use crate::widgets::{Align, Column, FocusLabel, Label, Row};
 
 const DEFAULT_ROW_SPACING: i32 = 8;
 const DEFAULT_COLUMN_GAP: i32 = 10;
 const TRAILING_GAP: i32 = 6;
 const DEFAULT_NOTE_WIDTH: i32 = 260;
-const DEFAULT_TEXT_COLUMNS: usize = 24;
-const DEFAULT_NUMBER_COLUMNS: usize = 6;
 
 struct FormRow {
     row: Shared<Row>,
@@ -94,39 +89,6 @@ impl Form {
             notes: Vec::new(),
             groups: Vec::new(),
             redraw: None,
-        }
-    }
-
-    /// Start a two-column form bound to a [`Shared<M>`] draft model, offering
-    /// concise single-projector rows (`.text`, `.password`, `.check`,
-    /// `.number`, `.slider`, `.dropdown`, `.button_group`) alongside every
-    /// custom [`Form`] row method.
-    ///
-    /// [`BoundForm<M>`] implements [`Widget`] directly via [`Decorator`], so
-    /// it can be handed straight to [`DialogFrame::submit`](crate::DialogFrame::submit).
-    ///
-    /// ```
-    /// # use saudade::*;
-    /// #[derive(Clone, Default)]
-    /// struct Contact {
-    ///     first_name: String,
-    ///     last_name: String,
-    ///     favorite: bool,
-    /// }
-    ///
-    /// let draft = shared(Contact::default());
-    /// let form = Form::bound(&draft)
-    ///     .text("&First name:", |c| &mut c.first_name)
-    ///     .text("&Last name:", |c| &mut c.last_name)
-    ///     .check("&Favorite", |c| &mut c.favorite);
-    /// let frame = DialogFrame::submit(form, clone!(draft, move |_| Ok(draft.get())));
-    /// # let _ = frame;
-    /// ```
-    pub fn bound<M: 'static>(model: &Shared<M>) -> BoundForm<M> {
-        BoundForm {
-            form: Self::new(),
-            model: model.clone(),
-            text_columns: DEFAULT_TEXT_COLUMNS,
         }
     }
 
@@ -372,307 +334,6 @@ struct EnabledGroup {
     enabled: bool,
 }
 
-/// A [`Form`] paired with a [`Shared<M>`] draft model for concise, typed,
-/// single-projector field rows (see [`Form::bound`]).
-pub struct BoundForm<M> {
-    form: Form,
-    model: Shared<M>,
-    text_columns: usize,
-}
-
-impl<M: 'static> BoundForm<M> {
-    /// Set the default character width for [`text`](Self::text) and
-    /// [`password`](Self::password) rows (default `24`).
-    pub fn with_text_columns(mut self, columns: usize) -> Self {
-        self.text_columns = columns.max(1);
-        self
-    }
-
-    /// See [`Form::with_spacing`].
-    pub fn with_spacing(mut self, spacing: i32) -> Self {
-        self.form = self.form.with_spacing(spacing);
-        self
-    }
-
-    /// See [`Form::with_column_gap`].
-    pub fn with_column_gap(mut self, gap: i32) -> Self {
-        self.form = self.form.with_column_gap(gap);
-        self
-    }
-
-    /// See [`Form::with_field_width`].
-    pub fn with_field_width(mut self, width: i32) -> Self {
-        self.form = self.form.with_field_width(width);
-        self
-    }
-
-    /// See [`Form::with_padding`].
-    pub fn with_padding(mut self, padding: i32) -> Self {
-        self.form = self.form.with_padding(padding);
-        self
-    }
-
-    /// Add a labeled [`TextInput`] row two-way bound to a `String` field via
-    /// `project` (`|m| &mut m.field`).
-    pub fn text(
-        mut self,
-        label: impl AsRef<str>,
-        project: impl Fn(&mut M) -> &mut String + 'static,
-    ) -> Self {
-        self.push_text(label, project);
-        self
-    }
-
-    /// Append a bound [`TextInput`] row.
-    pub fn push_text(
-        &mut self,
-        label: impl AsRef<str>,
-        project: impl Fn(&mut M) -> &mut String + 'static,
-    ) {
-        let input = TextInput::fit(self.text_columns).bind_field(&self.model, project);
-        self.form.push_row(label, input);
-    }
-
-    /// Add a labeled password [`TextInput`] row two-way bound to a `String`
-    /// field via `project`.
-    pub fn password(
-        mut self,
-        label: impl AsRef<str>,
-        project: impl Fn(&mut M) -> &mut String + 'static,
-    ) -> Self {
-        self.push_password(label, project);
-        self
-    }
-
-    /// Append a bound password [`TextInput`] row.
-    pub fn push_password(
-        &mut self,
-        label: impl AsRef<str>,
-        project: impl Fn(&mut M) -> &mut String + 'static,
-    ) {
-        let input = TextInput::fit(self.text_columns)
-            .with_password(true)
-            .bind_field(&self.model, project);
-        self.form.push_row(label, input);
-    }
-
-    /// Add an indented [`Checkbox`] row two-way bound to a `bool` field via
-    /// `project`.
-    pub fn check(
-        mut self,
-        label: impl Into<String>,
-        project: impl Fn(&mut M) -> &mut bool + 'static,
-    ) -> Self {
-        self.push_check(label, project);
-        self
-    }
-
-    /// Append a bound [`Checkbox`] row.
-    pub fn push_check(
-        &mut self,
-        label: impl Into<String>,
-        project: impl Fn(&mut M) -> &mut bool + 'static,
-    ) {
-        let check = Checkbox::fit(label.into()).bind_field(&self.model, project);
-        self.form.push_unlabeled(check);
-    }
-
-    /// Add a natural-width labeled [`NumberInput`] row two-way bound to an
-    /// `f64` field via `project`.
-    pub fn number(
-        mut self,
-        label: impl AsRef<str>,
-        project: impl Fn(&mut M) -> &mut f64 + 'static,
-    ) -> Self {
-        self.push_number(label, project);
-        self
-    }
-
-    /// Append a bound [`NumberInput`] row.
-    pub fn push_number(
-        &mut self,
-        label: impl AsRef<str>,
-        project: impl Fn(&mut M) -> &mut f64 + 'static,
-    ) {
-        let input = NumberInput::fit(DEFAULT_NUMBER_COLUMNS).bind_field(&self.model, project);
-        self.form.push_row_natural(label, input);
-    }
-
-    /// Add a labeled [`Slider`] row two-way bound to an `i32` field via
-    /// `project`.
-    pub fn slider(
-        mut self,
-        label: impl AsRef<str>,
-        min: i32,
-        max: i32,
-        project: impl Fn(&mut M) -> &mut i32 + 'static,
-    ) -> Self {
-        self.push_slider(label, min, max, project);
-        self
-    }
-
-    /// Append a bound [`Slider`] row.
-    pub fn push_slider(
-        &mut self,
-        label: impl AsRef<str>,
-        min: i32,
-        max: i32,
-        project: impl Fn(&mut M) -> &mut i32 + 'static,
-    ) {
-        let slider = Slider::fit(min, max).bind_field(&self.model, project);
-        self.form.push_row(label, slider);
-    }
-
-    /// Add a natural-width labeled [`Dropdown`] row two-way bound to a `usize`
-    /// field via `project`.
-    pub fn dropdown<I, S>(
-        mut self,
-        label: impl AsRef<str>,
-        items: I,
-        project: impl Fn(&mut M) -> &mut usize + 'static,
-    ) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.push_dropdown(label, items, project);
-        self
-    }
-
-    /// Append a bound [`Dropdown`] row.
-    pub fn push_dropdown<I, S>(
-        &mut self,
-        label: impl AsRef<str>,
-        items: I,
-        project: impl Fn(&mut M) -> &mut usize + 'static,
-    ) where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        let dd = Dropdown::fit()
-            .with_items(items)
-            .bind_field(&self.model, project);
-        self.form.push_row_natural(label, dd);
-    }
-
-    /// Add a natural-width labeled horizontal [`ButtonGroup`] row two-way
-    /// bound to a `usize` field via `project`.
-    pub fn button_group<I, B>(
-        mut self,
-        label: impl AsRef<str>,
-        buttons: I,
-        project: impl Fn(&mut M) -> &mut usize + 'static,
-    ) -> Self
-    where
-        I: IntoIterator<Item = B>,
-        B: Into<GroupButton>,
-    {
-        self.push_button_group(label, buttons, project);
-        self
-    }
-
-    /// Append a bound horizontal [`ButtonGroup`] row.
-    pub fn push_button_group<I, B>(
-        &mut self,
-        label: impl AsRef<str>,
-        buttons: I,
-        project: impl Fn(&mut M) -> &mut usize + 'static,
-    ) where
-        I: IntoIterator<Item = B>,
-        B: Into<GroupButton>,
-    {
-        let group = ButtonGroup::fit_horizontal()
-            .with_buttons(buttons)
-            .bind_field(&self.model, project);
-        self.form.push_row_natural(label, group);
-    }
-
-    /// See [`Form::row`].
-    pub fn row(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
-        self.form.push_row(label, control);
-        self
-    }
-
-    /// See [`Form::row_natural`].
-    pub fn row_natural(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
-        self.form.push_row_natural(label, control);
-        self
-    }
-
-    /// See [`Form::row_top`].
-    pub fn row_top(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
-        self.form.push_row_top(label, control);
-        self
-    }
-
-    /// See [`Form::row_with`].
-    pub fn row_with(
-        mut self,
-        label: impl AsRef<str>,
-        control: impl Widget + 'static,
-        trailing: impl Widget + 'static,
-    ) -> Self {
-        self.form.push_row_with(label, control, trailing);
-        self
-    }
-
-    /// See [`Form::unlabeled`].
-    pub fn unlabeled(mut self, control: impl Widget + 'static) -> Self {
-        self.form.push_unlabeled(control);
-        self
-    }
-
-    /// See [`Form::note`].
-    pub fn note(mut self, text: impl Into<String>) -> Self {
-        self.form.push_note(text);
-        self
-    }
-
-    /// See [`Form::full_width`].
-    pub fn full_width(mut self, widget: impl Widget + 'static) -> Self {
-        self.form.push_full_width(widget);
-        self
-    }
-
-    /// See [`Form::enabled_group`].
-    pub fn enabled_group(
-        mut self,
-        predicate: impl Fn() -> bool + 'static,
-        build: impl FnOnce(&mut Form),
-    ) -> Self {
-        self.form.push_enabled_group(predicate, build);
-        self
-    }
-
-    /// Access the underlying [`Shared<M>`] draft model.
-    pub fn model(&self) -> &Shared<M> {
-        &self.model
-    }
-
-    /// Unwrap into the underlying [`Form`].
-    pub fn into_form(self) -> Form {
-        self.form
-    }
-}
-
-impl<M: 'static> Decorator for BoundForm<M> {
-    type Inner = Form;
-
-    fn inner(&self) -> &Form {
-        &self.form
-    }
-
-    fn inner_mut(&mut self) -> &mut Form {
-        &mut self.form
-    }
-}
-
-impl<M> From<BoundForm<M>> for Form {
-    fn from(bound: BoundForm<M>) -> Self {
-        bound.form
-    }
-}
-
 impl Default for Form {
     fn default() -> Self {
         Self::new()
@@ -756,9 +417,13 @@ impl Decorator for Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings::ValueWidget;
     use crate::event::{Event, Key, Modifiers};
     use crate::mock::MockBackend;
-    use crate::widgets::{Button, Checkbox, Container, DialogFrame, TextInput};
+    use crate::widgets::{
+        Button, ButtonGroup, Checkbox, Container, DialogFrame, Dropdown, NumberInput, Slider,
+        TextInput,
+    };
 
     #[test]
     fn form_aligns_controls_and_unlabeled_rows_to_widest_label() {
@@ -932,15 +597,15 @@ mod tests {
         });
 
         let scale = NumberInput::fit(5)
-            .bind(&draft, |s| s.scale, |s, v| s.scale = v)
+            .bind(&draft, |s| &mut s.scale)
             .enabled_when(crate::clone!(draft, move || !draft.with(|s| s.inner)))
             .shared();
         let anchor = Dropdown::fit()
             .with_items(["Top", "Center", "Bottom"])
-            .bind(&draft, |s| s.anchor, |s, i| s.anchor = i)
+            .bind(&draft, |s| &mut s.anchor)
             .shared();
         let turn = Checkbox::fit("Turn with the shape")
-            .bind(&draft, |s| s.turn, |s, v| s.turn = v)
+            .bind(&draft, |s| &mut s.turn)
             .shared();
 
         let mut form = Form::new()
@@ -995,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn bound_form_reads_writes_and_submits_struct_fields_with_single_projector() {
+    fn a_form_of_bound_controls_edits_and_submits_a_draft() {
         use crate::shared::shared;
 
         #[derive(Clone, Debug, PartialEq)]
@@ -1021,15 +686,34 @@ mod tests {
             favorite: false,
         });
 
-        let form = Form::bound(&draft)
-            .text("&Title:", |c| &mut c.title)
-            .text("&First name:", |c| &mut c.first_name)
-            .password("&Password:", |c| &mut c.password)
-            .dropdown("&Priority:", ["None", "High", "Low"], |c| &mut c.priority)
-            .button_group("&Kind:", ["Personal", "Work"], |c| &mut c.kind)
-            .slider("&Rating:", 0, 10, |c| &mut c.rating)
-            .number("&Weight:", |c| &mut c.weight)
-            .check("&Favorite", |c| &mut c.favorite)
+        let d = &draft;
+        let form = Form::new()
+            .row("&Title:", TextInput::fit(24).bind(d, |c| &mut c.title))
+            .row(
+                "&First name:",
+                TextInput::fit(24).bind(d, |c| &mut c.first_name),
+            )
+            .row(
+                "&Password:",
+                TextInput::fit(24)
+                    .with_password(true)
+                    .bind(d, |c| &mut c.password),
+            )
+            .row_natural(
+                "&Priority:",
+                Dropdown::fit()
+                    .with_items(["None", "High", "Low"])
+                    .bind(d, |c| &mut c.priority),
+            )
+            .row_natural(
+                "&Kind:",
+                ButtonGroup::fit_horizontal()
+                    .with_buttons(["Personal", "Work"])
+                    .bind(d, |c| &mut c.kind),
+            )
+            .row("&Rating:", Slider::fit(0, 10).bind(d, |c| &mut c.rating))
+            .row_natural("&Weight:", NumberInput::fit(6).bind(d, |c| &mut c.weight))
+            .unlabeled(Checkbox::fit("&Favorite").bind(d, |c| &mut c.favorite))
             .note("Saved locally.");
 
         let received = std::rc::Rc::new(std::cell::RefCell::new(None::<ContactDraft>));
@@ -1051,7 +735,7 @@ mod tests {
                 modifiers: Modifiers::default(),
             },
         );
-        // External model updates propagate back through bind_field.
+        // Changes to the model from elsewhere show in the bound controls.
         draft.update(|c| {
             c.first_name = "Grace".into();
             c.favorite = true;

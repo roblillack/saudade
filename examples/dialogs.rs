@@ -17,7 +17,7 @@
 
 use saudade::{
     Align, App, Button, Column, Container, DialogFrame, DialogIcon, Event, EventCtx, Label,
-    Painter, Rect, Redraw, Shared, Slider, Theme, Widget, WindowConfig, clone, shared,
+    Painter, Rect, Redraw, Shared, Slider, Theme, ValueWidget, Widget, WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
@@ -134,7 +134,7 @@ fn number_dialog(value: &SharedValue) -> DialogFrame<()> {
         .with_align(Align::Center)
         .add(Label::fit("Drag to set the value (previews live):"))
         .add(Label::from(clone!(value, move || value.get().to_string())).with_size(24.0))
-        .add(Slider::fit(0, 100).bind_value(value));
+        .add(Slider::fit(0, 100).bind(value, |v| v));
     DialogFrame::ok_cancel(body)
 }
 

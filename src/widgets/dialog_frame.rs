@@ -668,6 +668,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bindings::ValueWidget;
     use crate::event::{Event, Key, NamedKey};
     use crate::mock::MockBackend;
     use crate::widgets::TextInput;
@@ -1070,7 +1071,7 @@ mod tests {
         let watched_hits = Rc::new(Cell::new(0_usize));
         let hits = watched_hits.clone();
         let body = crate::widgets::Slider::fit(0, 100)
-            .bind_value(&draft)
+            .bind(&draft, |v| v)
             .watch(&draft, move |_, _| hits.set(hits.get() + 1));
 
         let frame = DialogFrame::builder(body)

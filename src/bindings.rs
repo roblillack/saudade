@@ -1,778 +1,553 @@
-//! Two-way [`Shared`] model bindings for standard input widgets.
+//! Two-way bindings between controls and a [`Shared`] model.
 //!
-//! Each widget's `bind` method initializes the control from a [`Shared<M>`],
-//! writes user edits back into the model, and refreshes the control whenever
-//! another widget updates the model — skipping refreshes while a text/number
-//! field holds focus or a slider is being dragged so interactive editing is
-//! never clobbered.
+//! A control that edits one value — a text field its text, a checkbox whether
+//! it is checked — is a [`ValueWidget`], and every `ValueWidget` binds to a
+//! field of a model the same way:
 //!
 //! ```
 //! # use saudade::*;
-//! #[derive(Clone, Copy)]
-//! struct Rgb { r: u8, g: u8, b: u8 }
+//! #[derive(Clone, Default)]
+//! struct Account {
+//!     server: String,
+//!     port: u16,
+//!     tls: bool,
+//! }
 //!
-//! let color = shared(Rgb { r: 32, g: 128, b: 224 });
+//! let draft = shared(Account::default());
 //! let form = Form::new()
-//!     .row("&Red:", Slider::fit(0, 255).bind(&color, |c| c.r as i32, |c, v| c.r = v as u8))
-//!     .row("&Green:", Slider::fit(0, 255).bind(&color, |c| c.g as i32, |c, v| c.g = v as u8))
-//!     .row("&Blue:", Slider::fit(0, 255).bind(&color, |c| c.b as i32, |c, v| c.b = v as u8));
+//!     // A field of the value's own type: a projection to it.
+//!     .row("&Server:", TextInput::fit(24).bind(&draft, |a| &mut a.server))
+//!     // Any other type: how to read it, and how to write it back.
+//!     .row_natural(
+//!         "&Port:",
+//!         NumberInput::fit(5).bind_with(&draft, |a| a.port.into(), |a, v| a.port = v as u16),
+//!     )
+//!     .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls));
 //! # let _ = form;
 //! ```
+//!
+//! A bound control starts out showing the model, writes what the user changes
+//! back into it, and shows the model anew whenever something else changes it
+//! — another control bound to the same field, a handler, a dialog. It leaves
+//! a control alone while the user is busy with it (typing in a focused field,
+//! dragging a slider, choosing from an open list), so editing is never
+//! clobbered.
+//!
+//! The built-in controls are `ValueWidget`s — [`TextInput`] and
+//! [`TextEditor`] (`String`), [`Checkbox`] (`bool`), [`Slider`] (`i32`),
+//! [`NumberInput`] (`f64`), [`Dropdown`] and [`ButtonGroup`] (the index of
+//! the choice, `usize`) — and an app's own control becomes one by saying how
+//! to read, write and watch its value: it then binds like the others.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::event::EventCtx;
 use crate::shared::Shared;
 use crate::widget::Widget;
 use crate::widget_ext::{Updating, WidgetExt};
-use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextInput};
+use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextEditor, TextInput};
 
-impl TextInput {
-    /// Two-way bind this text field to a field inside `model`.
+/// A control that edits one value, which can be [bound](Self::bind) to a
+/// field of a [`Shared`] model.
+///
+/// An app's own control implements the four methods and gets
+/// [`bind`](Self::bind) and [`bind_with`](Self::bind_with) with them:
+///
+/// ```
+/// # use saudade::*;
+/// /// A control picking one of a few colors, of the app's own.
+/// struct Swatch {
+///     color: usize,
+///     on_pick: Vec<Box<dyn FnMut(&mut Swatch, &mut EventCtx, &usize)>>,
+///     rect: Rect,
+/// }
+///
+/// impl Widget for Swatch {
+///     fn bounds(&self) -> Rect { self.rect }
+///     fn paint(&mut self, _: &mut Painter, _: &Theme) {}
+///     // …calls each `on_pick` handler when the user picks a color.
+/// }
+///
+/// impl ValueWidget for Swatch {
+///     type Value = usize;
+///     fn value(&self) -> usize { self.color }
+///     fn set_value(&mut self, color: usize) { self.color = color; }
+///     fn on_edit(mut self, handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static) -> Self {
+///         self.on_pick.push(Box::new(handler));
+///         self
+///     }
+/// }
+///
+/// #[derive(Clone, Default)]
+/// struct Style { color: usize }
+/// let style = shared(Style::default());
+/// let swatch = Swatch { color: 0, on_pick: Vec::new(), rect: Rect::sized(40, 20) }
+///     .bind(&style, |s| &mut s.color);
+/// # let _ = swatch;
+/// ```
+pub trait ValueWidget: Widget + Sized + 'static {
+    /// What the control edits.
+    type Value: Clone + PartialEq + 'static;
+
+    /// The value the control shows.
+    fn value(&self) -> Self::Value;
+
+    /// Show `value`, as a change made by the program rather than the user:
+    /// no [`on_edit`](Self::on_edit) handler runs for it.
+    fn set_value(&mut self, value: Self::Value);
+
+    /// Run `handler` with the new value whenever the user changes it, after
+    /// any handler the control had for that already.
+    fn on_edit(self, handler: impl FnMut(&mut Self, &mut EventCtx, &Self::Value) + 'static)
+    -> Self;
+
+    /// Whether the user is in the middle of changing the value — typing in
+    /// the focused field, dragging the slider, choosing from an open list —
+    /// which a change to the model doesn't interrupt. `false` by default.
+    fn is_editing(&self) -> bool {
+        false
+    }
+
+    /// Bind the control to the field of `model` that `field` projects to:
+    /// it shows the field, writes the user's changes into it, and shows it
+    /// anew when something else changes it.
     ///
-    /// Sets the initial text from `get`, writes user edits back via `set`, and
-    /// pulls updates from `model` whenever it changes while this input does not
-    /// hold keyboard focus (and once focus leaves). Any previously installed
-    /// [`on_change`](Self::on_change) handler is preserved and invoked after
-    /// `model` is updated.
-    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
-    where
-        M: 'static,
-        G: FnMut(&M) -> String + 'static,
-        S: FnMut(&mut M, String) + 'static,
-    {
-        let initial = model.with(|m| get(m));
-        let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_change();
-        self.with_text(initial)
-            .on_change(move |w, cx, text| {
-                let text_owned = text.to_owned();
-                let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, text_owned));
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, text);
-                }
-            })
-            .update_with(move |input, _| {
-                let target = read_model.with(|m| get(m));
-                if !input.is_focused() && input.text() != target {
-                    input.set_text(&target);
-                }
-            })
-    }
-
-    /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<String>`.
-    pub fn bind_value(self, model: &Shared<String>) -> Updating<Self> {
-        self.bind(model, Clone::clone, |m, v| *m = v)
-    }
-
-    /// Two-way bind this text field to a `String` field inside `model` using a
-    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
-    /// installed [`on_change`](Self::on_change) handler.
-    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
-    where
-        M: 'static,
-        P: Fn(&mut M) -> &mut String + 'static,
-    {
-        let project = Rc::new(project);
-        let initial = model.read_through(|m| project(m).clone());
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let write_proj = project.clone();
-        let mut prev = self.take_on_change();
-        self.with_text(initial)
-            .on_change(move |w, cx, text| {
-                let text_owned = text.to_owned();
-                let proj = write_proj.clone();
-                write_model.update(move |m| *proj(m) = text_owned);
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, text);
-                }
-            })
-            .update_with(move |input, _| {
-                let target = read_model.read_through(|m| project(m).clone());
-                if !input.is_focused() && input.text() != target {
-                    input.set_text(&target);
-                }
-            })
-    }
-
-    /// Two-way bind this text field to a formatted/parsed value inside `model`
-    /// (e.g. a hex color or numeric string).
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Default)]
+    /// struct Contact { name: String, favorite: bool }
     ///
-    /// While the user types, `parse` is called on every edit; `Some(value)`
-    /// writes back via `set`, while `None` leaves `model` untouched so
-    /// incomplete intermediate input isn't clobbered. Whenever `model` changes
-    /// from elsewhere (or once focus leaves), `format` refreshes the displayed
-    /// text. Any previously installed [`on_change`](Self::on_change) handler is
-    /// preserved and invoked after the update attempt.
-    pub fn bind_parsed<M, V, F, P, S>(
-        mut self,
+    /// let draft = shared(Contact::default());
+    /// let name = TextInput::fit(24).bind(&draft, |c| &mut c.name);
+    /// let favorite = Checkbox::fit("&Favorite").bind(&draft, |c| &mut c.favorite);
+    ///
+    /// // A model that is the value itself:
+    /// let volume = shared(50);
+    /// let slider = Slider::fit(0, 100).bind(&volume, |v| v);
+    /// # let _ = (name, favorite, slider);
+    /// ```
+    fn bind<M: 'static>(
+        self,
         model: &Shared<M>,
-        mut format: F,
-        mut parse: P,
-        set: S,
-    ) -> Updating<Self>
-    where
-        M: 'static,
-        V: 'static,
-        F: FnMut(&M) -> String + 'static,
-        P: FnMut(&str) -> Option<V> + 'static,
-        S: FnMut(&mut M, V) + 'static,
-    {
-        let initial = model.with(|m| format(m));
+        field: impl Fn(&mut M) -> &mut Self::Value + 'static,
+    ) -> Updating<Self> {
+        let field = Rc::new(field);
+        let read = field.clone();
+        bind_to(
+            self,
+            model,
+            move |model| model.read_through(|m| read(m).clone()),
+            move |model, value| {
+                let field = field.clone();
+                model.update(move |m| *field(m) = value);
+            },
+        )
+    }
+
+    /// Bind the control to `model` through `get`, which reads the value off
+    /// the model, and `set`, which writes the user's changes back — for a
+    /// field of another type than the control's (an `f32` or `u16` in a
+    /// [`NumberInput`], an enum in a [`Dropdown`]), a value worked out from
+    /// several fields, or text that has to parse before it is kept (`set`
+    /// just leaves the model alone when it doesn't).
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Copy, PartialEq)]
+    /// enum Side { Outside, Inside }
+    /// #[derive(Clone)]
+    /// struct Shadow { side: Side, blur: f32, color: u32 }
+    ///
+    /// let shadow = shared(Shadow { side: Side::Outside, blur: 4.0, color: 0x808080 });
+    /// let side = Dropdown::fit().with_items(["Outside", "Inside"]).bind_with(
+    ///     &shadow,
+    ///     |s| s.side as usize,
+    ///     |s, i| s.side = if i == 0 { Side::Outside } else { Side::Inside },
+    /// );
+    /// let blur = NumberInput::fit(4).bind_with(&shadow, |s| s.blur.into(), |s, v| s.blur = v as f32);
+    /// let hex = TextInput::fit(7).bind_with(
+    ///     &shadow,
+    ///     |s| format!("#{:06x}", s.color),
+    ///     |s, text| {
+    ///         if let Ok(c) = u32::from_str_radix(text.trim_start_matches('#'), 16) {
+    ///             s.color = c;
+    ///         }
+    ///     },
+    /// );
+    /// # let _ = (side, blur, hex);
+    /// ```
+    fn bind_with<M: 'static>(
+        self,
+        model: &Shared<M>,
+        mut get: impl FnMut(&M) -> Self::Value + 'static,
+        set: impl FnMut(&mut M, Self::Value) + 'static,
+    ) -> Updating<Self> {
         let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_change();
-        self.with_text(initial)
-            .on_change(move |w, cx, text| {
-                if let Some(value) = parse(text) {
-                    let set = set.clone();
-                    write_model.update(move |m| (set.borrow_mut())(m, value));
-                }
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, text);
-                }
-            })
-            .update_with(move |input, _| {
-                let target = read_model.with(|m| format(m));
-                if !input.is_focused() && input.text() != target {
-                    input.set_text(&target);
-                }
-            })
+        bind_to(
+            self,
+            model,
+            move |model| model.with(|m| get(m)),
+            move |model, value| {
+                let set = set.clone();
+                model.update(move |m| (set.borrow_mut())(m, value));
+            },
+        )
     }
 }
 
-impl Checkbox {
-    /// Two-way bind this checkbox to a `bool` field inside `model`. Preserves
-    /// any previously installed [`on_toggle`](Self::on_toggle) handler.
-    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
-    where
-        M: 'static,
-        G: FnMut(&M) -> bool + 'static,
-        S: FnMut(&mut M, bool) + 'static,
-    {
-        let initial = model.with(|m| get(m));
-        let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_toggle();
-        self.with_checked(initial)
-            .on_toggle(move |w, cx, checked| {
-                let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, checked));
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, checked);
-                }
-            })
-            .update_with(move |check, _| {
-                let target = read_model.with(|m| get(m));
-                check.set_checked(target);
-            })
+/// Show what `read` reads off `model` in `widget`, now and whenever it
+/// changes while the user isn't busy with the widget, and `write` what the
+/// user changes.
+fn bind_to<W: ValueWidget, M: 'static>(
+    mut widget: W,
+    model: &Shared<M>,
+    mut read: impl FnMut(&Shared<M>) -> W::Value + 'static,
+    mut write: impl FnMut(&Shared<M>, W::Value) + 'static,
+) -> Updating<W> {
+    widget.set_value(read(model));
+    let write_model = model.clone();
+    let read_model = model.clone();
+    widget
+        .on_edit(move |_, _, value| write(&write_model, value.clone()))
+        .update_with(move |widget, _| {
+            let target = read(&read_model);
+            if !widget.is_editing() && widget.value() != target {
+                widget.set_value(target);
+            }
+        })
+}
+
+impl ValueWidget for TextInput {
+    type Value = String;
+
+    fn value(&self) -> String {
+        self.text()
     }
 
-    /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<bool>`.
-    pub fn bind_value(self, model: &Shared<bool>) -> Updating<Self> {
-        self.bind(model, |v| *v, |m, v| *m = v)
+    fn set_value(&mut self, value: String) {
+        self.set_text(&value);
     }
 
-    /// Two-way bind this checkbox to a `bool` field inside `model` using a
-    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
-    /// installed [`on_toggle`](Self::on_toggle) handler.
-    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
-    where
-        M: 'static,
-        P: Fn(&mut M) -> &mut bool + 'static,
-    {
-        let project = Rc::new(project);
-        let initial = model.read_through(|m| *project(m));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let write_proj = project.clone();
-        let mut prev = self.take_on_toggle();
-        self.with_checked(initial)
-            .on_toggle(move |w, cx, checked| {
-                let proj = write_proj.clone();
-                write_model.update(move |m| *proj(m) = checked);
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, checked);
-                }
-            })
-            .update_with(move |check, _| {
-                let target = read_model.read_through(|m| *project(m));
-                check.set_checked(target);
-            })
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &String) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_change();
+        self.on_change(move |w, cx, text| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx, text);
+            }
+            handler(w, cx, &text.to_owned());
+        })
+    }
+
+    fn is_editing(&self) -> bool {
+        self.is_focused()
     }
 }
 
-impl Slider {
-    /// Two-way bind this slider to an `i32` field inside `model`. Skips
-    /// pulling updates from `model` while the thumb is being dragged, and
-    /// preserves any previously installed [`on_change`](Self::on_change)
-    /// handler.
-    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
-    where
-        M: 'static,
-        G: FnMut(&M) -> i32 + 'static,
-        S: FnMut(&mut M, i32) + 'static,
-    {
-        let initial = model.with(|m| get(m));
-        let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_change();
-        self.with_value(initial)
-            .on_change(move |w, cx, value| {
-                let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, value));
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, value);
-                }
-            })
-            .update_with(move |slider, _| {
-                let target = read_model.with(|m| get(m));
-                if !slider.captures_pointer() && slider.value() != target {
-                    slider.set_value(target);
-                }
-            })
+impl ValueWidget for TextEditor {
+    type Value = String;
+
+    fn value(&self) -> String {
+        self.text()
     }
 
-    /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<i32>`.
-    pub fn bind_value(self, model: &Shared<i32>) -> Updating<Self> {
-        self.bind(model, |v| *v, |m, v| *m = v)
+    fn set_value(&mut self, value: String) {
+        self.set_text(&value);
     }
 
-    /// Two-way bind this slider to an `i32` field inside `model` using a
-    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
-    /// installed [`on_change`](Self::on_change) handler.
-    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
-    where
-        M: 'static,
-        P: Fn(&mut M) -> &mut i32 + 'static,
-    {
-        let project = Rc::new(project);
-        let initial = model.read_through(|m| *project(m));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let write_proj = project.clone();
-        let mut prev = self.take_on_change();
-        self.with_value(initial)
-            .on_change(move |w, cx, value| {
-                let proj = write_proj.clone();
-                write_model.update(move |m| *proj(m) = value);
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, value);
-                }
-            })
-            .update_with(move |slider, _| {
-                let target = read_model.read_through(|m| *project(m));
-                if !slider.captures_pointer() && slider.value() != target {
-                    slider.set_value(target);
-                }
-            })
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &String) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_change();
+        self.on_change(move |w, cx| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx);
+            }
+            let text = w.text();
+            handler(w, cx, &text);
+        })
+    }
+
+    fn is_editing(&self) -> bool {
+        self.is_focused()
     }
 }
 
-impl NumberInput {
-    /// Two-way bind this number input to an `f64` field inside `model`. Skips
-    /// pulling updates from `model` while focused so in-progress typing isn't
-    /// overwritten, then syncs once focus leaves. Preserves any previously
-    /// installed [`on_change`](Self::on_change) handler.
-    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
-    where
-        M: 'static,
-        G: FnMut(&M) -> f64 + 'static,
-        S: FnMut(&mut M, f64) + 'static,
-    {
-        let initial = model.with(|m| get(m));
-        let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_change();
-        self.with_value(initial)
-            .on_change(move |w, cx, value| {
-                let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, value));
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, value);
-                }
-            })
-            .update_with(move |input, _| {
-                let target = read_model.with(|m| get(m));
-                if !input.is_focused() && input.value() != target {
-                    input.set_value(target);
-                }
-            })
+impl ValueWidget for Checkbox {
+    type Value = bool;
+
+    fn value(&self) -> bool {
+        self.is_checked()
     }
 
-    /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<f64>`.
-    pub fn bind_value(self, model: &Shared<f64>) -> Updating<Self> {
-        self.bind(model, |v| *v, |m, v| *m = v)
+    fn set_value(&mut self, value: bool) {
+        self.set_checked(value);
     }
 
-    /// Two-way bind this number input to an `f64` field inside `model` using a
-    /// single mutable projector (`|m| &mut m.field`). Preserves any previously
-    /// installed [`on_change`](Self::on_change) handler.
-    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
-    where
-        M: 'static,
-        P: Fn(&mut M) -> &mut f64 + 'static,
-    {
-        let project = Rc::new(project);
-        let initial = model.read_through(|m| *project(m));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let write_proj = project.clone();
-        let mut prev = self.take_on_change();
-        self.with_value(initial)
-            .on_change(move |w, cx, value| {
-                let proj = write_proj.clone();
-                write_model.update(move |m| *proj(m) = value);
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, value);
-                }
-            })
-            .update_with(move |input, _| {
-                let target = read_model.read_through(|m| *project(m));
-                if !input.is_focused() && input.value() != target {
-                    input.set_value(target);
-                }
-            })
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &bool) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_toggle();
+        self.on_toggle(move |w, cx, checked| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx, checked);
+            }
+            handler(w, cx, &checked);
+        })
     }
 }
 
-impl Dropdown {
-    /// Two-way bind this dropdown's selected index to a `usize` field inside
-    /// `model`. Skips pulling updates while the dropdown popup is open, and
-    /// preserves any previously installed [`on_change`](Self::on_change)
-    /// handler.
-    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
-    where
-        M: 'static,
-        G: FnMut(&M) -> usize + 'static,
-        S: FnMut(&mut M, usize) + 'static,
-    {
-        let initial = model.with(|m| get(m));
-        let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_change();
-        self.with_selected(initial)
-            .on_change(move |w, cx, idx| {
-                let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, idx));
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, idx);
-                }
-            })
-            .update_with(move |dd, _| {
-                let target = read_model.with(|m| get(m));
-                if !dd.is_open() && dd.selected_index() != Some(target) {
-                    dd.set_selected(Some(target));
-                }
-            })
+impl ValueWidget for Slider {
+    type Value = i32;
+
+    fn value(&self) -> i32 {
+        Slider::value(self)
     }
 
-    /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<usize>`.
-    pub fn bind_value(self, model: &Shared<usize>) -> Updating<Self> {
-        self.bind(model, |v| *v, |m, v| *m = v)
+    fn set_value(&mut self, value: i32) {
+        Slider::set_value(self, value);
     }
 
-    /// Two-way bind this dropdown's selected index to a `usize` field inside
-    /// `model` using a single mutable projector (`|m| &mut m.field`). Skips
-    /// pulling updates while the dropdown popup is open, and preserves any
-    /// previously installed [`on_change`](Self::on_change) handler.
-    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
-    where
-        M: 'static,
-        P: Fn(&mut M) -> &mut usize + 'static,
-    {
-        let project = Rc::new(project);
-        let initial = model.read_through(|m| *project(m));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let write_proj = project.clone();
-        let mut prev = self.take_on_change();
-        self.with_selected(initial)
-            .on_change(move |w, cx, idx| {
-                let proj = write_proj.clone();
-                write_model.update(move |m| *proj(m) = idx);
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, idx);
-                }
-            })
-            .update_with(move |dd, _| {
-                let target = read_model.read_through(|m| *project(m));
-                if !dd.is_open() && dd.selected_index() != Some(target) {
-                    dd.set_selected(Some(target));
-                }
-            })
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &i32) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_change();
+        self.on_change(move |w, cx, value| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx, value);
+            }
+            handler(w, cx, &value);
+        })
+    }
+
+    fn is_editing(&self) -> bool {
+        self.captures_pointer()
     }
 }
 
-impl ButtonGroup {
-    /// Two-way bind this button group's selected index to a `usize` field
-    /// inside `model`. Preserves any previously installed
-    /// [`on_change`](Self::on_change) handler.
-    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
-    where
-        M: 'static,
-        G: FnMut(&M) -> usize + 'static,
-        S: FnMut(&mut M, usize) + 'static,
-    {
-        let initial = model.with(|m| get(m));
-        let set = Rc::new(RefCell::new(set));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let mut prev = self.take_on_change();
-        self.with_selected(initial)
-            .on_change(move |w, cx, idx| {
-                let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, idx));
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, idx);
-                }
-            })
-            .update_with(move |group, _| {
-                let target = read_model.with(|m| get(m));
-                group.set_selected(Some(target));
-            })
+impl ValueWidget for NumberInput {
+    type Value = f64;
+
+    fn value(&self) -> f64 {
+        NumberInput::value(self)
     }
 
-    /// Shorthand for [`bind`](Self::bind) when `model` is a `Shared<usize>`.
-    pub fn bind_value(self, model: &Shared<usize>) -> Updating<Self> {
-        self.bind(model, |v| *v, |m, v| *m = v)
+    fn set_value(&mut self, value: f64) {
+        NumberInput::set_value(self, value);
     }
 
-    /// Two-way bind this button group's selected index to a `usize` field
-    /// inside `model` using a single mutable projector (`|m| &mut m.field`).
-    /// Preserves any previously installed [`on_change`](Self::on_change) handler.
-    pub fn bind_field<M, P>(mut self, model: &Shared<M>, project: P) -> Updating<Self>
-    where
-        M: 'static,
-        P: Fn(&mut M) -> &mut usize + 'static,
-    {
-        let project = Rc::new(project);
-        let initial = model.read_through(|m| *project(m));
-        let write_model = model.clone();
-        let read_model = model.clone();
-        let write_proj = project.clone();
-        let mut prev = self.take_on_change();
-        self.with_selected(initial)
-            .on_change(move |w, cx, idx| {
-                let proj = write_proj.clone();
-                write_model.update(move |m| *proj(m) = idx);
-                if let Some(prev) = prev.as_mut() {
-                    prev(w, cx, idx);
-                }
-            })
-            .update_with(move |group, _| {
-                let target = read_model.read_through(|m| *project(m));
-                group.set_selected(Some(target));
-            })
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &f64) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_change();
+        self.on_change(move |w, cx, value| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx, value);
+            }
+            handler(w, cx, &value);
+        })
+    }
+
+    fn is_editing(&self) -> bool {
+        self.is_focused()
+    }
+}
+
+impl ValueWidget for Dropdown {
+    /// The index of the choice; the first if none is chosen.
+    type Value = usize;
+
+    fn value(&self) -> usize {
+        self.selected_index().unwrap_or(0)
+    }
+
+    fn set_value(&mut self, value: usize) {
+        self.set_selected(Some(value));
+    }
+
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_change();
+        self.on_change(move |w, cx, index| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx, index);
+            }
+            handler(w, cx, &index);
+        })
+    }
+
+    fn is_editing(&self) -> bool {
+        self.is_open()
+    }
+}
+
+impl ValueWidget for ButtonGroup {
+    /// The index of the chosen button; the first if none is.
+    type Value = usize;
+
+    fn value(&self) -> usize {
+        self.selected().unwrap_or(0)
+    }
+
+    fn set_value(&mut self, value: usize) {
+        self.set_selected(Some(value));
+    }
+
+    fn on_edit(
+        mut self,
+        mut handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static,
+    ) -> Self {
+        let mut before = self.take_on_change();
+        self.on_change(move |w, cx, index| {
+            if let Some(before) = before.as_mut() {
+                before(w, cx, index);
+            }
+            handler(w, cx, &index);
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::event::{Event, Key, Modifiers, MouseButton, NamedKey};
-    use crate::geometry::{Point, Rect};
+    use super::*;
+    use crate::event::{Event, Key, Modifiers, NamedKey};
     use crate::mock::MockBackend;
     use crate::shared::shared;
-    use crate::widget::Widget;
-    use crate::widget_ext::WidgetExt;
-    use crate::widgets::{
-        ButtonGroup, Checkbox, Container, DialogFrame, Dropdown, Form, NumberInput, Slider,
-        TextInput,
-    };
+    use crate::widgets::{Column, Form};
 
-    fn click_rect(backend: &MockBackend, root: &mut dyn Widget, rect: Rect) {
-        let pos = Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2);
-        for event in [
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-            },
-            Event::PointerUp {
-                pos,
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-            },
-        ] {
-            backend.dispatch(root, &event);
-        }
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Draft {
+        name: String,
+        port: u16,
+        tls: bool,
+        notes: String,
     }
 
-    #[test]
-    fn multi_control_color_bindings_stay_in_sync_without_fighting_focus() {
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        struct Rgb {
-            r: u8,
-            g: u8,
-            b: u8,
-        }
-
-        impl Rgb {
-            fn to_hex(self) -> String {
-                format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
-            }
-            fn parse(s: &str) -> Option<Self> {
-                let s = s.trim().strip_prefix('#')?;
-                if s.len() != 6 {
-                    return None;
-                }
-                Some(Self {
-                    r: u8::from_str_radix(&s[0..2], 16).ok()?,
-                    g: u8::from_str_radix(&s[2..4], 16).ok()?,
-                    b: u8::from_str_radix(&s[4..6], 16).ok()?,
-                })
-            }
-        }
-
-        let color = shared(Rgb {
-            r: 16,
-            g: 32,
-            b: 48,
-        });
-        let red_slider = Slider::fit(0, 255)
-            .bind(&color, |c| c.r as i32, |c, v| c.r = v as u8)
-            .shared();
-        let hex = TextInput::fit(9)
-            .bind_parsed(&color, |c| c.to_hex(), Rgb::parse, |c, parsed| *c = parsed)
-            .shared();
-
-        let form = Form::new()
-            .row("&Red:", red_slider.clone())
-            .row("&Hex:", hex.clone());
-
-        let backend = MockBackend::new(360, 220);
-        let mut root = Container::new(360, 220);
-        crate::dialogs::show_dialog(
-            "Color",
-            DialogFrame::submit(form, crate::clone!(color, move |_| Ok(color.get()))),
-        );
-        backend.render(&mut root);
-
-        assert_eq!(red_slider.with(|s| s.widget().value()), 16);
-        assert_eq!(hex.with(|h| h.widget().text()), "#102030");
-
-        // Programmatic model change updates both controls on next tick.
-        color.update(|c| c.r = 255);
-        backend.dispatch(&mut root, &Event::Tick);
-        assert_eq!(red_slider.with(|s| s.widget().value()), 255);
-        assert_eq!(hex.with(|h| h.widget().text()), "#FF2030");
-
-        // Focus hex, move caret to the end, type a partial invalid hex string,
-        // ensure model stays intact and the user's partial text is not clobbered while focused.
-        click_rect(&backend, &mut root, hex.bounds());
+    fn type_char(backend: &MockBackend, root: &mut dyn Widget, ch: char) {
         backend.dispatch(
-            &mut root,
-            &Event::KeyDown {
-                key: Key::Named(NamedKey::End),
-                modifiers: Modifiers::default(),
-            },
-        );
-        backend.dispatch(
-            &mut root,
-            &Event::KeyDown {
-                key: Key::Named(NamedKey::Backspace),
-                modifiers: Modifiers::default(),
-            },
-        );
-        assert_eq!(hex.with(|h| h.widget().text()), "#FF203");
-        assert_eq!(
-            color.get(),
-            Rgb {
-                r: 255,
-                g: 32,
-                b: 48
-            }
-        );
-
-        // Complete valid hex string updates model and syncs the red slider.
-        backend.dispatch(
-            &mut root,
+            root,
             &Event::Char {
-                ch: 'A',
+                ch,
                 modifiers: Modifiers::default(),
             },
         );
-        assert_eq!(
-            color.get(),
-            Rgb {
-                r: 255,
-                g: 32,
-                b: 58
-            }
-        );
-
-        // Replace with #00203A via select-all + typing and verify slider syncs to 0.
-        hex.update(|h| h.widget_mut().select_all());
-        for ch in "#00203A".chars() {
-            backend.dispatch(
-                &mut root,
-                &Event::Char {
-                    ch,
-                    modifiers: Modifiers::default(),
-                },
-            );
-        }
-        assert_eq!(color.get(), Rgb { r: 0, g: 32, b: 58 });
-        assert_eq!(red_slider.with(|s| s.widget().value()), 0);
     }
 
     #[test]
-    fn form_bindings_cover_text_checkbox_number_dropdown_and_button_group() {
-        #[derive(Clone, Debug, PartialEq)]
-        struct Draft {
-            title: String,
-            private: bool,
-            blur: f64,
-            anchor: usize,
-            kind: usize,
-        }
-
+    fn a_bound_field_shows_the_model_and_writes_edits_back() {
         let draft = shared(Draft {
-            title: "Hello".into(),
-            private: false,
-            blur: 4.0,
-            anchor: 1,
-            kind: 0,
+            name: "Ada".into(),
+            port: 443,
+            ..Draft::default()
         });
-
-        let title = TextInput::fit(16)
-            .bind(&draft, |d| d.title.clone(), |d, s| d.title = s)
+        let name = TextInput::fit(12).bind(&draft, |d| &mut d.name).shared();
+        let port = NumberInput::fit(5)
+            .bind_with(&draft, |d| d.port.into(), |d, v| d.port = v as u16)
             .shared();
-        let private = Checkbox::fit("Private")
-            .bind(&draft, |d| d.private, |d, v| d.private = v)
-            .shared();
-        let blur = NumberInput::fit(4)
-            .with_range(0.0, 50.0)
-            .bind(&draft, |d| d.blur, |d, v| d.blur = v)
-            .shared();
-        let anchor = Dropdown::fit()
-            .with_items(["Top", "Center", "Bottom"])
-            .bind(&draft, |d| d.anchor, |d, i| d.anchor = i)
-            .shared();
-        let kind = ButtonGroup::fit_horizontal()
-            .with_buttons(["Outer", "Inner"])
-            .bind(&draft, |d| d.kind, |d, i| d.kind = i)
-            .shared();
-
-        let form = Form::new()
-            .row("&Title:", title.clone())
-            .row_natural("&Blur:", blur.clone())
-            .row_natural("&Anchor:", anchor.clone())
-            .row_natural("&Kind:", kind.clone())
-            .unlabeled(private.clone());
-
-        let result = std::rc::Rc::new(std::cell::RefCell::new(None::<Draft>));
-        let slot = result.clone();
-        let backend = MockBackend::new(420, 280);
-        let mut root = Container::new(420, 280);
-        crate::dialogs::show_dialog(
-            "Edit",
-            DialogFrame::submit(form, crate::clone!(draft, move |_| Ok(draft.get()))),
-        )
-        .on_accept(move |_, d| *slot.borrow_mut() = Some(d));
+        let tls = Checkbox::fit("&TLS").bind(&draft, |d| &mut d.tls).shared();
+        let mut root = Column::new()
+            .add(name.clone())
+            .add(port.clone())
+            .add(tls.clone());
+        let backend = MockBackend::new(300, 200);
         backend.render(&mut root);
 
-        assert_eq!(title.with(|t| t.widget().text()), "Hello");
-        assert!(!private.with(|c| c.widget().is_checked()));
-        assert_eq!(blur.with(|n| n.widget().value()), 4.0);
-        assert_eq!(anchor.with(|d| d.widget().selected_index()), Some(1));
-        assert_eq!(kind.with(|g| g.widget().selected()), Some(0));
+        assert_eq!(name.with(|n| n.widget().text()), "Ada");
+        assert_eq!(port.with(|p| p.widget().value()), 443.0);
+        assert!(!tls.with(|t| t.widget().is_checked()));
 
-        // Toggle checkbox and click second ButtonGroup button ("Inner").
-        click_rect(&backend, &mut root, private.bounds());
-        let g = kind.bounds();
-        click_rect(
-            &backend,
-            &mut root,
-            Rect::new(g.x + g.w * 3 / 4, g.y, 4, g.h),
+        root.focus_first();
+        type_char(&backend, &mut root, '!');
+        assert_eq!(
+            draft.with(|d| d.name.clone()),
+            "Ada!",
+            "typing writes the field"
         );
 
-        // Update draft programmatically and verify controls pull it.
+        // A change from elsewhere shows in the controls the user isn't busy with.
         draft.update(|d| {
-            d.blur = 12.0;
-            d.anchor = 2;
+            d.port = 8080;
+            d.tls = true;
+            d.name = "Grace".into();
         });
         backend.dispatch(&mut root, &Event::Tick);
-        assert_eq!(blur.with(|n| n.widget().value()), 12.0);
-        assert_eq!(anchor.with(|d| d.widget().selected_index()), Some(2));
-
-        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert_eq!(port.with(|p| p.widget().value()), 8080.0);
+        assert!(tls.with(|t| t.widget().is_checked()));
         assert_eq!(
-            *result.borrow(),
-            Some(Draft {
-                title: "Hello".into(),
-                private: true,
-                blur: 12.0,
-                anchor: 2,
-                kind: 1,
-            })
+            name.with(|n| n.widget().text()),
+            "Ada!",
+            "the focused field keeps what the user is typing"
         );
     }
 
     #[test]
-    fn bind_preserves_prior_on_change_and_dropdown_skips_sync_while_open() {
-        let flag = shared(false);
-        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let seen_cb = seen.clone();
-        let flag_cb = flag.clone();
-        let check = Checkbox::fit("Live")
-            .on_toggle(move |_, _, on| seen_cb.borrow_mut().push((on, flag_cb.get())))
-            .bind_value(&flag)
+    fn two_controls_bound_to_one_field_follow_each_other() {
+        let volume = shared(10);
+        let slider = Slider::fit(0, 100).bind(&volume, |v| v).shared();
+        let number = NumberInput::fit(4)
+            .bind_with(&volume, |v| f64::from(*v), |v, n| *v = n as i32)
             .shared();
-
-        let choice = shared(0_usize);
-        let dd = Dropdown::fit()
-            .with_items(["Top", "Center", "Bottom"])
-            .bind_value(&choice)
-            .shared();
-
-        let form = Form::new()
-            .row_natural("&Anchor:", dd.clone())
-            .unlabeled(check.clone());
-
-        let backend = MockBackend::new(360, 220);
-        let mut root = Container::new(360, 220);
-        crate::dialogs::show_dialog("Test", DialogFrame::ok_cancel(form));
+        let mut root = Column::new().add(slider.clone()).add(number.clone());
+        let backend = MockBackend::new(300, 200);
         backend.render(&mut root);
-
-        click_rect(&backend, &mut root, check.bounds());
-        assert_eq!(
-            *seen.borrow(),
-            [(true, true)],
-            "prior on_toggle ran after the bound model updated"
-        );
-
-        // Open the dropdown popup, then mutate the model externally: while open,
-        // the dropdown must not overwrite its selection.
-        click_rect(&backend, &mut root, dd.bounds());
-        assert!(dd.with(|d| d.widget().is_open()));
-        choice.set(2);
-        backend.dispatch(&mut root, &Event::Tick);
-        assert_eq!(
-            dd.with(|d| d.widget().selected_index()),
-            Some(0),
-            "open dropdown kept its current selection"
-        );
-
-        // Closing the popup with Escape lets the next update sync from the model.
+        root.focus_first();
         backend.dispatch(
             &mut root,
             &Event::KeyDown {
-                key: Key::Named(NamedKey::Escape),
+                key: Key::Named(NamedKey::Right),
                 modifiers: Modifiers::default(),
             },
         );
-        assert!(!dd.with(|d| d.widget().is_open()));
-        backend.dispatch(&mut root, &Event::Tick);
-        assert_eq!(dd.with(|d| d.widget().selected_index()), Some(2));
+        assert!(volume.get() > 10, "the slider wrote the model");
+        assert_eq!(number.with(|n| n.widget().value()), f64::from(volume.get()));
+    }
+
+    #[test]
+    fn a_text_editor_binds_like_a_text_input() {
+        let draft = shared(Draft {
+            notes: "one".into(),
+            ..Draft::default()
+        });
+        let notes = TextEditor::new(crate::Rect::sized(200, 80))
+            .bind(&draft, |d| &mut d.notes)
+            .shared();
+        let mut root = Column::new().add(notes.clone());
+        let backend = MockBackend::new(300, 200);
+        backend.render(&mut root);
+        assert_eq!(notes.with(|n| n.widget().text()), "one");
+        root.focus_first();
+        type_char(&backend, &mut root, 'x');
+        assert!(draft.with(|d| d.notes.contains('x')));
+    }
+
+    #[test]
+    fn a_handler_set_before_binding_still_runs() {
+        let draft = shared(Draft::default());
+        let heard = shared(0);
+        let tls = Checkbox::fit("TLS")
+            .on_toggle(crate::clone!(heard, move |_, _, _| heard.update(|n| *n += 1)))
+            .bind(&draft, |d| &mut d.tls);
+        let mut root = Form::new().unlabeled(tls);
+        let backend = MockBackend::new(300, 100);
+        backend.render(&mut root);
+        root.focus_first();
+        backend.dispatch(
+            &mut root,
+            &Event::KeyDown {
+                key: Key::Named(NamedKey::Space),
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert!(draft.with(|d| d.tls));
+        assert_eq!(heard.get(), 1);
     }
 }

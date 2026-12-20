@@ -23,11 +23,6 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - A `Dropdown` opens and closes its list with F4, Alt+Down and Alt+Up too, as
   a Windows combo box does.
 
-- Single-projector two-way bindings (`bind_field(&model, |m| &mut m.field)`) on
-  `TextInput`, `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and
-  `ButtonGroup`, plus `Form::bound(&model)` (`BoundForm<M>`) for concise
-  model-bound forms with `.text`, `.password`, `.check`, `.number`, `.slider`,
-  `.dropdown`, and `.button_group`. (#164)
 - `ActionBus::drive_shared` / `drive_shared_dialog` (sharing `Shared<S>` across
   `Driven` and `DialogFrame` predicates), `DialogFrameBuilder::with_left_submit`
   (for typed left-side outcomes such as Save/Delete enums), and `Button::from`
@@ -47,11 +42,17 @@ While pre-1.0, the minor version is bumped for breaking changes.
   top-aligned labels beside tall controls, and automatic clearing of
   `DialogFrame` inline validation errors when the user edits dialog content.
   (#160)
-- Two-way `Shared<M>` widget bindings: `bind` and `bind_value` on `TextInput`,
-  `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and `ButtonGroup`, plus
-  `TextInput::bind_parsed` for formatted/parsed fields (e.g. hex colors),
-  automatically preserving in-progress focus/drag edits while keeping sibling
-  controls in sync. (#159)
+- Two-way bindings to a `Shared` model through `ValueWidget`, the trait of a
+  control that edits one value: `TextInput` and `TextEditor` (`String`),
+  `Checkbox` (`bool`), `Slider` (`i32`), `NumberInput` (`f64`), and `Dropdown`
+  and `ButtonGroup` (`usize`). `bind(&model, |m| &mut m.field)` binds a field
+  of the control's type — `bind(&value, |v| v)` a model that is the value
+  itself — and `bind_with(&model, get, set)` any other: an `f32` or `u16`, an
+  enum, text that has to parse. A bound control shows the model, writes what
+  the user changes back, and shows the model anew when something else changes
+  it, but not while the user is busy with it (typing, dragging, an open list).
+  An app's own control implements `value`, `set_value`, `on_edit` and
+  `is_editing`, and binds the same way. (#159, #164)
 - Form-ready widget polish: `Checkbox::fit`, `NumberInput::fit`,
   `ButtonGroup::fit` / `fit_horizontal` / `fit_vertical`, `Bevel::horizontal`,
   `TextInput::with_password` / `set_password` / `is_password` (bullet masking

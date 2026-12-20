@@ -510,6 +510,10 @@ impl TextEditor {
         self
     }
 
+    pub(crate) fn take_on_change(&mut self) -> Option<ChangeHandler> {
+        self.on_change.take()
+    }
+
     /// Install (or replace) the change handler after construction. See
     /// [`on_change`](Self::on_change).
     pub fn set_on_change<F>(&mut self, handler: F)
