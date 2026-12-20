@@ -1170,21 +1170,16 @@ impl EventCtx {
     }
 
     /// Open a single-line text prompt titled `title`, with a mnemonic-capable
-    /// `label` (e.g. `"&Name:"`) and pre-selected `initial` text; `on_ok` runs
-    /// with the entered string when accepted.
+    /// `label` (e.g. `"&Name:"`) and pre-selected `initial` text:
+    /// [`on_accept`](PromptHandle::on_accept) hears the text entered.
     ///
     /// ```
     /// # use saudade::*;
-    /// let rename = Button::fit("Rename…").on_click(|_, cx| {
-    ///     cx.show_prompt("Rename Slide", "&Name:", "Untitled", |_, name| {
-    ///         println!("renamed to {name}");
-    ///     })
-    ///     .with_ok_label("Rename")
-    ///     .validate(|s| {
-    ///         (!s.trim().is_empty())
-    ///             .then_some(())
-    ///             .ok_or_else(|| "Name cannot be empty.".into())
-    ///     });
+    /// let rename = Button::fit("&Rename…").on_click(|_, cx| {
+    ///     cx.show_prompt("Rename Slide", "&Name:", "Untitled")
+    ///         .non_empty("The name can't be empty.")
+    ///         .with_ok_label("&Rename")
+    ///         .on_accept(|_, name| println!("renamed to {name}"));
     /// });
     /// ```
     pub fn show_prompt(
@@ -1192,9 +1187,8 @@ impl EventCtx {
         title: impl Into<String>,
         label: impl Into<String>,
         initial: impl Into<String>,
-        on_ok: impl FnMut(&mut EventCtx, String) + 'static,
     ) -> PromptHandle {
-        dialogs::show_prompt(title, label, initial, on_ok)
+        dialogs::show_prompt(title, label, initial)
     }
 
     /// Open a single-line text prompt whose `parse` closure validates and

@@ -21,22 +21,23 @@
 //! anew whenever a handler changes either — keeping the person selected
 //! selected by that key, wherever the filter moves their row.
 //!
+//! The filter field and the name fields are [bound](ValueWidget::bind) to
+//! their model — the prefix, and a draft of the person to create — so the
+//! handlers read plain values rather than widgets.
+//!
 //! The three action buttons enable themselves reactively. Rather than pushing
 //! `set_enabled` into them from every place that could change their state, each
-//! button *pulls* its enabled flag from a predicate over the shared state with
-//! [`update_with`](WidgetExt::update_with), which runs after an event that
-//! changed what it reads, wherever in the tree the event went. The button
-//! repaints itself when that flips it, so the buttons always reflect the
-//! current selection and field contents, though the list and the fields
-//! repaint only themselves. The handlers ask for no repaint either: the list
-//! repaints what filling it anew changed. Delete is enabled exactly when a row
-//! is selected, per the spec; Create and Update additionally require a
-//! non-empty name so the database never grows a blank record. Surname
-//! filtering is case-insensitive.
+//! button is enabled [while a predicate](WidgetExt::enabled_when) over the
+//! shared state says so, asked again after an event that changed what it
+//! reads, wherever in the tree the event went. The handlers ask for no repaint
+//! either: the list repaints what filling it anew changed. Delete is enabled
+//! exactly when a row is selected, per the spec; Create and Update
+//! additionally require a non-empty name so the database never grows a blank
+//! record. Surname filtering is case-insensitive.
 
 use saudade::{
-    Align, App, Button, Column, Label, List, Rect, Row, Shared, TextInput, Widget, WidgetExt,
-    WindowConfig, clone, shared,
+    Align, App, Button, Column, Form, Label, List, Rect, Row, Shared, TextInput, ValueWidget,
+    Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 fn main() {
@@ -53,63 +54,49 @@ pub fn window() -> (WindowConfig, impl Widget) {
         Person::new("Roman", "Tisch"),
     ]);
     let prefix = shared(String::new());
+    let draft = shared(Person::new("", ""));
     // Nothing is selected initially, so Update / Delete start disabled.
     let list = people_list(&people, &prefix).shared();
-    let name = TextInput::fit(12).shared();
-    let surname = TextInput::fit(12).shared();
-
-    // Tprefix filters the list live, as it is typed.
-    let filter = TextInput::fit(20)
-        .on_change(clone!(prefix, move |_, _, text| prefix.set(text.to_string())));
+    let selected = clone!(list, move || list.with(List::selected_key::<usize>));
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
-    let create = Button::fit("Create")
-        .on_click(clone!(people, list, name, surname, move |_, _| {
-            let person = read_person(&name, &surname);
+    let create = Button::fit("&Create")
+        .on_click(clone!(people, list, draft, move |_, _| {
+            let person = draft.with(Person::trimmed);
             people.update(move |p| p.push(person));
             let new = people.with(Vec::len) - 1;
             list.update(move |l| l.set_selected_key(Some(new)));
         }))
-        .update_with(clone!(name, surname, move |b, _| {
-            b.set_enabled(has_input(&name, &surname))
-        }));
+        .enabled_when(clone!(draft, move || draft.with(Person::has_name)));
 
     // BU — replace the selected person in place; the list keeps them selected
     // if their new surname still matches the filter.
-    let update = Button::fit("Update")
-        .on_click(clone!(people, list, name, surname, move |_, _| {
-            if let Some(i) = list.with(List::selected_key::<usize>) {
-                let person = read_person(&name, &surname);
+    let update = Button::fit("&Update")
+        .on_click(clone!(people, draft, selected, move |_, _| {
+            if let Some(i) = selected() {
+                let person = draft.with(Person::trimmed);
                 people.update(move |p| p[i] = person);
             }
         }))
-        .update_with(clone!(list, name, surname, move |b, _| {
-            b.set_enabled(has_selection(&list) && has_input(&name, &surname))
+        .enabled_when(clone!(draft, selected, move || {
+            selected().is_some() && draft.with(Person::has_name)
         }));
 
     // BD — remove the selected person and clear the selection (which disables
     // Update / Delete again until the user picks another row). The people
     // after them move up a place, and with them the keys of their rows.
-    let delete = Button::fit("Delete")
-        .on_click(clone!(people, list, move |_, _| {
-            if let Some(i) = list.with(List::selected_key::<usize>) {
+    let delete = Button::fit("&Delete")
+        .on_click(clone!(people, list, selected, move |_, _| {
+            if let Some(i) = selected() {
                 list.update(|l| l.set_selected(None));
                 people.update(move |p| p.remove(i));
             }
         }))
-        .update_with(clone!(list, move |b, _| b.set_enabled(has_selection(&list))));
+        .enabled_when(clone!(selected, move || selected().is_some()));
 
     // The filter on top; the list with the name fields beside it; the buttons
-    // underneath. The window is as big as that. The names' labels are as wide
-    // as each other, so the fields line up.
-    let field = |text, input| {
-        Row::new()
-            .with_spacing(4)
-            .with_align(Align::Center)
-            .add(Label::new(Rect::sized(60, 16), text))
-            .add(input)
-    };
+    // underneath. The window is as big as that.
     let root = Column::new()
         .with_padding(12)
         .with_spacing(12)
@@ -118,7 +105,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 .with_spacing(2)
                 .with_align(Align::Center)
                 .add(Label::fit("Filter prefix:"))
-                .add(filter),
+                .add(TextInput::fit(20).bind(&prefix, |p| p)),
         )
         .add(
             Row::new()
@@ -126,10 +113,12 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 .with_align(Align::Start)
                 .add(list.clone())
                 .add(
-                    Column::new()
-                        .with_spacing(8)
-                        .add(field("Name:", name.clone()))
-                        .add(field("Surname:", surname.clone())),
+                    Form::new()
+                        .row("&Name:", TextInput::fit(12).bind(&draft, |p| &mut p.name))
+                        .row(
+                            "&Surname:",
+                            TextInput::fit(12).bind(&draft, |p| &mut p.surname),
+                        ),
                 ),
         )
         .add(
@@ -147,6 +136,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
 // ============================================================================
 
 /// One database record. The list shows it as `"Surname, Name"`.
+#[derive(Clone)]
 struct Person {
     name: String,
     surname: String,
@@ -158,6 +148,17 @@ impl Person {
             name: name.into(),
             surname: surname.into(),
         }
+    }
+
+    /// The same person, without the whitespace around the names, so the
+    /// database never stores stray padding.
+    fn trimmed(&self) -> Person {
+        Person::new(self.name.trim(), self.surname.trim())
+    }
+
+    /// `true` once at least one name carries non-whitespace text.
+    fn has_name(&self) -> bool {
+        !self.name.trim().is_empty() || !self.surname.trim().is_empty()
     }
 
     fn display(&self) -> String {
@@ -179,25 +180,6 @@ fn people_list(people: &Shared<Vec<Person>>, prefix: &Shared<String>) -> List {
                 .collect::<Vec<_>>()
         })
     }))
-}
-
-/// Read the two name fields into a fresh [`Person`], trimming surrounding
-/// whitespace so the database never stores stray padding.
-fn read_person(name: &Shared<TextInput>, surname: &Shared<TextInput>) -> Person {
-    Person::new(
-        name.with(TextInput::text).trim(),
-        surname.with(TextInput::text).trim(),
-    )
-}
-
-/// `true` once at least one name field carries non-whitespace text.
-fn has_input(name: &Shared<TextInput>, surname: &Shared<TextInput>) -> bool {
-    !name.with(|n| n.text().trim().is_empty()) || !surname.with(|s| s.text().trim().is_empty())
-}
-
-/// `true` while a list row is selected.
-fn has_selection(list: &Shared<List>) -> bool {
-    list.with(|l| l.selected_index().is_some())
 }
 
 // ============================================================================
@@ -338,16 +320,14 @@ mod tests {
     }
 
     #[test]
-    fn input_predicates_track_field_contents() {
-        let name = TextInput::new(LIST_RECT).shared();
-        let surname = TextInput::new(LIST_RECT).shared();
-        assert!(!has_input(&name, &surname));
-        name.update(|n| n.set_text("   ")); // whitespace-only still counts as empty
-        assert!(!has_input(&name, &surname));
-        surname.update(|s| s.set_text("Tisch"));
-        assert!(has_input(&name, &surname));
-        // read_person trims the surrounding whitespace it stored.
-        assert_eq!(read_person(&name, &surname).display(), "Tisch, ");
+    fn a_draft_needs_a_name_and_is_stored_trimmed() {
+        let mut draft = Person::new("", "");
+        assert!(!draft.has_name());
+        draft.name = "   ".into(); // whitespace-only still counts as empty
+        assert!(!draft.has_name());
+        draft.surname = "Tisch ".into();
+        assert!(draft.has_name());
+        assert_eq!(draft.trimmed().display(), "Tisch, ");
     }
 
     // The window itself, driven through the mock backend with its damage

@@ -22,6 +22,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   window without a handler's context, and `next_frame()` resolves once the
   window is painted again, for a task to let a dialog disappear before work
   that takes a while. `MockBackend` runs the tasks an event or a render wakes.
+  The notepad example asks whether to save the changes before New, Open and
+  Exit this way, and the new preferences example shows a Preferences dialog
+  built from the parts above.
 
 - `&` mnemonics on `Button` and `Checkbox`: `Button::fit("&Delete")` shows
   *Delete* with the **D** underlined, and Alt+D presses it wherever the focus
@@ -81,13 +84,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
   `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,
   plus `push_*` variants for conditional rows), and propagates nested
   `FocusLabel` mnemonics through `Column` / `Row`. (#154)
-- Single-line text prompts: `EventCtx::show_prompt(title, label, initial, on_ok)`
-  / `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
-  `dialogs::` siblings) open a pre-selected text input dialog with a
-  mnemonic-capable `FocusLabel::fit` caption and return a `PromptHandle<T>`
-  supporting `.trimmed()`, `.non_empty(msg)`, `.validate(|s| ...)`,
-  `.on_accept(|cx, val| ...)`, `.with_ok_label(...)`, `.with_cancel_label(...)`,
-  `with_size`, `on_cancel`, `on_close`, and `on_dismiss`. (#153)
+- Single-line text prompts: `EventCtx::show_prompt(title, label, initial)` and
+  `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
+  `dialogs::` siblings) open a pre-selected text field under a `FocusLabel`
+  caption, and return a `PromptHandle<T>` — `String`, or what `parse` makes
+  of the text — with `trimmed`, `non_empty(msg)`, `validate(|s| …)`,
+  `with_ok_label`, `with_cancel_label`, and `on_accept(|cx, value| …)`, which
+  hears the value. A check that fails shows its message in the prompt and
+  keeps it open. (#153)
 - `FocusLabel::fit(text)`: sizes a mnemonic label to its visible text on `fit`.
   (#153)
 - Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
@@ -119,8 +123,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   other events that aren't input reach the root and every dialog; closing the
   window cancels the dialogs top-down. Asking for a dialog on another thread
   than the running app's panics in debug builds. `MockBackend` keeps the same
-  stack over the tree it is handed, lists open dialogs with
-  `MockBackend::dialogs`, and drives them with `click_dialog_button`,
+  stack over the tree it is handed, lists open dialogs — their titles,
+  messages, buttons and windows' rectangles — with `MockBackend::dialogs`,
+  and drives them with `click_dialog_button`,
   `cancel_dialog` and `close_dialog`. The `dialogs`, `notepad`,
   `flight_booker` and `circle_drawer` examples open their dialogs this way.
   (#151)

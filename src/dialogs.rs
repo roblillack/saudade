@@ -885,17 +885,17 @@ pub fn show_dialog<T: 'static>(
 }
 
 /// Open a single-line text prompt titled `title` with a mnemonic-capable
-/// `label` (e.g. `"&Name:"`) and pre-selected `initial` text; `on_ok` runs
-/// with the entered string when accepted. Chain [`PromptHandle::non_empty`],
-/// [`PromptHandle::trimmed`], or [`PromptHandle::validate`] for inline
-/// validation. See [`EventCtx::show_prompt`].
+/// `label` (e.g. `"&Name:"`) and pre-selected `initial` text;
+/// [`on_accept`](PromptHandle::on_accept) hears the text entered. Chain
+/// [`PromptHandle::non_empty`], [`PromptHandle::trimmed`], or
+/// [`PromptHandle::validate`] for inline validation. See
+/// [`EventCtx::show_prompt`].
 pub fn show_prompt(
     title: impl Into<String>,
     label: impl Into<String>,
     initial: impl Into<String>,
-    on_ok: impl FnMut(&mut EventCtx, String) + 'static,
 ) -> PromptHandle {
-    show_prompt_parsed(title, label, initial, |s| Ok(s.to_string())).on_accept(on_ok)
+    show_prompt_parsed(title, label, initial, |s| Ok(s.to_string()))
 }
 
 /// Open a single-line text prompt whose `parse` closure validates and converts

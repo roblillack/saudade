@@ -1,35 +1,35 @@
 //! dialogs — a gallery of saudade's dialog facilities.
 //!
-//! A launcher window with one button per dialog kind:
+//! A launcher window with one button per dialog kind, each opened from its
+//! handler through the [`EventCtx`], in the stack of dialogs the [`App`] keeps
+//! over the window:
 //!
-//! * **Message boxes** — [`EventCtx::show_info`] / [`EventCtx::show_warning`] /
-//!   [`EventCtx::show_error`] / [`EventCtx::show_message`] (a plain, icon-less
-//!   notice). Each opens in the dialog stack the [`App`] keeps over the window.
-//! * **A confirmation box** — [`EventCtx::show_confirm`], whose affirmative
-//!   button runs a handler and whose Cancel / Escape / window-close run
-//!   [`ConfirmHandle::on_cancel`](saudade::ConfirmHandle::on_cancel).
-//! * **A custom dialog** — [`EventCtx::show_modal`] hosting our own body. The
-//!   body is just a [`Container`] of standard widgets (a slider + OK / Cancel),
-//!   so no bespoke widget is needed; it previews a value live in the launcher
-//!   while open, commits on [`ModalHandle::on_accept`](saudade::ModalHandle::on_accept),
-//!   and reverts on [`ModalHandle::on_cancel`](saudade::ModalHandle::on_cancel)
-//!   (Cancel, Escape, or the window's close button).
+//! * **Message boxes** — [`EventCtx::show_info`], [`show_warning`],
+//!   [`show_error`] and [`show_message`] (a plain notice without an icon).
+//! * **A confirmation** — [`EventCtx::show_confirm`]: one action, and Cancel.
+//! * **A choice** — [`EventCtx::show_choice`]: Save, Don't Save or Cancel, the
+//!   one chosen handed to a single handler as a value of the app's own.
+//! * **A prompt** — [`EventCtx::show_prompt`], a line of text checked before
+//!   it is taken.
+//! * **A custom dialog** — a [`DialogFrame`] around a slider bound to the
+//!   value it sets: it previews the value live in the launcher, keeps it on
+//!   OK, and takes it back on Cancel, Escape or the window's close button.
+//! * **A form** — a [`Form`] of controls bound to a draft, which
+//!   [`DialogFrame::submit`] checks and hands back as the dialog's result.
+//! * **A flow of dialogs** — a [task](saudade::tasks) asking one thing after
+//!   another, each answer awaited where it is needed.
+//!
+//! Every button has a mnemonic: Alt with its underlined letter presses it.
+//!
+//! [`show_warning`]: EventCtx::show_warning
+//! [`show_error`]: EventCtx::show_error
+//! [`show_message`]: EventCtx::show_message
 
 use saudade::{
-    Align, App, Button, Column, Container, DialogFrame, DialogFrameBuilder, DialogIcon, Event,
-    EventCtx, Label, Painter, Rect, Redraw, Shared, Slider, Theme, ValueWidget, Widget,
-    WindowConfig, clone, shared,
+    App, Button, Checkbox, Color, Column, DialogFrame, DialogFrameBuilder, DialogIcon, EventCtx,
+    Form, Label, NumberInput, Shared, Slider, TextInput, ValueWidget, Widget, WindowConfig, clone,
+    dialogs, shared, spawn,
 };
-
-const W: i32 = 320;
-const H: i32 = 320;
-/// Standard launcher-button geometry.
-const BTN_X: i32 = 16;
-const BTN_W: i32 = W - 32;
-const BTN_H: i32 = 26;
-
-type SharedStatus = Shared<String>;
-type SharedValue = Shared<i32>;
 
 fn main() {
     let (config, root) = window();
@@ -40,109 +40,136 @@ fn main() {
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
     let (.., root) = build_app();
-    (WindowConfig::new("Dialogs").with_size(W, H), root)
+    (WindowConfig::new("Dialogs"), root)
 }
 
-/// Assemble the launcher plus the shared state behind it. Returns the shared
-/// handles too, so tests can drive and inspect the same tree the mock backend
-/// renders.
-fn build_app() -> (SharedValue, SharedStatus, Column) {
-    let status: SharedStatus = shared("Pick a dialog to open.".to_string());
-    let value: SharedValue = shared(42);
+/// What the choice box offers, besides Cancel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Close {
+    Save,
+    Discard,
+}
 
-    let mut y = 70;
-    let mut next_row = || {
-        let r = Rect::new(BTN_X, y, BTN_W, BTN_H);
-        y += BTN_H + 6;
-        r
-    };
+/// What the form edits: a mail account.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Account {
+    server: String,
+    user: String,
+    port: u16,
+    tls: bool,
+}
 
-    let info =
-        Button::new(next_row(), "Information message").on_click(clone!(status, move |_, cx| {
-            cx.show_info("Information", "Your changes have been saved.");
-            status.set("Showed an information box.".to_string());
-        }));
-    let warning =
-        Button::new(next_row(), "Warning message").on_click(clone!(status, move |_, cx| {
-            cx.show_warning("Warning", "This may overwrite existing data.");
-            status.set("Showed a warning box.".to_string());
-        }));
-    let error = Button::new(next_row(), "Error message").on_click(clone!(status, move |_, cx| {
-        cx.show_error("Error", "The file could not be opened.");
-        status.set("Showed an error box.".to_string());
-    }));
-    let plain = Button::new(next_row(), "Plain message (no icon)").on_click(clone!(
-        status,
-        move |_, cx| {
-            cx.show_message(
-                "Notice",
-                "A plain message with no icon decoration.",
-                DialogIcon::None,
-            );
-            status.set("Showed a plain box.".to_string());
-        }
-    ));
-    let confirm_btn =
-        Button::new(next_row(), "Confirmation\u{2026}").on_click(clone!(status, move |_, cx| {
-            cx.show_confirm(
-                "Delete file?",
-                "This permanently deletes the file. This cannot be undone.",
-                "Delete",
-                clone!(status, move |_| {
-                    status.set("Confirmed — the file was deleted.".to_string());
-                }),
-            )
-            .on_cancel(clone!(status, move |_| {
-                status.set("Cancelled — nothing was deleted.".to_string());
-            }));
-            status.set("Confirm or cancel the deletion\u{2026}".to_string());
-        }));
-    let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click(clone!(
-        value,
-        status,
-        move |_, cx| {
-            open_custom(cx, &value, &status);
-        }
-    ));
+/// The launcher and the state behind it: the value the custom dialog sets,
+/// and the status line. Returned for the tests to drive and inspect.
+fn build_app() -> (Shared<i32>, Shared<String>, Column) {
+    let status = shared("Pick a dialog to open.".to_string());
+    let value = shared(42);
 
-    let buttons = Container::new(W, H)
-        .add(info)
-        .add(warning)
-        .add(error)
-        .add(plain)
-        .add(confirm_btn)
-        .add(custom_btn);
-
-    let launcher = Launcher {
-        value: value.clone(),
-        status: status.clone(),
-        buttons,
-        rect: Rect::new(0, 0, 0, 0),
-        shown: (value.get(), status.get()),
-        redraw: Redraw::polling(),
-    };
-
-    // No dialog overlays needed: `EventCtx::show_*` opens every dialog in the
-    // stack `App` keeps over the window.
-    let root = Column::new().add_fill(launcher);
+    let root = Column::new()
+        .with_padding(16)
+        .with_spacing(6)
+        .add(Label::fit("Dialogs").with_size(16.0))
+        .add(Label::from(clone!(value, move || format!(
+            "Current value: {}",
+            value.get()
+        ))))
+        .add(
+            Button::fit("&Information message").on_click(clone!(status, move |_, cx| {
+                cx.show_info("Information", "Your changes have been saved.");
+                status.set("Showed an information box.".into());
+            })),
+        )
+        .add(
+            Button::fit("&Warning message").on_click(clone!(status, move |_, cx| {
+                cx.show_warning("Warning", "This may overwrite existing data.");
+                status.set("Showed a warning box.".into());
+            })),
+        )
+        .add(
+            Button::fit("&Error message").on_click(clone!(status, move |_, cx| {
+                cx.show_error("Error", "The file could not be opened.");
+                status.set("Showed an error box.".into());
+            })),
+        )
+        .add(
+            Button::fit("&Plain message").on_click(clone!(status, move |_, cx| {
+                cx.show_message(
+                    "Notice",
+                    "A plain message without an icon.",
+                    DialogIcon::None,
+                );
+                status.set("Showed a plain box.".into());
+            })),
+        )
+        .add(
+            Button::fit("&Confirmation…")
+                .on_click(clone!(status, move |_, cx| confirm(cx, &status))),
+        )
+        .add(Button::fit("C&hoice…").on_click(clone!(status, move |_, cx| choose(cx, &status))))
+        .add(Button::fit("P&rompt…").on_click(clone!(status, move |_, cx| rename(cx, &status))))
+        .add(
+            Button::fit("C&ustom dialog…").on_click(clone!(value, status, move |_, cx| {
+                open_custom(cx, &value, &status)
+            })),
+        )
+        .add(Button::fit("&Form…").on_click(clone!(status, move |_, cx| add_account(cx, &status))))
+        .add(Button::fit("F&low of dialogs…").on_click(clone!(status, move |_, _| flow(&status))))
+        .add(Label::from(clone!(status, move || status.get())).with_color(Color::MID_GRAY));
 
     (value, status, root)
 }
 
-fn number_dialog(value: &SharedValue) -> DialogFrameBuilder {
+fn confirm(cx: &mut EventCtx, status: &Shared<String>) {
+    cx.show_confirm(
+        "Delete file?",
+        "This permanently deletes the file. This cannot be undone.",
+        "&Delete",
+        clone!(status, move |_| status
+            .set("Confirmed — the file was deleted.".into())),
+    )
+    .on_cancel(clone!(status, move |_| {
+        status.set("Cancelled — nothing was deleted.".into())
+    }));
+    status.set("Confirm or cancel the deletion…".into());
+}
+
+fn choose(cx: &mut EventCtx, status: &Shared<String>) {
+    cx.show_choice("Close", "Save the changes to “Letter”?")
+        .with_choice(Close::Save, "&Save")
+        .with_choice(Close::Discard, "Do&n't Save")
+        .with_default_button(0)
+        .on_accept(clone!(status, move |_, choice| {
+            status.set(match choice {
+                Close::Save => "Saved the letter.".into(),
+                Close::Discard => "Discarded the changes.".into(),
+            })
+        }))
+        .on_cancel(clone!(status, move |_| status.set("Kept the letter open.".into())));
+}
+
+fn rename(cx: &mut EventCtx, status: &Shared<String>) {
+    cx.show_prompt("Rename", "&New name:", "Letter")
+        .non_empty("Please enter a name.")
+        .with_ok_label("&Rename")
+        .on_accept(clone!(status, move |_, name| {
+            status.set(format!("Renamed to “{name}”."))
+        }));
+}
+
+/// The custom dialog's body: a slider bound to `value`, and a readout of it.
+fn number_dialog(value: &Shared<i32>) -> DialogFrameBuilder {
     let body = Column::new()
         .with_spacing(10)
-        .with_align(Align::Center)
         .add(Label::fit("Drag to set the value (previews live):"))
         .add(Label::from(clone!(value, move || value.get().to_string())).with_size(24.0))
         .add(Slider::fit(0, 100).bind(value, |v| v));
     DialogFrame::ok_cancel(body)
 }
 
-fn open_custom(cx: &mut EventCtx, value: &SharedValue, status: &SharedStatus) {
+fn open_custom(cx: &mut EventCtx, value: &Shared<i32>, status: &Shared<String>) {
     let original = value.get();
     cx.show_dialog("Set value", number_dialog(value))
-        .on_accept(clone!(value, status, move |_, _| {
+        .on_accept(clone!(value, status, move |_, ()| {
             status.set(format!("Kept the value at {}.", value.get()));
         }))
         .on_cancel(clone!(value, status, move |_| {
@@ -151,128 +178,86 @@ fn open_custom(cx: &mut EventCtx, value: &SharedValue, status: &SharedStatus) {
         }));
 }
 
-// ============================================================================
-// Launcher — the main window: a heading, the live value, the launcher buttons,
-// and a status line. A custom widget so the value / status text can be read
-// straight from the shared state at paint time — and repainted, in
-// `on_update`, when the dialogs change it.
-// ============================================================================
-
-struct Launcher {
-    value: SharedValue,
-    status: SharedStatus,
-    buttons: Container,
-    rect: Rect,
-    /// The value and the status as the last `on_update` saw them.
-    shown: (i32, String),
-    /// Polls: `on_update` runs after every event.
-    redraw: Redraw,
+/// A form of controls bound to a draft account, checked and handed back on OK.
+fn account_dialog() -> DialogFrameBuilder<Account> {
+    let draft = shared(Account {
+        port: 993,
+        tls: true,
+        ..Account::default()
+    });
+    let form = Form::new()
+        .row(
+            "&Server:",
+            TextInput::fit(24).bind(&draft, |a| &mut a.server),
+        )
+        .row(
+            "&User name:",
+            TextInput::fit(24).bind(&draft, |a| &mut a.user),
+        )
+        .row_natural(
+            "&Port:",
+            NumberInput::fit(5).with_range(1.0, 65535.0).bind_with(
+                &draft,
+                |a| a.port.into(),
+                |a, port| a.port = port as u16,
+            ),
+        )
+        .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls))
+        .note("The port is usually 993 with TLS, and 143 without.");
+    DialogFrame::submit(form, move |_| {
+        let account = draft.get();
+        if account.server.trim().is_empty() {
+            return Err("Please enter the server's address.".into());
+        }
+        Ok(account)
+    })
+    .with_ok_label("&Add")
 }
 
-impl Launcher {
-    fn value_rect(&self) -> Rect {
-        Rect::new(self.rect.x, self.rect.y + 40, self.rect.w, 20)
-    }
-
-    fn status_rect(&self) -> Rect {
-        Rect::new(self.rect.x, self.rect.bottom() - 26, self.rect.w, 20)
-    }
+fn add_account(cx: &mut EventCtx, status: &Shared<String>) {
+    cx.show_dialog("Add Account", account_dialog())
+        .on_accept(clone!(status, move |_, account: Account| {
+            status.set(format!(
+                "Added {}@{}:{}.",
+                account.user, account.server, account.port
+            ));
+        }));
 }
 
-impl Widget for Launcher {
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.buttons);
-    }
-
-    fn bounds(&self) -> Rect {
-        self.rect
-    }
-
-    fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
-        self.buttons.layout(bounds);
-    }
-
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        painter.text(
-            self.rect.x + 16,
-            self.rect.y + 14,
-            "Dialogs",
-            16.0,
-            theme.text,
-        );
-        painter.text(
-            self.rect.x + 16,
-            self.rect.y + 40,
-            &format!("Current value: {}", self.value.get()),
-            theme.font_size,
-            theme.text,
-        );
-        self.buttons.paint(painter, theme);
-        painter.text(
-            self.rect.x + 16,
-            self.rect.bottom() - 26,
-            &self.status.get(),
-            theme.font_size,
-            theme.disabled_text,
-        );
-    }
-
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.buttons.event(event, ctx);
-    }
-
-    /// The value and the status change in the buttons' and the dialogs'
-    /// handlers: repaint their lines when they did.
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        if self.value.get() != self.shown.0 {
-            self.shown.0 = self.value.get();
-            ctx.request_paint_rect(self.value_rect());
+/// One question after another, each answered before the next is asked: a
+/// task, which awaits each dialog where its answer is needed.
+fn flow(status: &Shared<String>) {
+    spawn(clone!(status, async move {
+        let choice = dialogs::show_choice("Close", "Save the changes to “Letter”?")
+            .with_choice(Close::Save, "&Save")
+            .with_choice(Close::Discard, "Do&n't Save")
+            .with_default_button(0)
+            .await;
+        match choice {
+            None => status.set("Kept the letter open.".into()),
+            Some(Close::Discard) => status.set("Discarded the changes.".into()),
+            Some(Close::Save) => {
+                let name = dialogs::show_prompt("Save As", "&File name:", "Letter")
+                    .non_empty("Please enter a name.")
+                    .await;
+                match name {
+                    Some(name) => {
+                        dialogs::show_info("Saved", format!("The letter is saved as “{name}”."))
+                            .await;
+                        status.set(format!("Saved as “{name}”."));
+                    }
+                    None => status.set("Didn't save after all.".into()),
+                }
+            }
         }
-        if self.status.with(|status| *status != self.shown.1) {
-            self.shown.1 = self.status.get();
-            ctx.request_paint_rect(self.status_rect());
-        }
-    }
-
-    fn focusable(&self) -> bool {
-        self.buttons.focusable()
-    }
-
-    fn focus_first(&mut self) -> bool {
-        self.buttons.focus_first()
-    }
-
-    fn captures_pointer(&self) -> bool {
-        self.buttons.captures_pointer()
-    }
+    }));
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
     use super::*;
-    use saudade::dialogs;
     use saudade::mock::MockBackend;
-    use saudade::{Key, NamedKey};
-
-    fn show_custom(value: &SharedValue, status: &SharedStatus) {
-        let original = value.get();
-        dialogs::show_dialog("Set value", number_dialog(value))
-            .on_accept(clone!(value, status, move |_, _| {
-                status.set(format!("Kept the value at {}.", value.get()));
-            }))
-            .on_cancel(clone!(value, status, move |_| {
-                value.set(original);
-                status.set(format!("Reverted to {original}."));
-            }));
-    }
+    use saudade::{Event, Key, Modifiers, NamedKey};
 
     fn key(named: NamedKey, down: bool) -> Event {
         let key = Key::Named(named);
@@ -284,29 +269,51 @@ mod tests {
         }
     }
 
+    /// Alt with a letter: the launcher's buttons' mnemonics.
+    fn alt(backend: &MockBackend, root: &mut Column, ch: char) {
+        let modifiers = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        let key = Key::Char(ch);
+        backend.dispatch(root, &Event::KeyDown { key, modifiers });
+    }
+
+    fn type_text(backend: &MockBackend, root: &mut Column, text: &str) {
+        for ch in text.chars() {
+            let modifiers = Default::default();
+            backend.dispatch(root, &Event::Char { ch, modifiers });
+        }
+    }
+
+    fn show_custom(value: &Shared<i32>, status: &Shared<String>) {
+        let original = value.get();
+        dialogs::show_dialog("Set value", number_dialog(value))
+            .on_accept(clone!(value, status, move |_, ()| {
+                status.set(format!("Kept the value at {}.", value.get()));
+            }))
+            .on_cancel(clone!(value, status, move |_| {
+                value.set(original);
+                status.set(format!("Reverted to {original}."));
+            }));
+    }
+
     /// Every dialog kind lays out and renders (main pass + popup pass) without
-    /// panicking — including the confirm box, which nothing else exercises.
+    /// panicking.
     #[test]
     fn every_dialog_kind_renders() {
         let (value, status, mut root) = build_app();
-        let backend = MockBackend::new(W, H);
+        let backend = MockBackend::new(320, 480);
         backend.render(&mut root);
 
         dialogs::show_info("Information", "Saved.");
-        backend.render(&mut root);
-        assert!(backend.close_dialog());
-
         dialogs::show_warning("Warning", "Careful.");
-        backend.render(&mut root);
-        assert!(backend.close_dialog());
-
         dialogs::show_error("Error", "Failed.");
-        backend.render(&mut root);
-        assert!(backend.close_dialog());
-
         dialogs::show_message("Notice", "Plain.", DialogIcon::None);
-        backend.render(&mut root);
-        assert!(backend.close_dialog());
+        for _ in 0..4 {
+            backend.render(&mut root);
+            assert!(backend.close_dialog());
+        }
 
         dialogs::show_confirm("Delete?", "Sure?", "Delete", |_| {});
         backend.render(&mut root);
@@ -315,16 +322,19 @@ mod tests {
         show_custom(&value, &status);
         backend.render(&mut root);
         assert!(backend.close_dialog());
+
+        dialogs::show_dialog("Add Account", account_dialog());
+        backend.render(&mut root);
+        assert!(backend.close_dialog());
     }
 
-    /// Escape cancels the custom dialog and reverts the live-previewed value —
-    /// driven through the `ModalHandle::on_cancel` handler by a real Escape.
+    /// Escape cancels the custom dialog and reverts the live-previewed value.
     #[test]
     fn custom_dialog_reverts_on_escape() {
         let (value, status, mut root) = build_app();
-        let backend = MockBackend::new(W, H);
+        let backend = MockBackend::new(320, 480);
         show_custom(&value, &status);
-        backend.render(&mut root); // lays the dialog out
+        backend.render(&mut root);
 
         value.set(80); // stand in for a slider drag
         backend.cancel_dialog(&mut root);
@@ -338,72 +348,56 @@ mod tests {
     #[test]
     fn custom_dialog_keeps_value_on_ok() {
         let (value, status, mut root) = build_app();
-        let backend = MockBackend::new(W, H);
+        let backend = MockBackend::new(320, 480);
         show_custom(&value, &status);
         backend.render(&mut root);
 
         value.set(80);
-        backend.dispatch(&mut root, &key(NamedKey::Enter, true)); // arms OK
-        backend.dispatch(&mut root, &key(NamedKey::Enter, false)); // fires it
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
 
         assert_eq!(value.get(), 80, "OK keeps the previewed value");
         assert!(backend.dialogs().is_empty(), "OK closes the dialog");
         assert_eq!(status.get(), "Kept the value at 80.");
     }
-    /// Runs `poke` on a tick before handing it on, as a handler changing the
-    /// shared state in the middle of an event would.
-    struct Poke<W> {
-        inner: W,
-        poke: Box<dyn FnMut()>,
-    }
 
-    impl<W: Widget> Widget for Poke<W> {
-        fn bounds(&self) -> Rect {
-            self.inner.bounds()
-        }
-        fn layout(&mut self, bounds: Rect) {
-            self.inner.layout(bounds);
-        }
-        fn paint(&mut self, painter: &mut saudade::Painter, theme: &Theme) {
-            self.inner.paint(painter, theme);
-        }
-        fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-            if matches!(event, Event::Tick) {
-                (self.poke)();
-            }
-            self.inner.event(event, ctx);
-        }
-        fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-            f(&mut self.inner);
-        }
-    }
-
-    /// What the dialogs set on the shared value and status, the launcher
-    /// repaints by itself — just those lines, as the damage check confirms.
+    /// The form checks the draft on OK, and hands it back once it is right.
     #[test]
-    fn the_launcher_repaints_the_lines_the_dialogs_change() {
-        let (.., value, status, root) = build_app();
-        let font = include_bytes!("../tests/fonts/DejaVuSans.ttf").to_vec();
-        let backend = MockBackend::new(W, H)
-            .with_sans_font(saudade::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"))
-            .with_damage_check(true);
-        let step = Rc::new(Cell::new(0));
-        let mut root = Poke {
-            inner: root,
-            poke: Box::new(clone!(step, move || match step.get() {
-                1 => status.set("Something else.".to_string()),
-                2 => value.set(7),
-                _ => {}
-            })),
-        };
+    fn the_form_checks_the_account_and_hands_it_back() {
+        let (_, status, mut root) = build_app();
+        let backend = MockBackend::new(320, 480);
         backend.render(&mut root);
+        alt(&backend, &mut root, 'f');
+        assert_eq!(backend.dialogs()[0].title, "Add Account");
 
-        step.set(1);
-        let damage = backend.dispatch(&mut root, &Event::Tick).damage;
-        assert_eq!(damage.rects().len(), 1, "the status line: {damage:?}");
+        // Enter from the empty Server field presses Add.
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(backend.dialogs().len(), 1, "no server: the form stays open");
 
-        step.set(2);
-        let damage = backend.dispatch(&mut root, &Event::Tick).damage;
-        assert_eq!(damage.rects().len(), 1, "the value line: {damage:?}");
+        type_text(&backend, &mut root, "imap.example.com");
+        backend.dispatch(&mut root, &key(NamedKey::Tab, true));
+        type_text(&backend, &mut root, "ada");
+        assert!(backend.click_dialog_button(&mut root, "Add"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(status.get(), "Added ada@imap.example.com:993.");
+    }
+
+    /// The flow asks for a name once Save is chosen, and tells what it did.
+    #[test]
+    fn the_flow_asks_one_thing_after_another() {
+        let (_, status, mut root) = build_app();
+        let backend = MockBackend::new(320, 480);
+        backend.render(&mut root);
+        alt(&backend, &mut root, 'l');
+        assert_eq!(backend.dialogs()[0].title, "Close");
+
+        assert!(backend.click_dialog_button(&mut root, "Save"));
+        assert_eq!(backend.dialogs()[0].title, "Save As");
+        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert_eq!(backend.dialogs()[0].title, "Saved");
+        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(status.get(), "Saved as “Letter”.");
     }
 }

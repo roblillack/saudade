@@ -246,6 +246,9 @@ pub struct ShownDialog {
     /// The title of the dialog it was opened from, which it is over and goes
     /// with — `None` for one of the root's.
     pub opener: Option<String>,
+    /// Where its window is, in the root widget's coordinates: its size is the
+    /// window's, without the frame the window manager puts around it.
+    pub rect: Rect,
 }
 
 pub(crate) type DialogsHandle = Rc<RefCell<Dialogs>>;
@@ -267,6 +270,7 @@ impl Dialogs {
         walk(&self.open, &mut |entry, parent| {
             out.push(ShownDialog {
                 opener: parent.map(|p| p.shown.title.clone()),
+                rect: entry.window.rect(),
                 ..entry.shown.clone()
             });
         });
@@ -405,6 +409,7 @@ impl Dialogs {
                     icon: Some(request.icon()),
                     buttons: request.button_labels(),
                     opener: None,
+                    rect: Rect::sized(0, 0),
                 };
                 let mut dialog = Dialog::new();
                 dialog.layout(over);
@@ -418,6 +423,7 @@ impl Dialogs {
                     icon: None,
                     buttons: Vec::new(),
                     opener: None,
+                    rect: Rect::sized(0, 0),
                 };
                 let mut modal = Modal::new();
                 modal.layout(over);
@@ -432,6 +438,7 @@ impl Dialogs {
                     icon: None,
                     buttons: Vec::new(),
                     opener: None,
+                    rect: Rect::sized(0, 0),
                 };
                 let mut modal = Modal::new();
                 modal.layout(over);
@@ -1735,19 +1742,20 @@ mod tests {
 
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
-        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Old", move |_, text| {
-            *r.borrow_mut() = Some(text);
-        })
-        .with_ok_label("Rename")
-        .validate(|s| {
-            if s.trim().is_empty() {
-                Err("Name cannot be empty.".into())
-            } else {
-                Ok(())
-            }
-        })
-        .on_cancel(move |_| c.set(c.get() + 1))
-        .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Old")
+            .on_accept(move |_, text| {
+                *r.borrow_mut() = Some(text);
+            })
+            .with_ok_label("Rename")
+            .validate(|s| {
+                if s.trim().is_empty() {
+                    Err("Name cannot be empty.".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .on_cancel(move |_| c.set(c.get() + 1))
+            .on_close(move |_, outcome| o.borrow_mut().push(outcome));
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Rename Slide");
 
@@ -1775,10 +1783,11 @@ mod tests {
 
         // Escape cancels without invoking on_ok.
         let (r2, c2) = (renamed.clone(), cancelled.clone());
-        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Intro", move |_, text| {
-            *r2.borrow_mut() = Some(text);
-        })
-        .on_cancel(move |_| c2.set(c2.get() + 1));
+        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Intro")
+            .on_accept(move |_, text| {
+                *r2.borrow_mut() = Some(text);
+            })
+            .on_cancel(move |_| c2.set(c2.get() + 1));
         backend.render(&mut root);
         backend.cancel_dialog(&mut root);
         assert!(backend.dialogs().is_empty());
@@ -1793,10 +1802,11 @@ mod tests {
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
 
-        crate::dialogs::show_prompt("Page Title", "&Title:", "   ", move |_, s| {
-            *t.borrow_mut() = Some(s);
-        })
-        .non_empty("Please give the page a title.");
+        crate::dialogs::show_prompt("Page Title", "&Title:", "   ")
+            .on_accept(move |_, s| {
+                *t.borrow_mut() = Some(s);
+            })
+            .non_empty("Please give the page a title.");
         backend.render(&mut root);
 
         // Whitespace-only is rejected by non_empty.
