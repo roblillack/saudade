@@ -1017,19 +1017,24 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmation_box_can_offer_more_than_one_action() {
+    fn a_choice_box_offers_several_choices_and_hands_on_the_one_chosen() {
+        #[derive(Debug, PartialEq)]
+        enum Close {
+            Save,
+            Discard,
+        }
         let chosen = Rc::new(RefCell::new(Vec::new()));
         let seen = chosen.clone();
         let (backend, mut host, _) = window(move |cx| {
-            let (save, discard) = (seen.clone(), seen.clone());
-            cx.show_confirm("Close", "Save the changes?", "Save", move |_| {
-                save.borrow_mut().push("save")
-            })
-            .with_button("Discard", move |_| discard.borrow_mut().push("discard"));
+            let seen = seen.clone();
+            cx.show_choice("Close", "Save the changes?")
+                .with_choice(Close::Save, "&Save")
+                .with_choice(Close::Discard, "&Discard")
+                .on_accept(move |_, choice| seen.borrow_mut().push(choice));
         });
         click(&backend, &mut host, center(SHOW));
         let shown = host.dialogs.borrow().shown();
-        assert_eq!(shown[0].buttons, ["Save", "Discard", "Cancel"]);
+        assert_eq!(shown[0].buttons, ["&Save", "&Discard", "Cancel"]);
 
         let rect = host
             .dialogs
@@ -1037,7 +1042,7 @@ mod tests {
             .top_button_rect("Discard")
             .unwrap();
         click(&backend, &mut host, center(rect));
-        assert_eq!(*chosen.borrow(), ["discard"]);
+        assert_eq!(*chosen.borrow(), [Close::Discard]);
         assert!(titles(&host).is_empty());
     }
 
@@ -1066,7 +1071,7 @@ mod tests {
         let (backend, mut host, clicks) = window(move |cx| {
             let (d, c) = (d.clone(), c.clone());
             cx.show_modal("Settings", body("Nothing to set."))
-                .on_dismiss(move |_| d.set(d.get() + 1))
+                .on_close(move |_, _| d.set(d.get() + 1))
                 .on_cancel(move |_| c.set(c.get() + 1));
         });
         click(&backend, &mut host, center(SHOW));
@@ -1122,8 +1127,10 @@ mod tests {
             cx.show_modal("Edit", body)
                 .on_accept(move |_, _| a.set(a.get() + 1))
                 .on_cancel(move |_| c.set(c.get() + 1))
-                .on_dismiss(move |_| d.set(d.get() + 1))
-                .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+                .on_close(move |_, outcome| {
+                    d.set(d.get() + 1);
+                    o.borrow_mut().push(outcome);
+                });
         });
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
@@ -1279,7 +1286,7 @@ mod tests {
         let seen = dismissed.clone();
         let (_backend, host, _) = window(|_| {});
         let working = crate::dialogs::show_modal("Working", body("Please wait."))
-            .on_dismiss(move |_| seen.set(seen.get() + 1));
+            .on_close(move |_, _| seen.set(seen.get() + 1));
         host.dialogs.borrow_mut().update(None);
         assert_eq!(titles(&host), ["Working"]);
 
@@ -1436,12 +1443,12 @@ mod tests {
                         let (ic, id) = (ic.clone(), id.clone());
                         cx.show_modal("Inner", body("Child"))
                             .on_cancel(move |_| ic.set(ic.get() + 1))
-                            .on_dismiss(move |_| id.set(id.get() + 1));
+                            .on_close(move |_, _| id.set(id.get() + 1));
                     });
                 let outer = cx
                     .show_modal("Outer", Column::new().with_padding(16).add(more))
                     .on_cancel(move |_| oc.set(oc.get() + 1))
-                    .on_dismiss(move |_| od.set(od.get() + 1));
+                    .on_close(move |_, _| od.set(od.get() + 1));
                 *outer_slot.borrow_mut() = Some(outer.into());
             }))
             .add(
@@ -1621,12 +1628,12 @@ mod tests {
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
 
-        let (save, discard, cancel) = (chosen.clone(), chosen.clone(), cancelled.clone());
-        crate::dialogs::show_confirm("Close", "Save changes?", "Save", move |_| {
-            save.borrow_mut().push("save");
-        })
-        .with_button("Discard", move |_| discard.borrow_mut().push("discard"))
-        .on_cancel(move |_| cancel.set(cancel.get() + 1));
+        let (seen, cancel) = (chosen.clone(), cancelled.clone());
+        crate::dialogs::show_choice("Close", "Save changes?")
+            .with_choice("save", "Save")
+            .with_choice("discard", "Discard")
+            .on_accept(move |_, choice| seen.borrow_mut().push(choice))
+            .on_cancel(move |_| cancel.set(cancel.get() + 1));
         backend.render(&mut root);
         assert!(backend.click_dialog_button(&mut root, "Discard"));
         assert_eq!(*chosen.borrow(), ["discard"]);

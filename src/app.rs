@@ -476,6 +476,7 @@ impl App {
     }
 
     pub fn run(self) {
+        crate::dialogs::mark_ui_thread();
         let mut app = self.bar_in_window().with_dialog_host();
         app.fit_root();
         app.window.size = Some(app.window.size_for(app.root.as_ref()));

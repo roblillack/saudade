@@ -986,8 +986,22 @@ mod tests {
             for _ in 0..2 {
                 let (pos, button) = (row_at(row), crate::MouseButton::Left);
                 let modifiers = Default::default();
-                backend.dispatch(root, &Event::PointerDown { pos, button, modifiers });
-                backend.dispatch(root, &Event::PointerUp { pos, button, modifiers });
+                backend.dispatch(
+                    root,
+                    &Event::PointerDown {
+                        pos,
+                        button,
+                        modifiers,
+                    },
+                );
+                backend.dispatch(
+                    root,
+                    &Event::PointerUp {
+                        pos,
+                        button,
+                        modifiers,
+                    },
+                );
             }
         };
         double_click(&mut root, 1);

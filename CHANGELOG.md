@@ -80,33 +80,37 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `FocusLabel::fit(text)`: sizes a mnemonic label to its visible text on `fit`.
   (#153)
 - Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
-  `show_message`, `show_confirm`, `show_modal(title, body)`,
+  `show_message`, `show_confirm`, `show_choice`, `show_modal(title, body)`,
   `show_dialog(title, frame)`, `show_open` and `show_save` — and the
   `saudade::dialogs` functions of the same names, for code that isn't a
   handler — open a message box, a confirmation, a dialog of the app's own or a
   file dialog in a stack the `App` keeps over the root widget. An app no longer
   needs a `Shared<Dialog>`, `Shared<Modal>` or `Shared<FileDialog>` overlay, or
   a handle on one passed to every widget that opens it. Each hands back a
-  handle with `on_dismiss`, `on_cancel`, `on_close(outcome)`, `with_size`,
-  `is_open` and `close`: `show_confirm` returns a `ConfirmHandle` with
-  `with_button` (more actions before Cancel: Save / Don't Save / Cancel),
-  `with_cancel_label`, `without_cancel`, `with_icon` and `with_default_button`;
-  `show_modal` and `show_dialog` return `ModalHandle<T = ()>` with
-  `on_accept(ctx, value)` delivering the typed result `T` produced by a
-  `DialogFrame<T>`; the other `show_*` functions return `DialogHandle` (which
-  both deref and convert into). `dialogs::any_open`, `dialogs::top_title` and
-  `EventCtx::has_dialog` report whether a dialog is open or queued and the
-  topmost dialog's title. A dialog opened from a dialog is that dialog's own —
-  over it, centered on it, and cancelled when it closes (or closed without
-  running its handlers when the parent is closed via `DialogHandle::close`),
-  as an overlay in its content was; a box asked for while another is on top
-  waits its turn; ticks and other events that aren't input reach the root and
-  every dialog; closing the window cancels the dialogs top-down. `MockBackend`
-  keeps the same stack over the tree it is handed, clears stale queued dialogs
-  in `MockBackend::new`, lists open dialogs with `MockBackend::dialogs`, and
-  drives them with `click_dialog_button`, `cancel_dialog` and `close_dialog`.
-  The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
-  their dialogs this way. (#151)
+  handle with `on_cancel`, `on_close(outcome)`, `with_size`, `is_open` and
+  `close`. `show_choice` asks the user to choose: a `ChoiceHandle<C>` with a
+  button for each `with_choice(value, label)` and Cancel, whose
+  `on_accept(cx, value)` hears the choice — "Save", "Don't Save", "Cancel" in
+  one handler and a `match` — and `with_cancel_label`, `without_cancel`,
+  `with_icon` and `with_default_button`; `show_confirm` is the one-choice box
+  (a `ConfirmHandle`, `ChoiceHandle<()>`). `show_modal` and `show_dialog`
+  return a `ModalHandle<T = ()>` whose `on_accept(cx, value)` hears what a
+  `DialogFrame<T>` produced; the other `show_*` functions return a
+  `DialogHandle`, which the others deref and convert into.
+  `dialogs::any_open`, `dialogs::top_title` and `EventCtx::has_dialog` report
+  whether a dialog is open or queued and the topmost dialog's title. A dialog
+  opened from a dialog is that dialog's own — over it, centered on it, and
+  cancelled when it closes (or closed without running its handlers when the
+  parent is closed via `DialogHandle::close`), as an overlay in its content
+  was; a box asked for while another is on top waits its turn; ticks and
+  other events that aren't input reach the root and every dialog; closing the
+  window cancels the dialogs top-down. Asking for a dialog on another thread
+  than the running app's panics in debug builds. `MockBackend` keeps the same
+  stack over the tree it is handed, lists open dialogs with
+  `MockBackend::dialogs`, and drives them with `click_dialog_button`,
+  `cancel_dialog` and `close_dialog`. The `dialogs`, `notepad`,
+  `flight_booker` and `circle_drawer` examples open their dialogs this way.
+  (#151)
 - `DialogFrame<T = ()>`: dialog content above an error line and a bar of
   buttons. `DialogFrame::ok_cancel(content)` has OK and Cancel (`on_ok`
   checks the content first), `DialogFrame::close(content)` a single Close,

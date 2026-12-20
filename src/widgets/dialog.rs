@@ -139,8 +139,11 @@ pub(crate) struct MessageRequest {
     title: String,
     icon: DialogIcon,
     message: String,
-    /// The buttons of a confirmation box but Cancel, which comes last — each
-    /// label with what it runs. Empty for a message box, which has just OK.
+    /// Whether this is a box to choose in — a confirmation — rather than a
+    /// message box, which has just OK.
+    choice: bool,
+    /// The buttons of a box to choose in but Cancel, which comes last — each
+    /// label with what it runs before the box closes as accepted.
     buttons: Vec<(String, Handler)>,
     /// Label for the trailing cancel button on a confirmation box (`None`
     /// omits it). Defaults to `"Cancel"`.
@@ -149,7 +152,7 @@ pub(crate) struct MessageRequest {
     /// `None` means the trailing cancel button (or button 0 if omitted).
     default_button: Option<usize>,
     size: Option<Size>,
-    on_dismiss: Option<Handler>,
+    on_accept: Option<Handler>,
     on_cancel: Option<Handler>,
     on_close: Option<CloseHandler>,
 }
@@ -165,27 +168,36 @@ impl MessageRequest {
             title: title.into(),
             icon,
             message: message.into(),
+            choice: false,
             buttons: Vec::new(),
             cancel_label: Some(CANCEL_LABEL.to_string()),
             default_button: None,
             size: None,
-            on_dismiss: None,
+            on_accept: None,
             on_cancel: None,
             on_close: None,
         }
     }
 
+    /// A box to choose in, with a warning icon: the buttons
+    /// [`add_button`](Self::add_button) adds, and Cancel.
+    pub(crate) fn choice(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            choice: true,
+            ..Self::message(title, message, DialogIcon::Warning)
+        }
+    }
+
     /// A confirmation box: `affirm`, which runs `on_confirm`, and Cancel.
-    pub(crate) fn confirm(
+    fn confirm(
         title: impl Into<String>,
         message: impl Into<String>,
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) -> Self {
-        Self {
-            buttons: vec![(affirm.into(), Box::new(on_confirm))],
-            ..Self::message(title, message, DialogIcon::Warning)
-        }
+        let mut request = Self::choice(title, message);
+        request.add_button(affirm.into(), Box::new(on_confirm));
+        request
     }
 
     pub(crate) fn title(&self) -> &str {
@@ -202,7 +214,7 @@ impl MessageRequest {
 
     /// The labels of the buttons the box shows, left to right.
     pub(crate) fn button_labels(&self) -> Vec<String> {
-        if self.buttons.is_empty() {
+        if !self.choice {
             return vec!["OK".to_string()];
         }
         let mut labels: Vec<String> = self.buttons.iter().map(|(l, _)| l.clone()).collect();
@@ -212,12 +224,16 @@ impl MessageRequest {
         labels
     }
 
-    /// Another button for a confirmation box, before Cancel. A message box
+    /// Another button for a box to choose in, before Cancel. A message box
     /// keeps just its OK.
     pub(crate) fn add_button(&mut self, label: String, handler: Handler) {
-        if !self.buttons.is_empty() {
+        if self.choice {
             self.buttons.push((label, handler));
         }
+    }
+
+    pub(crate) fn set_on_accept(&mut self, handler: Handler) {
+        self.on_accept = Some(handler);
     }
 
     pub(crate) fn set_icon(&mut self, icon: DialogIcon) {
@@ -234,10 +250,6 @@ impl MessageRequest {
 
     pub(crate) fn set_size(&mut self, size: Size) {
         self.size = Some(size);
-    }
-
-    pub(crate) fn set_on_dismiss(&mut self, handler: Handler) {
-        self.on_dismiss = Some(handler);
     }
 
     pub(crate) fn set_on_cancel(&mut self, handler: Handler) {
@@ -337,18 +349,19 @@ impl Dialog {
             title,
             icon,
             message,
+            choice,
             buttons,
             cancel_label,
             default_button,
             size,
-            on_dismiss,
+            on_accept,
             on_cancel,
             on_close,
         } = request;
         let message = Label::new(Rect::new(0, 0, 0, 0), message);
         let size = size.or(self.size);
         let body: Box<dyn Widget>;
-        let size = if buttons.is_empty() {
+        let size = if !choice {
             let size = size.unwrap_or_else(|| fit(painter, theme, &message, icon, BUTTON_W));
             body = Box::new(MessageBody::new(icon, message));
             size
@@ -385,7 +398,7 @@ impl Dialog {
             }
         });
         let request = ModalRequest {
-            on_dismiss,
+            on_accept,
             on_close,
             ..ModalRequest::new(title, body)
         };

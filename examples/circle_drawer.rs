@@ -323,7 +323,7 @@ fn open_dialog(cx: &mut EventCtx, doc: &SharedDoc, adjust: &SharedAdjust, target
         .add(ok);
 
     cx.show_modal("Adjust diameter", body)
-        .on_dismiss(clone!(doc, adjust, move |_| {
+        .on_close(clone!(doc, adjust, move |_, _| {
             if let Some(a) = adjust.get() {
                 adjust.set(None);
                 let current = doc.with(|d| d.circles().get(a.target).map(|c| c.d));

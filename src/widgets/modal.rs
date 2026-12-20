@@ -198,21 +198,17 @@ impl Modal {
         self.redraw.request_full();
     }
 
-    /// Open the dialog `request` describes, with its dismiss handler, if it
-    /// has one, in place of this one's.
+    /// Open the dialog `request` describes, with its handlers, where it has
+    /// them, in place of this one's.
     pub(crate) fn open_request(&mut self, request: ModalRequest) {
         let ModalRequest {
             title,
             content,
             size,
-            on_dismiss,
             on_accept,
             on_cancel,
             on_close,
         } = request;
-        if let Some(handler) = on_dismiss {
-            self.on_dismiss = Some(handler);
-        }
         if let Some(handler) = on_accept {
             self.on_accept = Some(handler);
         }
@@ -485,7 +481,6 @@ pub(crate) struct ModalRequest {
     pub(crate) title: String,
     pub(crate) content: Box<dyn Widget>,
     pub(crate) size: Option<Size>,
-    pub(crate) on_dismiss: Option<DismissHandler>,
     pub(crate) on_accept: Option<DismissHandler>,
     pub(crate) on_cancel: Option<DismissHandler>,
     pub(crate) on_close: Option<CloseHandler>,
@@ -497,7 +492,6 @@ impl ModalRequest {
             title,
             content,
             size: None,
-            on_dismiss: None,
             on_accept: None,
             on_cancel: None,
             on_close: None,

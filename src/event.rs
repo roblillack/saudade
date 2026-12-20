@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
-use crate::dialogs::{self, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle};
+use crate::dialogs::{
+    self, ChoiceHandle, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle,
+};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
@@ -1044,8 +1046,8 @@ impl EventCtx {
     ///
     /// Cancel, Enter, Escape and the close button close the box without
     /// running `on_confirm`, and run [`ConfirmHandle::on_cancel`] instead.
-    /// [`ConfirmHandle::with_button`] adds more actions before Cancel — "Save",
-    /// "Don't Save", "Cancel".
+    /// For more than one action — "Save", "Don't Save", "Cancel" — see
+    /// [`show_choice`](Self::show_choice).
     pub fn show_confirm(
         &mut self,
         title: impl Into<String>,
@@ -1054,6 +1056,42 @@ impl EventCtx {
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) -> ConfirmHandle {
         dialogs::show_confirm(title, message, affirm, on_confirm)
+    }
+
+    /// Ask the user to choose: a box with `message`, a warning icon, a button
+    /// for each [`with_choice`](ChoiceHandle::with_choice), and Cancel.
+    /// [`on_accept`](ChoiceHandle::on_accept) hears which was chosen — one
+    /// handler and a `match`, however many choices there are:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Copy)]
+    /// enum Close { Save, Discard }
+    ///
+    /// let close = Button::fit("&Close").on_click(|_, cx| {
+    ///     cx.show_choice("Close", "Save the changes to “Notes”?")
+    ///         .with_choice(Close::Save, "&Save")
+    ///         .with_choice(Close::Discard, "Do&n't Save")
+    ///         .with_default_button(0)
+    ///         .on_accept(|cx, choice| {
+    ///             match choice {
+    ///                 Close::Save => cx.show_info("Saved", "The notes are saved."),
+    ///                 Close::Discard => cx.show_info("Discarded", "The changes are gone."),
+    ///             };
+    ///         })
+    ///         .on_cancel(|_| { /* keep editing */ });
+    /// });
+    /// ```
+    ///
+    /// Cancel is the default button unless
+    /// [`with_default_button`](ChoiceHandle::with_default_button) makes
+    /// another one so.
+    pub fn show_choice<C: 'static>(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> ChoiceHandle<C> {
+        dialogs::show_choice(title, message)
     }
 
     /// Open a dialog of the app's own: `content` in a window titled `title`,
@@ -1071,7 +1109,7 @@ impl EventCtx {
     ///         .on_click(|_, cx| cx.request_dismiss());
     ///     let body = Column::new().with_padding(16).with_spacing(12).add(slider).add(ok);
     ///     cx.show_modal("Adjust Diameter", body)
-    ///         .on_dismiss(|_| { /* the diameter is final: one undo step */ });
+    ///         .on_close(|_, _| { /* the diameter is final: one undo step */ });
     /// }));
     /// ```
     ///
@@ -1080,7 +1118,7 @@ impl EventCtx {
     /// `content` closes it with [`Self::request_dismiss`], from an OK or
     /// Close button; Escape and the window's close button cancel it, after
     /// the content's [`on_cancel`](Widget::on_cancel) has had the chance to
-    /// take back what it changed. [`DialogHandle::on_dismiss`] runs however it
+    /// take back what it changed. [`DialogHandle::on_close`] runs however it
     /// closed, [`DialogHandle::on_cancel`] when it was cancelled.
     ///
     /// A dialog opened from a dialog — its content's handler asked for it —
@@ -1092,7 +1130,7 @@ impl EventCtx {
     /// through the [`Shared`](crate::Shared) values its handlers captured.
     /// The widget that opened it doesn't see the event that closes it — the
     /// dialog takes it — so a widget showing what the dialog changed learns of
-    /// it in [`on_dismiss`](DialogHandle::on_dismiss), or pulls it with
+    /// it in [`on_close`](DialogHandle::on_close), or pulls it with
     /// [`update_with`](crate::WidgetExt::update_with), which runs after
     /// whichever event changed it.
     pub fn show_modal(
