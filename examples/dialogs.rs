@@ -139,7 +139,7 @@ fn build_app() -> (SharedValue, SharedStatus, Column) {
 fn open_custom(cx: &mut EventCtx, value: &SharedValue, status: &SharedStatus) {
     let original = value.get();
     cx.show_modal("Set value", NumberDialog::new(value.clone()))
-        .on_accept(clone!(value, status, move |_| {
+        .on_accept(clone!(value, status, move |_, _| {
             status.set(format!("Kept the value at {}.", value.get()));
         }))
         .on_cancel(clone!(value, status, move |_| {
@@ -386,7 +386,7 @@ mod tests {
     fn show_custom(value: &SharedValue, status: &SharedStatus) {
         let original = value.get();
         dialogs::show_modal("Set value", NumberDialog::new(value.clone()))
-            .on_accept(clone!(value, status, move |_| {
+            .on_accept(clone!(value, status, move |_, _| {
                 status.set(format!("Kept the value at {}.", value.get()));
             }))
             .on_cancel(clone!(value, status, move |_| {

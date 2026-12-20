@@ -1044,7 +1044,7 @@ mod tests {
                 )
                 .add(Button::fit("Cancel").on_click(|_, cx| cx.request_cancel()));
             cx.show_modal("Edit", body)
-                .on_accept(move |_| a.set(a.get() + 1))
+                .on_accept(move |_, _| a.set(a.get() + 1))
                 .on_cancel(move |_| c.set(c.get() + 1))
                 .on_dismiss(move |_| d.set(d.get() + 1))
                 .on_close(move |_, outcome| o.borrow_mut().push(outcome));

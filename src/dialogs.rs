@@ -54,7 +54,7 @@ use std::rc::Rc;
 use crate::event::{CloseOutcome, EventCtx};
 use crate::geometry::Size;
 use crate::widget::Widget;
-use crate::widgets::{DialogIcon, FileDialog, MessageRequest, ModalRequest};
+use crate::widgets::{DialogFrame, DialogIcon, FileDialog, MessageRequest, ModalRequest};
 
 thread_local! {
     /// What has been asked for and not yet taken by a stack: see
@@ -399,33 +399,75 @@ impl From<ConfirmHandle> for DialogHandle {
     }
 }
 
-/// Handle returned by [`show_modal`] and [`EventCtx::show_modal`].
+/// Handle returned by [`show_modal`], [`show_dialog`], [`EventCtx::show_modal`],
+/// and [`EventCtx::show_dialog`].
 ///
 /// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
 /// [`close`](DialogHandle::close), and adds [`on_accept`](Self::on_accept) so
-/// accept handlers are only offered on modal dialogs.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ModalHandle(DialogHandle);
+/// accept handlers (with their typed result `T`, defaulting to `()`) are only
+/// offered on modal dialogs.
+pub struct ModalHandle<T = ()> {
+    handle: DialogHandle,
+    result: Rc<RefCell<Option<T>>>,
+}
 
-impl ModalHandle {
+impl<T> Clone for ModalHandle<T> {
+    fn clone(&self) -> Self {
+        Self {
+            handle: self.handle.clone(),
+            result: self.result.clone(),
+        }
+    }
+}
+
+impl<T> PartialEq for ModalHandle<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.handle == other.handle
+    }
+}
+
+impl<T> Eq for ModalHandle<T> {}
+
+impl<T> fmt::Debug for ModalHandle<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ModalHandle").field(&self.handle).finish()
+    }
+}
+
+impl<T: 'static> ModalHandle<T> {
     /// See [`DialogHandle::with_size`].
     pub fn with_size(self, width: i32, height: i32) -> Self {
-        Self(self.0.with_size(width, height))
+        Self {
+            handle: self.handle.with_size(width, height),
+            result: self.result,
+        }
     }
 
-    /// Run `handler` when the modal is accepted via
+    /// Run `handler` with the accepted value `T` when the modal is accepted via
     /// [`EventCtx::request_accept`], before [`on_dismiss`](Self::on_dismiss).
-    pub fn on_accept(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self(self.0.configure(|request| {
+    pub fn on_accept(self, mut handler: impl FnMut(&mut EventCtx, T) + 'static) -> Self {
+        let result = self.result.clone();
+        let handle = self.handle.configure(|request| {
             if let Request::Modal(m) = request {
-                m.on_accept = Some(Box::new(handler));
+                m.on_accept = Some(Box::new(move |ctx| {
+                    if let Some(value) = result.borrow_mut().take() {
+                        handler(ctx, value);
+                    }
+                }));
             }
-        }))
+        });
+        Self {
+            handle,
+            result: self.result,
+        }
     }
 
     /// See [`DialogHandle::on_cancel`].
     pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self(self.0.on_cancel(handler))
+        Self {
+            handle: self.handle.on_cancel(handler),
+            result: self.result,
+        }
     }
 
     /// See [`DialogHandle::on_close`].
@@ -433,26 +475,32 @@ impl ModalHandle {
         self,
         handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
     ) -> Self {
-        Self(self.0.on_close(handler))
+        Self {
+            handle: self.handle.on_close(handler),
+            result: self.result,
+        }
     }
 
     /// See [`DialogHandle::on_dismiss`].
     pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self(self.0.on_dismiss(handler))
+        Self {
+            handle: self.handle.on_dismiss(handler),
+            result: self.result,
+        }
     }
 }
 
-impl Deref for ModalHandle {
+impl<T> Deref for ModalHandle<T> {
     type Target = DialogHandle;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.handle
     }
 }
 
-impl From<ModalHandle> for DialogHandle {
-    fn from(handle: ModalHandle) -> Self {
-        handle.0
+impl<T> From<ModalHandle<T>> for DialogHandle {
+    fn from(handle: ModalHandle<T>) -> Self {
+        handle.handle
     }
 }
 
@@ -550,7 +598,24 @@ pub fn show_confirm(
 /// [`EventCtx::show_modal`].
 pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> ModalHandle {
     let request = ModalRequest::new(title.into(), Box::new(content));
-    ModalHandle(DialogHandle::queue(Request::Modal(request)))
+    ModalHandle {
+        handle: DialogHandle::queue(Request::Modal(request)),
+        result: Rc::new(RefCell::new(Some(()))),
+    }
+}
+
+/// Open a [`DialogFrame`] in a modal window titled `title`, returning a
+/// [`ModalHandle<T>`] whose [`on_accept`](ModalHandle::on_accept) receives the
+/// typed value `T` produced by [`DialogFrame::submit`] /
+/// [`DialogFrameBuilder::on_submit`](crate::DialogFrameBuilder::on_submit).
+/// See [`EventCtx::show_dialog`].
+pub fn show_dialog<T: 'static>(title: impl Into<String>, frame: DialogFrame<T>) -> ModalHandle<T> {
+    let result = frame.result_slot();
+    let request = ModalRequest::new(title.into(), Box::new(frame));
+    ModalHandle {
+        handle: DialogHandle::queue(Request::Modal(request)),
+        result,
+    }
 }
 
 /// Ask for a file to open, in a file dialog with `dialog`'s filters and

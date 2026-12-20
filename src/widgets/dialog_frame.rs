@@ -1,6 +1,9 @@
 //! Standard dialog frame with content, optional validation error line, and
 //! an aligned button bar (OK / Cancel, Close, or custom left/right buttons).
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::decorator::Decorator;
 use crate::event::EventCtx;
 use crate::geometry::{Color, Rect};
@@ -15,39 +18,56 @@ const DEFAULT_PADDING: i32 = 14;
 const DEFAULT_SPACING: i32 = 8;
 const ERROR_COLOR: Color = Color::rgb(192, 0, 0);
 
-type ValidateHandler = Box<dyn FnMut(&mut EventCtx) -> Result<(), String>>;
+type SubmitHandler<T> = Box<dyn FnMut(&mut EventCtx) -> Result<T, String>>;
 type ClickAction = Box<dyn FnMut(&mut EventCtx)>;
+
+enum Submit<T> {
+    /// No validation closure; only constructible for `T = ()`.
+    Default(fn() -> T),
+    /// Validation + value-producing closure; reserves the inline error line.
+    Custom(SubmitHandler<T>),
+}
 
 /// A standard modal body: caller-provided content stacked above an optional
 /// inline validation error line and a bottom button bar.
+///
+/// The type parameter `T` is the value produced on accept (defaulting to `()`).
+/// Use [`DialogFrame::submit`] or [`DialogFrameBuilder::on_submit`] together
+/// with [`EventCtx::show_dialog`] to validate input once and deliver the parsed
+/// `T` straight to [`ModalHandle::on_accept`](crate::ModalHandle::on_accept):
 ///
 /// ```
 /// # use saudade::*;
 /// let name = TextInput::new(Rect::sized(180, 22)).shared();
 /// let name_check = name.clone();
-/// let body = DialogFrame::on_ok(
+/// let frame = DialogFrame::submit(
 ///     Column::new()
 ///         .with_spacing(6)
 ///         .add(Label::fit("Name:"))
 ///         .add(name),
 ///     move |_| {
-///         if name_check.with(TextInput::text).trim().is_empty() {
+///         let s = name_check.with(TextInput::text).trim().to_string();
+///         if s.is_empty() {
 ///             Err("Please enter a name.".into())
 ///         } else {
-///             Ok(())
+///             Ok(s)
 ///         }
 ///     },
 /// );
+/// dialogs::show_dialog("Rename", frame).on_accept(|_, new_name| {
+///     let _ = new_name;
+/// });
 /// ```
-pub struct DialogFrame {
+pub struct DialogFrame<T = ()> {
     inner: Column,
     bar: Shared<Row>,
     right_buttons: Option<(Shared<Button>, Shared<Button>)>,
     error: Shared<Label>,
     error_mounted: bool,
+    result: Rc<RefCell<Option<T>>>,
 }
 
-impl DialogFrame {
+impl DialogFrame<()> {
     /// Wrap `content` with a right-aligned OK (default) / Cancel button bar.
     ///
     /// Clicking OK validates via [`on_ok`](Self::on_ok) (if set) and calls
@@ -72,7 +92,7 @@ impl DialogFrame {
     }
 
     /// Start configuring a [`DialogFrame`] around `content`.
-    pub fn builder(content: impl Widget + 'static) -> DialogFrameBuilder {
+    pub fn builder(content: impl Widget + 'static) -> DialogFrameBuilder<()> {
         DialogFrameBuilder {
             content: Box::new(content),
             ok_label: "OK".to_string(),
@@ -80,7 +100,7 @@ impl DialogFrame {
             dismiss_on_ok: false,
             padding: DEFAULT_PADDING,
             spacing: DEFAULT_SPACING,
-            on_ok: None,
+            submit: Submit::Default(|| ()),
             left_buttons: Vec::new(),
         }
     }
@@ -96,6 +116,21 @@ impl DialogFrame {
         Self::builder(content).on_ok(validate).build()
     }
 
+    /// Wrap `content` with an OK (default) / Cancel button bar and a typed
+    /// submit hook on OK. Clicking OK runs `submit`; `Ok(value)` accepts, closes
+    /// the dialog, and delivers `value` to
+    /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) when shown
+    /// with [`EventCtx::show_dialog`] / [`dialogs::show_dialog`](crate::dialogs::show_dialog).
+    /// `Err(msg)` displays `msg` inline and keeps the dialog open.
+    pub fn submit<T: 'static>(
+        content: impl Widget + 'static,
+        submit: impl FnMut(&mut EventCtx) -> Result<T, String> + 'static,
+    ) -> DialogFrame<T> {
+        Self::builder(content).on_submit(submit).build()
+    }
+}
+
+impl<T> DialogFrame<T> {
     /// Show or clear the inline error message directly.
     pub fn set_error(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
@@ -116,9 +151,13 @@ impl DialogFrame {
     pub fn clear_error(&mut self) {
         self.set_error("");
     }
+
+    pub(crate) fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        self.result.clone()
+    }
 }
 
-impl Decorator for DialogFrame {
+impl<T: 'static> Decorator for DialogFrame<T> {
     type Inner = Column;
 
     fn inner(&self) -> &Column {
@@ -144,21 +183,33 @@ impl Decorator for DialogFrame {
     }
 }
 
-/// Builder for [`DialogFrame`], allowing custom button labels, an optional
-/// left-side action button (such as `"Delete"`), and an [`on_ok`](Self::on_ok)
-/// validation hook.
-pub struct DialogFrameBuilder {
+/// Builder for [`DialogFrame`], allowing custom button labels, optional
+/// left-side buttons, and an [`on_ok`](Self::on_ok) /
+/// [`on_submit`](Self::on_submit) validation hook.
+pub struct DialogFrameBuilder<T = ()> {
     content: Box<dyn Widget>,
     ok_label: String,
     cancel_label: Option<String>,
     dismiss_on_ok: bool,
     padding: i32,
     spacing: i32,
-    on_ok: Option<ValidateHandler>,
+    submit: Submit<T>,
     left_buttons: Vec<(String, ClickAction)>,
 }
 
-impl DialogFrameBuilder {
+impl DialogFrameBuilder<()> {
+    /// Run `validate` when the primary button is clicked. On `Ok(())`, the
+    /// dialog requests accept ([`EventCtx::request_accept`]); on `Err(msg)`,
+    /// `msg` is shown in the inline error line and the dialog stays open.
+    pub fn on_ok(
+        self,
+        validate: impl FnMut(&mut EventCtx) -> Result<(), String> + 'static,
+    ) -> Self {
+        self.on_submit(validate)
+    }
+}
+
+impl<T: 'static> DialogFrameBuilder<T> {
     /// Set the primary (default) button's label.
     pub fn with_ok_label(mut self, label: impl Into<String>) -> Self {
         self.ok_label = label.into();
@@ -200,23 +251,35 @@ impl DialogFrameBuilder {
         self
     }
 
-    /// Run `validate` when the primary button is clicked. On `Ok(())`, the
-    /// dialog requests accept ([`EventCtx::request_accept`]); on `Err(msg)`,
-    /// `msg` is shown in the inline error line and the dialog stays open.
-    pub fn on_ok(
-        mut self,
-        validate: impl FnMut(&mut EventCtx) -> Result<(), String> + 'static,
-    ) -> Self {
-        self.on_ok = Some(Box::new(validate));
-        self
+    /// Validate and produce a typed value `U` when the primary button is
+    /// clicked. On `Ok(value)`, `value` is passed to
+    /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) when shown
+    /// with [`EventCtx::show_dialog`] / [`dialogs::show_dialog`](crate::dialogs::show_dialog)
+    /// and the dialog accepts; on `Err(msg)`, `msg` is shown in the inline
+    /// error line and the dialog stays open.
+    pub fn on_submit<U: 'static>(
+        self,
+        submit: impl FnMut(&mut EventCtx) -> Result<U, String> + 'static,
+    ) -> DialogFrameBuilder<U> {
+        DialogFrameBuilder {
+            content: self.content,
+            ok_label: self.ok_label,
+            cancel_label: self.cancel_label,
+            dismiss_on_ok: self.dismiss_on_ok,
+            padding: self.padding,
+            spacing: self.spacing,
+            submit: Submit::Custom(Box::new(submit)),
+            left_buttons: self.left_buttons,
+        }
     }
 
     /// Finish building the [`DialogFrame`].
-    pub fn build(self) -> DialogFrame {
+    pub fn build(self) -> DialogFrame<T> {
         let error = Label::new(Rect::sized(0, 18), "")
             .with_color(ERROR_COLOR)
             .shared();
-        let has_validate = self.on_ok.is_some();
+        let has_validate = matches!(self.submit, Submit::Custom(_));
+        let result: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
 
         let mut bar = Row::new()
             .with_spacing(self.spacing)
@@ -227,7 +290,8 @@ impl DialogFrameBuilder {
         bar.push_fill(Container::new(0, 0));
 
         let ok_err = error.clone();
-        let mut validate = self.on_ok;
+        let ok_result = result.clone();
+        let mut submit = self.submit;
         let dismiss_on_ok = self.dismiss_on_ok;
         let ok = Button::fit(self.ok_label)
             .with_default(true)
@@ -239,18 +303,21 @@ impl DialogFrameBuilder {
                         cx.request_accept();
                     }
                 };
-                if let Some(f) = validate.as_mut() {
-                    match f(cx) {
-                        Ok(()) => {
+                match &mut submit {
+                    Submit::Default(make) => {
+                        *ok_result.borrow_mut() = Some(make());
+                        close(cx);
+                    }
+                    Submit::Custom(f) => match f(cx) {
+                        Ok(value) => {
                             ok_err.update(|l| l.set_text(""));
+                            *ok_result.borrow_mut() = Some(value);
                             close(cx);
                         }
                         Err(msg) => {
                             ok_err.update(move |l| l.set_text(msg));
                         }
-                    }
-                } else {
-                    close(cx);
+                    },
                 }
             })
             .shared();
@@ -280,6 +347,7 @@ impl DialogFrameBuilder {
             right_buttons,
             error,
             error_mounted: has_validate,
+            result,
         }
     }
 }
@@ -405,5 +473,77 @@ mod tests {
 
         assert_eq!(ok.bounds().w, cancel.bounds().w);
         assert!(ok.bounds().w > 72, "widened to fit longer label");
+    }
+
+    #[test]
+    fn show_dialog_delivers_typed_result_on_accept_and_skips_on_cancel() {
+        // Non-Clone, non-Debug, non-PartialEq payload proves ModalHandle<T>
+        // imposes no unnecessary bounds on T.
+        struct Picked(String);
+
+        let input = TextInput::new(Rect::sized(180, 22)).shared();
+        let input_check = input.clone();
+        let frame = DialogFrame::submit(
+            Column::new()
+                .with_spacing(6)
+                .add(Label::fit("Name:"))
+                .add(input.clone()),
+            move |_| {
+                let s = input_check.with(TextInput::text).trim().to_string();
+                if s.is_empty() {
+                    Err("Required.".into())
+                } else {
+                    Ok(Picked(s))
+                }
+            },
+        );
+
+        let received = Rc::new(RefCell::new(None));
+        let slot = received.clone();
+        let backend = MockBackend::new(320, 200);
+        let mut root = Container::new(320, 200);
+        crate::dialogs::show_dialog("Rename", frame)
+            .with_size(300, 160)
+            .on_accept(move |_, picked| *slot.borrow_mut() = Some(picked.0));
+        backend.render(&mut root);
+
+        // Empty input vetoes close and does not invoke on_accept.
+        press_enter(&backend, &mut root);
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(received.borrow().is_none());
+
+        // Valid input delivers the typed value and closes.
+        input.update(|t| t.set_text("  Bob  "));
+        press_enter(&backend, &mut root);
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(received.borrow().as_deref(), Some("Bob"));
+
+        // Cancelling a typed dialog never invokes on_accept.
+        let accepted = Rc::new(std::cell::Cell::new(false));
+        let cancelled = Rc::new(std::cell::Cell::new(false));
+        let (a, c) = (accepted.clone(), cancelled.clone());
+        let frame2 = DialogFrame::builder(Label::fit("Pick"))
+            .on_submit(|_| Ok(Picked("nope".into())))
+            .build();
+        crate::dialogs::show_dialog("Pick", frame2)
+            .on_accept(move |_, _| a.set(true))
+            .on_cancel(move |_| c.set(true));
+        backend.render(&mut root);
+        backend.cancel_dialog(&mut root);
+        assert!(!accepted.get());
+        assert!(cancelled.get());
+    }
+
+    #[test]
+    fn show_dialog_with_unit_ok_cancel_invokes_on_accept() {
+        let accepted = Rc::new(std::cell::Cell::new(false));
+        let seen = accepted.clone();
+        let backend = MockBackend::new(320, 200);
+        let mut root = Container::new(320, 200);
+        crate::dialogs::show_dialog("Confirm", DialogFrame::ok_cancel(Label::fit("Go?")))
+            .on_accept(move |_, ()| seen.set(true));
+        backend.render(&mut root);
+        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert!(accepted.get());
     }
 }

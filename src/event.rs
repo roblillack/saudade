@@ -1065,6 +1065,34 @@ impl EventCtx {
         dialogs::show_modal(title, content)
     }
 
+    /// Open a [`DialogFrame`](crate::DialogFrame) in a modal window titled
+    /// `title`, delivering the frame's validated result `T` straight to
+    /// [`ModalHandle::on_accept`].
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let rename = Button::fit("Rename…").on_click(|_, cx| {
+    ///     let name = TextInput::new(Rect::sized(180, 22)).shared();
+    ///     let frame = DialogFrame::submit(
+    ///         Column::new().with_spacing(6).add(Label::fit("Name:")).add(name.clone()),
+    ///         move |_| {
+    ///             let s = name.with(TextInput::text).trim().to_string();
+    ///             if s.is_empty() { Err("Please enter a name.".into()) } else { Ok(s) }
+    ///         },
+    ///     );
+    ///     cx.show_dialog("Rename", frame).on_accept(|_, new_name| {
+    ///         println!("renamed to {new_name}");
+    ///     });
+    /// });
+    /// ```
+    pub fn show_dialog<T: 'static>(
+        &mut self,
+        title: impl Into<String>,
+        frame: crate::widgets::DialogFrame<T>,
+    ) -> ModalHandle<T> {
+        dialogs::show_dialog(title, frame)
+    }
+
     /// Ask for a file to open, in a file dialog with `dialog`'s filters and
     /// starting directory: `on_open` runs with the path the user picks. Cancel
     /// and Escape close it without calling back.
