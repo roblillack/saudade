@@ -123,7 +123,8 @@ pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use theme::Theme;
 pub use waker::Waker;
 pub use widget::{Pane, PopupKind, PopupRequest, Widget};
-pub use widget_ext::{Enableable, Repainting, Updating, Watching, WidgetExt};
+pub use widget_ext::{Repainting, Updating, Watching, WidgetExt};
+pub use widgets::BoundForm;
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
     DialogFrame, DialogFrameBuilder, DialogIcon, Drawing, Dropdown, FileDialog, FileFilter,
@@ -131,4 +132,3 @@ pub use widgets::{
     MenuRole, Modal, NumberInput, Orientation, ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar,
     Slider, SpinButton, TextEditor, TextInput, Timer, WithContextMenu,
 };
-pub use widgets::{BoundForm, EnabledFormGroup};

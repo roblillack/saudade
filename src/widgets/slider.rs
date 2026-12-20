@@ -226,6 +226,10 @@ impl Slider {
 }
 
 impl Widget for Slider {
+    fn set_enabled(&mut self, enabled: bool) {
+        Slider::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

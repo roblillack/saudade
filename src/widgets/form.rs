@@ -1,15 +1,15 @@
 //! Two-column form layout: aligned mnemonic captions on the left, controls on
 //! the right.
 
-use std::rc::Rc;
-
 use crate::decorator::Decorator;
+use crate::event::EventCtx;
 use crate::geometry::Rect;
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::shared::Shared;
 use crate::theme::Theme;
 use crate::widget::Widget;
-use crate::widget_ext::{Enableable, Updating, WidgetExt};
+use crate::widget_ext::WidgetExt;
 use crate::widgets::{
     Align, ButtonGroup, Checkbox, Column, Dropdown, FocusLabel, GroupButton, Label, NumberInput,
     Row, Slider, TextInput,
@@ -74,6 +74,10 @@ pub struct Form {
     labels: Vec<Shared<FocusLabel>>,
     spacers: Vec<Shared<Spacer>>,
     notes: Vec<Shared<Label>>,
+    groups: Vec<EnabledGroup>,
+    /// Polls, so the groups' predicates run after every event: only once the
+    /// form has a group.
+    redraw: Option<Redraw>,
 }
 
 impl Form {
@@ -88,6 +92,8 @@ impl Form {
             labels: Vec::new(),
             spacers: Vec::new(),
             notes: Vec::new(),
+            groups: Vec::new(),
+            redraw: None,
         }
     }
 
@@ -301,108 +307,69 @@ impl Form {
         self.inner.push(widget);
     }
 
-    /// Add a group of rows whose controls share a reactive `predicate` for
-    /// their enabled state (via [`Enableable::enabled_when`]).
+    /// Add the rows `build` adds as a group that is enabled while
+    /// `predicate` says so, and disabled — captions greyed with their
+    /// controls — otherwise. `build` adds the rows to the form itself, with
+    /// any of its `push_*` methods; `predicate` runs again after every event.
     ///
     /// ```
     /// # use saudade::*;
     /// let outside = shared(true);
-    /// let form = Form::new().enabled_group(clone!(outside, move || outside.get()), |g| {
-    ///     g.row_natural("&Scale:", NumberInput::fit(5).with_unit("%"))
-    ///         .unlabeled(Checkbox::fit("Turn with the shape"));
-    /// });
+    /// let form = Form::new()
+    ///     .row("&Blur:", Slider::fit(0, 40))
+    ///     .enabled_group(clone!(outside, move || outside.get()), |form| {
+    ///         form.push_row_natural(
+    ///             "&Scale:",
+    ///             Row::new()
+    ///                 .with_spacing(6)
+    ///                 .add(NumberInput::fit(5).with_unit("%"))
+    ///                 .add(NumberInput::fit(5).with_unit("%")),
+    ///         );
+    ///         form.push_unlabeled(Checkbox::fit("&Turn with the shape"));
+    ///     });
     /// # let _ = form;
     /// ```
     pub fn enabled_group(
         mut self,
-        predicate: impl Fn() -> bool + 'static,
-        build: impl FnOnce(&mut EnabledFormGroup<'_>),
+        predicate: impl FnMut() -> bool + 'static,
+        build: impl FnOnce(&mut Form),
     ) -> Self {
         self.push_enabled_group(predicate, build);
         self
     }
 
-    /// Append a group of rows whose controls share a reactive `predicate` for
-    /// their enabled state.
+    /// Append a group of rows that is enabled while `predicate` says so — see
+    /// [`enabled_group`](Self::enabled_group).
     pub fn push_enabled_group(
         &mut self,
-        predicate: impl Fn() -> bool + 'static,
-        build: impl FnOnce(&mut EnabledFormGroup<'_>),
+        mut predicate: impl FnMut() -> bool + 'static,
+        build: impl FnOnce(&mut Form),
     ) {
-        let mut group = EnabledFormGroup {
-            form: self,
-            predicate: Rc::new(predicate),
-        };
-        build(&mut group);
+        let start = self.inner.len();
+        build(self);
+        let rows = start..self.inner.len();
+        let enabled = predicate();
+        for i in rows.clone() {
+            if let Some(row) = self.inner.child_mut(i) {
+                row.set_enabled(enabled);
+            }
+        }
+        self.groups.push(EnabledGroup {
+            rows,
+            predicate: Box::new(predicate),
+            enabled,
+        });
+        self.redraw.get_or_insert_with(Redraw::polling);
     }
 }
 
-/// Scoped builder passed to [`Form::enabled_group`] / [`Form::push_enabled_group`]
-/// that wraps each added [`Enableable`] control with the group's shared
-/// predicate.
-pub struct EnabledFormGroup<'a> {
-    form: &'a mut Form,
-    predicate: Rc<dyn Fn() -> bool>,
-}
-
-impl EnabledFormGroup<'_> {
-    fn wrap<W: Enableable>(&self, control: W) -> Updating<W> {
-        let pred = self.predicate.clone();
-        control.enabled_when(move || pred())
-    }
-
-    /// Add a labeled row with `control` enabled according to the group's predicate.
-    pub fn row(&mut self, label: impl AsRef<str>, control: impl Enableable) -> &mut Self {
-        let wrapped = self.wrap(control);
-        self.form.push_row(label, wrapped);
-        self
-    }
-
-    /// Add a natural-width labeled row with `control` enabled according to the group's predicate.
-    pub fn row_natural(&mut self, label: impl AsRef<str>, control: impl Enableable) -> &mut Self {
-        let wrapped = self.wrap(control);
-        self.form.push_row_natural(label, wrapped);
-        self
-    }
-
-    /// Add a top-aligned labeled row with `control` enabled according to the group's predicate.
-    pub fn row_top(&mut self, label: impl AsRef<str>, control: impl Enableable) -> &mut Self {
-        let wrapped = self.wrap(control);
-        self.form.push_row_top(label, wrapped);
-        self
-    }
-
-    /// Add a labeled row with a trailing widget, both enabled according to the group's predicate.
-    pub fn row_with(
-        &mut self,
-        label: impl AsRef<str>,
-        control: impl Enableable,
-        trailing: impl Enableable,
-    ) -> &mut Self {
-        let control = self.wrap(control);
-        let trailing = self.wrap(trailing);
-        self.form.push_row_with(label, control, trailing);
-        self
-    }
-
-    /// Add an unlabeled control indented into the right column, enabled according to the group's predicate.
-    pub fn unlabeled(&mut self, control: impl Enableable) -> &mut Self {
-        let wrapped = self.wrap(control);
-        self.form.push_unlabeled(wrapped);
-        self
-    }
-
-    /// Add a muted helper note indented into the right column.
-    pub fn note(&mut self, text: impl Into<String>) -> &mut Self {
-        self.form.push_note(text);
-        self
-    }
-
-    /// Add a widget spanning both columns.
-    pub fn full_width(&mut self, widget: impl Widget + 'static) -> &mut Self {
-        self.form.push_full_width(widget);
-        self
-    }
+/// Rows of a [`Form`] enabled together: see [`Form::enabled_group`].
+struct EnabledGroup {
+    /// The rows, as indices of the form's column.
+    rows: std::ops::Range<usize>,
+    predicate: Box<dyn FnMut() -> bool>,
+    /// What they were last set to.
+    enabled: bool,
 }
 
 /// A [`Form`] paired with a [`Shared<M>`] draft model for concise, typed,
@@ -671,7 +638,7 @@ impl<M: 'static> BoundForm<M> {
     pub fn enabled_group(
         mut self,
         predicate: impl Fn() -> bool + 'static,
-        build: impl FnOnce(&mut EnabledFormGroup<'_>),
+        build: impl FnOnce(&mut Form),
     ) -> Self {
         self.form.push_enabled_group(predicate, build);
         self
@@ -721,6 +688,24 @@ impl Decorator for Form {
 
     fn inner_mut(&mut self) -> &mut Column {
         &mut self.inner
+    }
+
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        self.redraw.as_ref()
+    }
+
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        for group in &mut self.groups {
+            let enabled = (group.predicate)();
+            if enabled != group.enabled {
+                group.enabled = enabled;
+                for i in group.rows.clone() {
+                    if let Some(row) = self.inner.child_mut(i) {
+                        row.set_enabled(enabled);
+                    }
+                }
+            }
+        }
     }
 
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
@@ -963,8 +948,8 @@ mod tests {
             .enabled_group(
                 crate::clone!(draft, move || !draft.with(|s| s.inner)),
                 |g| {
-                    g.row_natural("A&nchor:", anchor.clone())
-                        .unlabeled(turn.clone());
+                    g.push_row_natural("A&nchor:", anchor.clone());
+                    g.push_unlabeled(turn.clone());
                 },
             );
 
@@ -982,6 +967,31 @@ mod tests {
         assert!(scale.with(|s| s.widget().widget().is_enabled()));
         assert!(anchor.with(|a| a.widget().is_enabled()));
         assert!(turn.with(|t| t.widget().is_enabled()));
+    }
+
+    /// A group disables whatever its rows hold — a row of two fields, too —
+    /// and greys their captions, which then ignore their mnemonics.
+    #[test]
+    fn an_enabled_group_disables_rows_of_several_controls_and_their_captions() {
+        let on = crate::shared::shared(false);
+        let x = NumberInput::fit(4).shared();
+        let y = NumberInput::fit(4).shared();
+        let mut form = Form::new().enabled_group(crate::clone!(on, move || on.get()), |form| {
+            form.push_row_natural("&Scale:", Row::new().add(x.clone()).add(y.clone()));
+        });
+        let backend = MockBackend::new(300, 100);
+        backend.render(&mut form);
+        assert!(!x.with(NumberInput::is_enabled) && !y.with(NumberInput::is_enabled));
+        assert!(form.labels.iter().all(|l| !l.with(FocusLabel::is_enabled)));
+        assert!(
+            !Widget::accepts_accelerators(&form),
+            "a greyed caption's mnemonic is off"
+        );
+
+        on.set(true);
+        backend.dispatch(&mut form, &Event::Tick);
+        assert!(x.with(NumberInput::is_enabled) && y.with(NumberInput::is_enabled));
+        assert!(form.labels.iter().all(|l| l.with(FocusLabel::is_enabled)));
     }
 
     #[test]

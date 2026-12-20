@@ -1749,6 +1749,10 @@ impl TextEditor {
 }
 
 impl Widget for TextEditor {
+    fn set_enabled(&mut self, enabled: bool) {
+        TextEditor::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

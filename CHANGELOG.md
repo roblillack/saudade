@@ -35,10 +35,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - Reactive model watchers: `WidgetExt::watch(&shared, on_change)` (`Watching`)
   and `DialogFrameBuilder::on_model_change(&shared, on_change)` for live-preview
   side effects without duplicating callbacks across bound controls. (#162)
-- `Enableable` trait with `.enabled_when(predicate)` (composing directly with
-  `.bind(...)` and `Shared<W>`) and `Form::enabled_group` / `push_enabled_group`
-  for enabling or disabling groups of form controls from a shared predicate.
-  (#161)
+- `Widget::set_enabled`, whose default passes it on to every child, so a
+  `Row`, a `Column`, a `Form` or a whole dialog body is enabled and disabled
+  with everything in it; the built-in controls apply it to themselves, and a
+  `FocusLabel` greys out and ignores its mnemonic while disabled.
+  `WidgetExt::enabled_when(predicate)` keeps any widget's enabled state in step
+  with a model, and `Form::enabled_group(predicate, |form| …)` /
+  `push_enabled_group` does it for the rows the closure adds to the form,
+  captions and all. (#161)
 - `TextInput::with_select_all`, `Form::row_top` / `push_row_top` for
   top-aligned labels beside tall controls, and automatic clearing of
   `DialogFrame` inline validation errors when the user edits dialog content.

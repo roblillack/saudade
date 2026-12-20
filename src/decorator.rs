@@ -160,6 +160,10 @@ pub trait Decorator {
     fn button_label(&self) -> Option<&str> {
         self.inner().button_label()
     }
+    /// See [`Widget::set_enabled`].
+    fn set_enabled(&mut self, enabled: bool) {
+        self.inner_mut().set_enabled(enabled);
+    }
     /// See [`Widget::wants_ticks`].
     fn wants_ticks(&self) -> bool {
         self.inner().wants_ticks()
@@ -247,6 +251,9 @@ impl<D: Decorator> Widget for D {
     }
     fn button_label(&self) -> Option<&str> {
         Decorator::button_label(self)
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        Decorator::set_enabled(self, enabled);
     }
     fn wants_ticks(&self) -> bool {
         Decorator::wants_ticks(self)

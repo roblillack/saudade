@@ -530,6 +530,10 @@ fn is_toggle_key(key: &Key, modifiers: &Modifiers) -> bool {
 }
 
 impl Widget for Dropdown {
+    fn set_enabled(&mut self, enabled: bool) {
+        Dropdown::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

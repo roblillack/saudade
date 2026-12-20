@@ -365,6 +365,10 @@ where
 }
 
 impl Widget for Button {
+    fn set_enabled(&mut self, enabled: bool) {
+        Button::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

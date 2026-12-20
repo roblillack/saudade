@@ -164,6 +164,10 @@ impl Checkbox {
 }
 
 impl Widget for Checkbox {
+    fn set_enabled(&mut self, enabled: bool) {
+        Checkbox::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

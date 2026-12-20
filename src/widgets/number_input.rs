@@ -402,6 +402,10 @@ fn spin_rect(rect: Rect) -> Rect {
 }
 
 impl Widget for NumberInput {
+    fn set_enabled(&mut self, enabled: bool) {
+        NumberInput::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

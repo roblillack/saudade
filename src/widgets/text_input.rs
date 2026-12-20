@@ -691,6 +691,10 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    fn set_enabled(&mut self, enabled: bool) {
+        TextInput::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

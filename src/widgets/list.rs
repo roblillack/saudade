@@ -929,6 +929,10 @@ impl List {
 }
 
 impl Widget for List {
+    fn set_enabled(&mut self, enabled: bool) {
+        List::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

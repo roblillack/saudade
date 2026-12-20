@@ -325,6 +325,9 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     fn set_focused(&mut self, focused: bool) {
         self.with_mut(true, |w| w.set_focused(focused));
     }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.update(move |w| w.set_enabled(enabled));
+    }
     fn accepts_accelerators(&self) -> bool {
         self.read(|w| w.accepts_accelerators())
     }

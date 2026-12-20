@@ -269,6 +269,11 @@ impl Column {
         self.children.get(index).map(|c| c.widget.as_ref())
     }
 
+    /// How many children the column has, overlays aside.
+    pub(crate) fn len(&self) -> usize {
+        self.children.len()
+    }
+
     /// The child at `index`, in add order, to change.
     pub(crate) fn child_mut(&mut self, index: usize) -> Option<&mut (dyn Widget + 'static)> {
         self.children.get_mut(index).map(|c| c.widget.as_mut())
