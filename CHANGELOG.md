@@ -15,6 +15,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `Enableable` trait with `.enabled_when(predicate)` (composing directly with
   `.bind(...)` and `Shared<W>`) and `Form::enabled_group` / `push_enabled_group`
   for enabling or disabling groups of form controls from a shared predicate.
+  (#161)
 - `TextInput::with_select_all`, `Form::row_top` / `push_row_top` for
   top-aligned labels beside tall controls, and automatic clearing of
   `DialogFrame` inline validation errors when the user edits dialog content.
