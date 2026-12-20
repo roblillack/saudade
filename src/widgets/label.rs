@@ -48,6 +48,8 @@ pub struct Label {
     /// Where the text comes from, for a label made from a closure, and what
     /// the closure read the last time it ran: `None` before it has.
     source: Option<(TextSource, Option<Reads>)>,
+    /// Greyed while disabled, as the text beside a disabled control is.
+    enabled: bool,
     redraw: Redraw,
 }
 
@@ -68,6 +70,7 @@ impl Label {
             sunken: false,
             fit: false,
             source: None,
+            enabled: true,
             redraw: Redraw::new(),
         }
     }
@@ -159,6 +162,21 @@ impl Label {
         }
     }
 
+    /// Whether the label is enabled — see [`set_enabled`](Self::set_enabled).
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Enable or disable the label: a disabled one is drawn greyed, like the
+    /// text beside a disabled control — in a row or a
+    /// [`Form`](crate::Form) group that is disabled, say.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.enabled = enabled;
+            self.redraw.request();
+        }
+    }
+
     /// The fill behind the text, or `None` for none — see
     /// [`with_background`](Self::with_background).
     pub fn background(&self) -> Option<Color> {
@@ -232,6 +250,10 @@ where
 }
 
 impl Widget for Label {
+    fn set_enabled(&mut self, enabled: bool) {
+        Label::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -287,7 +309,11 @@ impl Widget for Label {
             painter.fill_rect(self.rect, bg);
         }
         let size = self.size.unwrap_or(theme.font_size);
-        let color = self.color.unwrap_or(theme.text);
+        let color = if self.enabled {
+            self.color.unwrap_or(theme.text)
+        } else {
+            theme.disabled_text
+        };
         let line_height = line_height(painter, size);
 
         let mut area = self.rect;

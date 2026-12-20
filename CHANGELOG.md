@@ -47,7 +47,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `Widget::set_enabled`, whose default passes it on to every child, so a
   `Row`, a `Column`, a `Form` or a whole dialog body is enabled and disabled
   with everything in it; the built-in controls apply it to themselves, and a
-  `FocusLabel` greys out and ignores its mnemonic while disabled.
+  `FocusLabel` greys out and ignores its mnemonic while disabled, and a
+  `Label` greys out.
   `WidgetExt::enabled_when(predicate)` keeps any widget's enabled state in step
   with a model, and `Form::enabled_group(predicate, |form| …)` /
   `push_enabled_group` does it for the rows the closure adds to the form,

@@ -351,12 +351,13 @@ impl Decorator for Form {
         &mut self.inner
     }
 
+    /// A handle of its own only for its groups' sake: the column inside has
+    /// one, which the runtime finds through `for_each_child`.
     fn redraw_handle(&self) -> Option<&Redraw> {
-        self.redraw.as_ref().or_else(|| self.inner.redraw_handle())
+        self.redraw.as_ref()
     }
 
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        self.inner.on_update(ctx);
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
         for group in &mut self.groups {
             let enabled = (group.predicate)();
             if enabled != group.enabled {

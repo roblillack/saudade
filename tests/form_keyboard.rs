@@ -243,3 +243,34 @@ fn click_dialog_button_finds_a_label_with_a_mnemonic() {
     assert!(backend.click_dialog_button(&mut root, "Delete"));
     assert!(deleted.get());
 }
+
+/// A widget in a form that repaints itself once the model it showed has
+/// changed — here a canvas — does: the form leaves the column inside it its
+/// own redraw handle.
+#[test]
+fn a_widget_in_a_form_repaints_when_its_model_changes() {
+    use saudade::{Canvas, Painter, Rect, Slider, Theme, ValueWidget};
+    let mut backend = MockBackend::new(400, 300).with_damage_check(true);
+    if let Some(f) = saudade::Font::load_sans() {
+        backend = backend.with_sans_font(f);
+    }
+    let v = saudade::shared(10);
+    let canvas = Canvas::new(saudade::clone!(
+        v,
+        move |p: &mut Painter, _: &Theme, area: Rect| {
+            let c = (v.get() * 2) as u8;
+            p.fill_rect(area, saudade::Color::rgb(c, c, c));
+        }
+    ))
+    .with_size(60, 40)
+    .repaint_on_change();
+    let mut root = Column::new().add(
+        Form::new()
+            .full_width(saudade::Row::new().add(Column::new().add(canvas)))
+            .row("&Value:", Slider::fit(0, 100).bind(&v, |v| v)),
+    );
+    backend.render(&mut root);
+    root.focus_first();
+    press(&backend, &mut root, NamedKey::End);
+    assert_eq!(v.get(), 100);
+}
