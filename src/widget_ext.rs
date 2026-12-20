@@ -8,7 +8,10 @@ use crate::redraw::Redraw;
 use crate::shared::{Reads, Shared, shared, track};
 use crate::theme::Theme;
 use crate::widget::Widget;
-use crate::widgets::{MenuItem, WithContextMenu};
+use crate::widgets::{
+    Button, ButtonGroup, Checkbox, Dropdown, List, MenuItem, NumberInput, Slider, SpinButton,
+    TextEditor, TextInput, WithContextMenu,
+};
 
 /// Methods every widget has, on top of [`Widget`]'s hooks.
 pub trait WidgetExt: Widget + Sized + 'static {
@@ -246,6 +249,76 @@ impl<W: Widget> Decorator for Updating<W> {
         self.touched = false;
         let ((), reads) = track(|| (self.update)(&mut self.widget, ctx));
         self.reads = Some(reads);
+    }
+}
+
+/// Widgets whose interactive enabled state can be toggled at runtime.
+///
+/// Implemented for every built-in interactive control as well as wrappers
+/// (`Updating<W>`, `Repainting<W>`, `Shared<W>`), so
+/// [`enabled_when`](Self::enabled_when) composes directly after `.bind(...)`
+/// or `.shared()`.
+pub trait Enableable: Widget + Sized + 'static {
+    /// Enable or disable this widget.
+    fn set_enabled(&mut self, enabled: bool);
+
+    /// Initialize this widget's enabled state from `predicate` and keep it in
+    /// sync whenever any [`Shared`] value read by `predicate` changes.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let active = shared(false);
+    /// let input = TextInput::fit(16)
+    ///     .enabled_when(clone!(active, move || active.get()));
+    /// # let _ = input;
+    /// ```
+    fn enabled_when(mut self, mut predicate: impl FnMut() -> bool + 'static) -> Updating<Self> {
+        let initial = predicate();
+        self.set_enabled(initial);
+        self.update_with(move |w, _| w.set_enabled(predicate()))
+    }
+}
+
+macro_rules! impl_enableable {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl Enableable for $ty {
+                fn set_enabled(&mut self, enabled: bool) {
+                    <$ty>::set_enabled(self, enabled);
+                }
+            }
+        )+
+    };
+}
+
+impl_enableable!(
+    Button,
+    ButtonGroup,
+    Checkbox,
+    Dropdown,
+    List,
+    NumberInput,
+    Slider,
+    SpinButton,
+    TextEditor,
+    TextInput,
+);
+
+impl<W: Enableable> Enableable for Updating<W> {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.widget.set_enabled(enabled);
+    }
+}
+
+impl<W: Enableable> Enableable for Repainting<W> {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.widget.set_enabled(enabled);
+    }
+}
+
+impl<W: Enableable> Enableable for Shared<W> {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.update(move |w| w.set_enabled(enabled));
     }
 }
 
