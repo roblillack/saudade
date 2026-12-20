@@ -58,6 +58,7 @@ pub struct NumberInput {
     precision: usize,
     /// Shown after the number, inside the field; empty for none.
     unit: String,
+    fit_chars: Option<usize>,
     on_change: Option<ChangeHandler>,
     redraw: Redraw,
 }
@@ -78,8 +79,18 @@ impl NumberInput {
             step: 1.0,
             precision: 0,
             unit: String::new(),
+            fit_chars: None,
             on_change: None,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// A number input sized to fit `chars` digits, its optional unit suffix,
+    /// and its spin buttons when the window or dialog opens (see [`Widget::fit`]).
+    pub fn fit(chars: usize) -> Self {
+        Self {
+            fit_chars: Some(chars),
+            ..Self::new(Rect::sized(0, 0))
         }
     }
 
@@ -552,7 +563,26 @@ impl Widget for NumberInput {
         self.field.wants_ticks() || self.spin.wants_ticks()
     }
 
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        let Some(chars) = self.fit_chars else {
+            return;
+        };
+        let size = theme.font_size;
+        let digit = painter.measure_text("0", size).w;
+        let line = painter.measure_text("", size).h;
+        let unit_w = if self.unit.is_empty() {
+            0
+        } else {
+            painter.measure_text(&self.unit, size).w + 2 * UNIT_PAD
+        };
+        let w = digit * chars as i32 + 10 + unit_w + SPIN_W;
+        let h = (line + 8).max(22);
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
+        self.place_parts();
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        self.fit_chars = None;
         if self.rect != bounds {
             self.redraw.request_moved();
         }

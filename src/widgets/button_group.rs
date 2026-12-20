@@ -81,6 +81,7 @@ pub struct ButtonGroup {
     armed: bool,
     focused: bool,
     enabled: bool,
+    fit: bool,
     on_change: Option<ChangeHandler>,
     redraw: Redraw,
 }
@@ -96,9 +97,29 @@ impl ButtonGroup {
             armed: false,
             focused: false,
             enabled: true,
+            fit: false,
             on_change: None,
             redraw: Redraw::new(),
         }
+    }
+
+    /// A button group sized to fit its buttons when the window or dialog opens
+    /// (see [`Widget::fit`]).
+    pub fn fit(orientation: Orientation) -> Self {
+        Self {
+            fit: true,
+            ..Self::new(Rect::sized(0, 0), orientation)
+        }
+    }
+
+    /// Horizontal button group sized to fit its buttons.
+    pub fn fit_horizontal() -> Self {
+        Self::fit(Orientation::Horizontal)
+    }
+
+    /// Vertical button group sized to fit its buttons.
+    pub fn fit_vertical() -> Self {
+        Self::fit(Orientation::Vertical)
     }
 
     /// Buttons side by side, left to right.
@@ -393,7 +414,40 @@ impl Widget for ButtonGroup {
         self.focused = focused;
     }
 
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if !self.fit {
+            return;
+        }
+        let line = painter.measure_text("", theme.font_size).h;
+        let mut cell_w = 24_i32;
+        let mut cell_h = (line + 10).max(24);
+        for button in &self.buttons {
+            let text_w = painter
+                .measure_text_styled(
+                    &button.label,
+                    theme.font_size,
+                    crate::FontFamily::Sans,
+                    theme.button_style,
+                )
+                .w;
+            let face_w = match (&button.icon, button.label.is_empty()) {
+                (None, _) => text_w,
+                (Some(_), true) => 16,
+                (Some(_), false) => 16 + 4 + text_w,
+            };
+            cell_w = cell_w.max(face_w + 16);
+            cell_h = cell_h.max(line.max(16) + 8);
+        }
+        let n = self.buttons.len() as i32;
+        let (w, h) = match self.orientation {
+            Orientation::Horizontal => ((n * cell_w - (n - 1).max(0)).max(0), cell_h),
+            Orientation::Vertical => (cell_w, (n * cell_h - (n - 1).max(0)).max(0)),
+        };
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        self.fit = false;
         if self.rect != bounds {
             self.redraw.request_moved();
         }

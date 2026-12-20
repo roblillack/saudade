@@ -77,6 +77,8 @@ pub struct TextInput {
     /// The characters wide a [fit](Widget::fit) field is sized to, until it is
     /// first laid out.
     fit_chars: Option<usize>,
+    /// Mask displayed characters with bullets and block clipboard Copy/Cut.
+    password: bool,
     redraw: Redraw,
 }
 
@@ -85,6 +87,7 @@ impl TextInput {
         Self {
             rect,
             fit_chars: None,
+            password: false,
             font_size: None,
             chars: Vec::new(),
             cursor: 0,
@@ -157,6 +160,38 @@ impl TextInput {
     pub fn with_font_size(mut self, size: f32) -> Self {
         self.font_size = Some(size);
         self
+    }
+
+    /// Mask displayed text with bullets (`•`) and prevent copying or cutting
+    /// the secret to the clipboard, while [`text`](Self::text) continues to
+    /// return the real entered string.
+    pub fn with_password(mut self, password: bool) -> Self {
+        self.set_password(password);
+        self
+    }
+
+    /// Toggle password masking at runtime.
+    pub fn set_password(&mut self, password: bool) {
+        if self.password != password {
+            self.password = password;
+            self.redraw.request();
+        }
+    }
+
+    pub fn is_password(&self) -> bool {
+        self.password
+    }
+
+    fn display_char(&self, ch: char) -> char {
+        if self.password { '\u{2022}' } else { ch }
+    }
+
+    fn display_slice(&self, range: std::ops::Range<usize>) -> String {
+        if self.password {
+            "\u{2022}".repeat(range.len())
+        } else {
+            self.chars[range].iter().collect()
+        }
     }
 
     /// Pin the [`ModifierScheme`] the editing shortcuts (Copy, Cut, Paste,
@@ -327,12 +362,18 @@ impl TextInput {
     // ---------------------------------------------------------------- clipboard
 
     pub fn copy(&mut self) {
+        if self.password {
+            return;
+        }
         if let Some(text) = self.selected_text() {
             self.clipboard_set(&text);
         }
     }
 
     pub fn cut(&mut self) -> bool {
+        if self.password {
+            return false;
+        }
         if let Some(text) = self.selected_text() {
             self.clipboard_set(&text);
             self.delete_selection();
@@ -536,7 +577,7 @@ impl TextInput {
         self.cumulative_widths.push(0);
         let mut prefix = String::new();
         for ch in &self.chars {
-            prefix.push(*ch);
+            prefix.push(self.display_char(*ch));
             let w = painter.measure_text(&prefix, font_size).w;
             self.cumulative_widths.push(w);
         }
@@ -703,7 +744,7 @@ impl Widget for TextInput {
         // untouched.)
         if !self.enabled {
             if !self.chars.is_empty() {
-                let text: String = self.chars.iter().collect();
+                let text = self.display_slice(0..self.chars.len());
                 painter.text(text_x0, text_y, &text, font_size, theme.disabled_text);
             }
             painter.restore_clip(saved_clip);
@@ -745,16 +786,16 @@ impl Widget for TextInput {
 
         if !self.chars.is_empty() {
             if let Some((s, e)) = selection {
-                let before: String = self.chars[..s].iter().collect();
-                let middle: String = self.chars[s..e].iter().collect();
-                let after: String = self.chars[e..].iter().collect();
+                let before = self.display_slice(0..s);
+                let middle = self.display_slice(s..e);
+                let after = self.display_slice(e..self.chars.len());
                 let middle_x = text_x0 + self.cumulative_widths.get(s).copied().unwrap_or(0);
                 let after_x = text_x0 + self.cumulative_widths.get(e).copied().unwrap_or(0);
                 painter.text(text_x0, text_y, &before, font_size, theme.text);
                 painter.text(middle_x, text_y, &middle, font_size, sel_text);
                 painter.text(after_x, text_y, &after, font_size, theme.text);
             } else {
-                let text: String = self.chars.iter().collect();
+                let text = self.display_slice(0..self.chars.len());
                 painter.text(text_x0, text_y, &text, font_size, theme.text);
             }
         }
@@ -859,8 +900,8 @@ impl TextInput {
         inner: Rect,
         caret: Option<i32>,
     ) {
-        let before: String = self.chars[..self.cursor].iter().collect();
-        let after: String = self.chars[self.cursor..].iter().collect();
+        let before = self.display_slice(0..self.cursor);
+        let after = self.display_slice(self.cursor..self.chars.len());
         let at = line.x + self.caret_x_offset();
         painter.text(line.x, line.y, &before, line.font_size, theme.text);
         painter.text(at, line.y, &self.preedit, line.font_size, theme.text);
@@ -1253,5 +1294,17 @@ mod tests {
         press(&mut input, NamedKey::Backspace, false);
         type_text(&mut input, "c");
         assert_eq!(input.text(), "ac");
+    }
+
+    #[test]
+    fn password_mode_masks_display_and_blocks_cut() {
+        let mut input = focused("s3cr3t").with_password(true);
+        assert!(input.is_password());
+        assert_eq!(input.text(), "s3cr3t");
+        assert_eq!(input.display_slice(0..input.chars.len()), "••••••");
+
+        input.select_all();
+        assert!(!input.cut(), "cut must be blocked in password mode");
+        assert_eq!(input.text(), "s3cr3t", "cut must not erase password text");
     }
 }
