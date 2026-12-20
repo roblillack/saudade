@@ -266,6 +266,24 @@ impl Dialogs {
         out
     }
 
+    /// The dialog on top — the last one opened over the root's last.
+    fn top(&self) -> Option<&Entry> {
+        let mut entry = self.open.last()?;
+        while let Some(child) = entry.children.last() {
+            entry = child;
+        }
+        Some(entry)
+    }
+
+    /// Mirror the open count and topmost dialog title into [`dialogs`] so
+    /// [`dialogs::any_open`] and [`dialogs::top_title`] work safely during
+    /// event dispatch.
+    pub(crate) fn publish_state(&self) {
+        let count = self.fingerprint().len();
+        let top = self.top().map(|e| e.shown.title.clone());
+        dialogs::set_open_state(count, top);
+    }
+
     /// The dialog on top — the last one opened over the root's last — with
     /// the path of dialogs from the root down to it.
     fn top_mut(&mut self) -> Option<(&mut Entry, Vec<DialogHandle>)> {
@@ -305,6 +323,7 @@ impl Dialogs {
                 self.open_queued(request);
             }
         }
+        self.publish_state();
         self.fingerprint() != before
     }
 
@@ -400,6 +419,7 @@ impl Dialogs {
         for queued in self.waiting.drain(..) {
             queued.handle.set_closed();
         }
+        self.publish_state();
     }
 
     /// Show the content's focus as suspended while a dialog is up, and as it
@@ -1334,5 +1354,55 @@ mod tests {
         backend.render(&mut root);
         assert!(backend.dialogs().is_empty());
         assert!(!stale.is_open());
+    }
+
+    #[test]
+    fn any_open_and_top_title_track_dialog_lifecycle_and_handlers() {
+        let seen_before = Rc::new(Cell::new(true));
+        let seen_after = Rc::new(Cell::new(false));
+        let seen_in_tick = Rc::new(Cell::new(false));
+        let (sb, sa, st) = (seen_before.clone(), seen_after.clone(), seen_in_tick.clone());
+
+        let backend = MockBackend::new(400, 300);
+        let mut root = Container::new(400, 300)
+            .add(Button::new(SHOW, "Show").on_click(move |_, cx| {
+                sb.set(cx.has_dialog());
+                let more = Button::fit("More…")
+                    .with_default(true)
+                    .on_click(|_, cx| {
+                        cx.show_modal("Inner", body("Child"));
+                    });
+                cx.show_modal("Outer", Column::new().with_padding(16).add(more));
+                sa.set(cx.has_dialog());
+            }))
+            .add(
+                crate::widgets::Timer::new(std::time::Duration::ZERO)
+                    .on_tick(move |_, cx, _| st.set(cx.has_dialog())),
+            );
+        backend.render(&mut root);
+        assert!(!crate::dialogs::any_open());
+        assert_eq!(crate::dialogs::top_title(), None);
+
+        click(&backend, &mut root, center(SHOW));
+        assert!(!seen_before.get());
+        assert!(seen_after.get());
+        assert!(crate::dialogs::any_open());
+        assert_eq!(crate::dialogs::top_title().as_deref(), Some("Outer"));
+
+        backend.dispatch(&mut root, &Event::Tick);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert!(seen_in_tick.get(), "has_dialog works inside tick handler");
+
+        press(&backend, &mut root, NamedKey::Enter);
+        assert!(crate::dialogs::any_open());
+        assert_eq!(crate::dialogs::top_title().as_deref(), Some("Inner"));
+
+        backend.dispatch(&mut root, &key(NamedKey::Escape));
+        assert!(crate::dialogs::any_open());
+        assert_eq!(crate::dialogs::top_title().as_deref(), Some("Outer"));
+
+        backend.dispatch(&mut root, &key(NamedKey::Escape));
+        assert!(!crate::dialogs::any_open());
+        assert_eq!(crate::dialogs::top_title(), None);
     }
 }

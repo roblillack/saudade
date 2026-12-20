@@ -1049,6 +1049,12 @@ impl EventCtx {
         dialogs::show_save(dialog, suggested_name, on_save)
     }
 
+    /// Whether any dialog is currently open — or queued to open at the end of
+    /// this event. See [`dialogs::any_open`].
+    pub fn has_dialog(&self) -> bool {
+        dialogs::any_open()
+    }
+
     /// Ask the runtime to resize the window to `width × height` *logical*
     /// pixels, applied after the current event finishes dispatching (and
     /// followed by a repaint, so callers needn't also call

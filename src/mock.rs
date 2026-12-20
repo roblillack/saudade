@@ -873,6 +873,7 @@ impl MockBackend {
             self.mono_font.clone(),
         ]);
         crate::widget::set_fit_theme(self.theme.clone());
+        self.dialogs.borrow().publish_state();
         DialogHost::new(root, self.dialogs.clone())
     }
 

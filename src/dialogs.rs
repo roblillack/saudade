@@ -66,6 +66,12 @@ thread_local! {
     static OPENER: RefCell<Vec<DialogHandle>> = const { RefCell::new(Vec::new()) };
     /// Whether a [`DialogHandle::close`] is waiting for a stack to act on it.
     static CLOSING: Cell<bool> = const { Cell::new(false) };
+    /// Number of dialogs currently open in the active stack (mirrored so
+    /// [`any_open`] works even while [`DialogHost`] holds a mutable borrow
+    /// during event dispatch).
+    static OPEN_COUNT: Cell<usize> = const { Cell::new(0) };
+    /// Title of the topmost open dialog in the active stack.
+    static TOP_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// A message box or dialog asked for with one of the `show_*` functions here
@@ -138,6 +144,13 @@ pub(crate) enum Request {
 impl Request {
     pub(crate) fn is_message(&self) -> bool {
         matches!(self, Request::Message(_))
+    }
+
+    fn title(&self) -> &str {
+        match self {
+            Request::Message(m) => m.title(),
+            Request::Modal(m) => &m.title,
+        }
     }
 }
 
@@ -342,6 +355,40 @@ pub(crate) fn clear_queued() {
         q.handle.set_closed();
     }
     CLOSING.set(false);
+    OPEN_COUNT.set(0);
+    TOP_TITLE.set(None);
+}
+
+/// Update the mirrored state of the active dialog stack so [`any_open`] and
+/// [`top_title`] can be called safely from inside event handlers.
+pub(crate) fn set_open_state(count: usize, top_title: Option<String>) {
+    OPEN_COUNT.set(count);
+    TOP_TITLE.set(top_title);
+}
+
+/// Whether any dialog is currently open on this thread — or queued and about
+/// to open at the end of the current event.
+pub fn any_open() -> bool {
+    OPEN_COUNT.get() > 0 || QUEUE.with_borrow(|q| q.iter().any(|entry| entry.handle.is_open()))
+}
+
+/// Title of the dialog on top of this thread's stack, if any — falling back to
+/// the first queued dialog waiting to open when the stack is currently empty.
+pub fn top_title() -> Option<String> {
+    if let Some(title) = TOP_TITLE.with_borrow(Clone::clone) {
+        return Some(title);
+    }
+    QUEUE.with_borrow(|q| {
+        q.iter().find_map(|entry| {
+            entry
+                .handle
+                .0
+                .request
+                .borrow()
+                .as_ref()
+                .map(|req| req.title().to_string())
+        })
+    })
 }
 
 /// Show a message box with an info icon, `message` and an OK button. See
