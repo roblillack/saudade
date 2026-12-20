@@ -116,10 +116,14 @@ pub(crate) struct Queued {
 /// Run `f` as code of the dialog at the end of `path` — the dialogs from the
 /// root down to it — so what it asks for is that dialog's own.
 pub(crate) fn with_opener<R>(path: Vec<DialogHandle>, f: impl FnOnce() -> R) -> R {
-    let before = OPENER.replace(path);
-    let result = f();
-    OPENER.set(before);
-    result
+    struct Restore(Vec<DialogHandle>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OPENER.set(std::mem::take(&mut self.0));
+        }
+    }
+    let _restore = Restore(OPENER.replace(path));
+    f()
 }
 
 /// What a [`DialogHandle`] opens.
@@ -354,4 +358,30 @@ pub fn show_save(
 ) -> DialogHandle {
     let request = dialog.save_request(suggested_name.into(), Box::new(on_save));
     DialogHandle::queue(Request::Modal(request))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_opener_restores_previous_opener_on_panic() {
+        // Clear any leftover queued dialogs before testing this thread.
+        let _ = take_queued();
+        let outer = show_info("Outer", "Body");
+        let _ = take_queued();
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            with_opener(vec![outer], || panic!("boom"));
+        }));
+        assert!(panicked.is_err());
+
+        let _ = show_info("After", "Body");
+        let (queued, _) = take_queued();
+        assert_eq!(queued.len(), 1);
+        assert!(
+            queued[0].openers.is_empty(),
+            "panic inside with_opener must not leave OPENER set"
+        );
+    }
 }
