@@ -137,6 +137,27 @@ pub trait WidgetExt: Widget + Sized + 'static {
             reads: None,
         }
     }
+
+    /// Run `on_change` whenever `model` is updated after construction — for
+    /// live-preview side effects (such as pushing a draft color or shadow to
+    /// the main canvas) without repeating the side effect in every bound
+    /// control's callback.
+    ///
+    /// Does not fire initially; runs once per event in which `model` changed,
+    /// including changes made from nested dialogs.
+    fn watch<M: 'static>(
+        self,
+        model: &Shared<M>,
+        on_change: impl FnMut(&M, &mut EventCtx) + 'static,
+    ) -> Watching<Self, M> {
+        Watching {
+            widget: self,
+            model: model.clone(),
+            last_version: model.version(),
+            on_change: Box::new(on_change),
+            redraw: Redraw::polling(),
+        }
+    }
 }
 
 impl<W: Widget + 'static> WidgetExt for W {}
@@ -249,6 +270,66 @@ impl<W: Widget> Decorator for Updating<W> {
         self.touched = false;
         let ((), reads) = track(|| (self.update)(&mut self.widget, ctx));
         self.reads = Some(reads);
+    }
+}
+
+type WatchFn<M> = Box<dyn FnMut(&M, &mut EventCtx)>;
+
+/// A widget that invokes a side-effect callback whenever a [`Shared`] model
+/// changes: see [`WidgetExt::watch`].
+pub struct Watching<W, M> {
+    widget: W,
+    model: Shared<M>,
+    last_version: u64,
+    on_change: WatchFn<M>,
+    redraw: Redraw,
+}
+
+impl<W, M> Watching<W, M> {
+    /// The widget inside.
+    pub fn widget(&self) -> &W {
+        &self.widget
+    }
+
+    /// The widget inside, to change.
+    pub fn widget_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W: Widget, M: 'static> Decorator for Watching<W, M> {
+    type Inner = W;
+    fn inner(&self) -> &W {
+        &self.widget
+    }
+    fn inner_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        let version = self.model.version();
+        if version != self.last_version {
+            self.last_version = version;
+            self.model.with(|m| (self.on_change)(m, ctx));
+        }
+    }
+}
+
+impl<W: Enableable, M: 'static> Enableable for Watching<W, M> {
+    fn set_enabled(&mut self, enabled: bool) {
+        self.widget.set_enabled(enabled);
+    }
+}
+
+impl<W, M, T> crate::dialogs::DialogContent<T> for Watching<W, M>
+where
+    W: crate::dialogs::DialogContent<T>,
+    M: 'static,
+{
+    fn result_slot(&self) -> std::rc::Rc<std::cell::RefCell<Option<T>>> {
+        self.widget.result_slot()
     }
 }
 

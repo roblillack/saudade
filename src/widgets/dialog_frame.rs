@@ -8,6 +8,7 @@ use crate::decorator::Decorator;
 use crate::event::{Event, EventCtx, Ime, Key, NamedKey};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::shared::Shared;
 use crate::theme::Theme;
 use crate::widget::Widget;
@@ -36,6 +37,7 @@ type SubmitHandler<T> = Box<dyn FnMut(&mut EventCtx) -> Result<T, String>>;
 type ValidateAction = Box<dyn FnMut(&mut EventCtx) -> Result<(), String>>;
 type ClickAction = Box<dyn FnMut(&mut EventCtx)>;
 type EnabledPredicate = Box<dyn FnMut() -> bool>;
+type ModelWatcher = Box<dyn FnMut(&mut EventCtx)>;
 
 enum Submit<T> {
     /// No validation closure; only constructible for `T = ()`.
@@ -92,6 +94,8 @@ pub struct DialogFrame<T = ()> {
     error_mounted: bool,
     error_dirty: Rc<Cell<bool>>,
     padding: i32,
+    watchers: Vec<ModelWatcher>,
+    redraw: Option<Redraw>,
     result: Rc<RefCell<Option<T>>>,
 }
 
@@ -138,6 +142,7 @@ impl DialogFrame<()> {
             ok_enabled: None,
             left_items: Vec::new(),
             reserve_error: false,
+            watchers: Vec::new(),
         }
     }
 
@@ -247,6 +252,16 @@ impl<T: 'static> Decorator for DialogFrame<T> {
         &mut self.inner
     }
 
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        self.redraw.as_ref()
+    }
+
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        for watcher in &mut self.watchers {
+            watcher(ctx);
+        }
+    }
+
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         let had_error = self.error_mounted && self.error.with(|l| !l.text().is_empty());
         let content_bounds = self.inner.child(0).map(Widget::bounds);
@@ -289,6 +304,7 @@ pub struct DialogFrameBuilder<T = ()> {
     ok_enabled: Option<EnabledPredicate>,
     left_items: Vec<LeftItem>,
     reserve_error: bool,
+    watchers: Vec<ModelWatcher>,
 }
 
 impl DialogFrameBuilder<()> {
@@ -420,6 +436,29 @@ impl<T: 'static> DialogFrameBuilder<T> {
         self
     }
 
+    /// Run `on_change` whenever `model` changes while this dialog is open — for
+    /// live-preview dialogs (such as a color or shadow editor updating the main
+    /// canvas) without duplicating the side effect in every control's callback.
+    ///
+    /// Does not fire initially; runs once per event in which `model` changed,
+    /// including updates made from nested dialogs.
+    pub fn on_model_change<M: 'static>(
+        mut self,
+        model: &Shared<M>,
+        mut on_change: impl FnMut(&M, &mut EventCtx) + 'static,
+    ) -> Self {
+        let model = model.clone();
+        let mut last_version = model.version();
+        self.watchers.push(Box::new(move |ctx| {
+            let version = model.version();
+            if version != last_version {
+                last_version = version;
+                model.with(|m| on_change(m, ctx));
+            }
+        }));
+        self
+    }
+
     /// Validate and produce a typed value `U` when the primary button is
     /// clicked. On `Ok(value)`, `value` is passed to
     /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) when shown
@@ -441,6 +480,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
             ok_enabled: self.ok_enabled,
             left_items: self.left_items,
             reserve_error: self.reserve_error,
+            watchers: self.watchers,
         }
     }
 
@@ -563,6 +603,8 @@ impl<T: 'static> DialogFrameBuilder<T> {
         }
         col.push(bar.clone());
 
+        let redraw = (!self.watchers.is_empty()).then(Redraw::polling);
+
         DialogFrame {
             inner: col,
             bar,
@@ -571,6 +613,8 @@ impl<T: 'static> DialogFrameBuilder<T> {
             error_mounted: has_validate,
             error_dirty,
             padding: self.padding,
+            watchers: self.watchers,
+            redraw,
             result,
         }
     }
@@ -970,5 +1014,47 @@ mod tests {
         );
         assert_eq!(input.with(TextInput::text), "A");
         assert_eq!(err_label.with(|l| l.text().to_string()), "");
+    }
+
+    #[test]
+    fn on_model_change_and_watch_fire_only_when_shared_model_changes() {
+        let draft = crate::shared(10_i32);
+        let previewed = Rc::new(RefCell::new(Vec::new()));
+        let seen = previewed.clone();
+
+        let watched_hits = Rc::new(Cell::new(0_usize));
+        let hits = watched_hits.clone();
+        let body = crate::widgets::Slider::fit(0, 100)
+            .bind_value(&draft)
+            .watch(&draft, move |_, _| hits.set(hits.get() + 1));
+
+        let frame = DialogFrame::builder(body)
+            .on_model_change(&draft, move |val, cx| {
+                seen.borrow_mut().push(*val);
+                cx.request_paint();
+            })
+            .on_submit(crate::clone!(draft, move |_| Ok(draft.get())))
+            .build();
+
+        let backend = MockBackend::new(320, 160);
+        let mut root = Container::new(320, 160);
+        crate::dialogs::show_dialog("Shadow", frame);
+        backend.render(&mut root);
+
+        // Does not fire spuriously on open or idle ticks.
+        backend.dispatch(&mut root, &Event::Tick);
+        assert!(previewed.borrow().is_empty());
+        assert_eq!(watched_hits.get(), 0);
+
+        // Updating the model triggers both watchers once.
+        draft.set(42);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(*previewed.borrow(), [42]);
+        assert_eq!(watched_hits.get(), 1);
+
+        // Subsequent idle ticks do not re-fire.
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(*previewed.borrow(), [42]);
+        assert_eq!(watched_hits.get(), 1);
     }
 }

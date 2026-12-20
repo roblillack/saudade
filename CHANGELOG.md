@@ -12,6 +12,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Reactive model watchers: `WidgetExt::watch(&shared, on_change)` (`Watching`)
+  and `DialogFrameBuilder::on_model_change(&shared, on_change)` for live-preview
+  side effects without duplicating callbacks across bound controls.
 - `Enableable` trait with `.enabled_when(predicate)` (composing directly with
   `.bind(...)` and `Shared<W>`) and `Form::enabled_group` / `push_enabled_group`
   for enabling or disabling groups of form controls from a shared predicate.
