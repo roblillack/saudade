@@ -553,9 +553,14 @@ impl Widget for Column {
                 }
             }
             if let Some(target) = focus_entered_at {
+                // A widget deep inside that child took the focus — a
+                // mnemonic's field: the child it was in loses it, and shows
+                // that.
                 if self.focused != Some(target) {
                     if let Some(old) = self.focused {
-                        self.children[old].widget.set_focused(false);
+                        let old = &mut self.children[old].widget;
+                        old.set_focused(false);
+                        ctx.request_paint_rect(old.paint_bounds());
                     }
                     self.focused = Some(target);
                 }

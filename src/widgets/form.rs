@@ -352,10 +352,11 @@ impl Decorator for Form {
     }
 
     fn redraw_handle(&self) -> Option<&Redraw> {
-        self.redraw.as_ref()
+        self.redraw.as_ref().or_else(|| self.inner.redraw_handle())
     }
 
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        self.inner.on_update(ctx);
         for group in &mut self.groups {
             let enabled = (group.predicate)();
             if enabled != group.enabled {

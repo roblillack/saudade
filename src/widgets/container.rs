@@ -325,12 +325,19 @@ impl Widget for Container {
             // loop, so the `iter_mut` borrow is released before we re-borrow
             // children to change focus.
             let mut focus_next_from: Option<usize> = None;
+            // A child that took the focus somewhere inside it: a mnemonic in a
+            // row or column of its own.
+            let mut focus_entered_at: Option<usize> = None;
             for (idx, child) in self.children.iter_mut().enumerate() {
                 if child.accepts_accelerators() && Some(idx) != self.focused {
                     child.event(event, ctx);
                     if ctx.focus_next_requested {
                         ctx.focus_next_requested = false;
                         focus_next_from = Some(idx);
+                        break;
+                    }
+                    if ctx.focus_entered {
+                        focus_entered_at = Some(idx);
                         break;
                     }
                     if ctx.is_consumed() {
@@ -340,6 +347,17 @@ impl Widget for Container {
                         accelerator_blocking = true;
                     }
                 }
+            }
+            if let Some(target) = focus_entered_at {
+                if self.focused != Some(target) {
+                    if let Some(old) = self.focused {
+                        let old = &mut self.children[old];
+                        old.set_focused(false);
+                        ctx.request_paint_rect(old.paint_bounds());
+                    }
+                    self.focused = Some(target);
+                }
+                return;
             }
             if let Some(from) = focus_next_from {
                 if let Some(target) = self.next_focusable_after(from) {
