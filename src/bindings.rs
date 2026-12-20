@@ -32,8 +32,10 @@ impl TextInput {
     ///
     /// Sets the initial text from `get`, writes user edits back via `set`, and
     /// pulls updates from `model` whenever it changes while this input does not
-    /// hold keyboard focus (and once focus leaves).
-    pub fn bind<M, G, S>(self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
+    /// hold keyboard focus (and once focus leaves). Any previously installed
+    /// [`on_change`](Self::on_change) handler is preserved and invoked after
+    /// `model` is updated.
+    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
     where
         M: 'static,
         G: FnMut(&M) -> String + 'static,
@@ -43,11 +45,15 @@ impl TextInput {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_change();
         self.with_text(initial)
-            .on_change(move |_, _, text| {
-                let text = text.to_owned();
+            .on_change(move |w, cx, text| {
+                let text_owned = text.to_owned();
                 let set = set.clone();
-                write_model.update(move |m| (set.borrow_mut())(m, text));
+                write_model.update(move |m| (set.borrow_mut())(m, text_owned));
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, text);
+                }
             })
             .update_with(move |input, _| {
                 let target = read_model.with(|m| get(m));
@@ -69,9 +75,10 @@ impl TextInput {
     /// writes back via `set`, while `None` leaves `model` untouched so
     /// incomplete intermediate input isn't clobbered. Whenever `model` changes
     /// from elsewhere (or once focus leaves), `format` refreshes the displayed
-    /// text.
+    /// text. Any previously installed [`on_change`](Self::on_change) handler is
+    /// preserved and invoked after the update attempt.
     pub fn bind_parsed<M, V, F, P, S>(
-        self,
+        mut self,
         model: &Shared<M>,
         mut format: F,
         mut parse: P,
@@ -88,11 +95,15 @@ impl TextInput {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_change();
         self.with_text(initial)
-            .on_change(move |_, _, text| {
+            .on_change(move |w, cx, text| {
                 if let Some(value) = parse(text) {
                     let set = set.clone();
                     write_model.update(move |m| (set.borrow_mut())(m, value));
+                }
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, text);
                 }
             })
             .update_with(move |input, _| {
@@ -105,8 +116,9 @@ impl TextInput {
 }
 
 impl Checkbox {
-    /// Two-way bind this checkbox to a `bool` field inside `model`.
-    pub fn bind<M, G, S>(self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
+    /// Two-way bind this checkbox to a `bool` field inside `model`. Preserves
+    /// any previously installed [`on_toggle`](Self::on_toggle) handler.
+    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
     where
         M: 'static,
         G: FnMut(&M) -> bool + 'static,
@@ -116,10 +128,14 @@ impl Checkbox {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_toggle();
         self.with_checked(initial)
-            .on_toggle(move |_, _, checked| {
+            .on_toggle(move |w, cx, checked| {
                 let set = set.clone();
                 write_model.update(move |m| (set.borrow_mut())(m, checked));
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, checked);
+                }
             })
             .update_with(move |check, _| {
                 let target = read_model.with(|m| get(m));
@@ -135,8 +151,10 @@ impl Checkbox {
 
 impl Slider {
     /// Two-way bind this slider to an `i32` field inside `model`. Skips
-    /// pulling updates from `model` while the thumb is being dragged.
-    pub fn bind<M, G, S>(self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
+    /// pulling updates from `model` while the thumb is being dragged, and
+    /// preserves any previously installed [`on_change`](Self::on_change)
+    /// handler.
+    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
     where
         M: 'static,
         G: FnMut(&M) -> i32 + 'static,
@@ -146,10 +164,14 @@ impl Slider {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_change();
         self.with_value(initial)
-            .on_change(move |_, _, value| {
+            .on_change(move |w, cx, value| {
                 let set = set.clone();
                 write_model.update(move |m| (set.borrow_mut())(m, value));
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, value);
+                }
             })
             .update_with(move |slider, _| {
                 let target = read_model.with(|m| get(m));
@@ -168,8 +190,9 @@ impl Slider {
 impl NumberInput {
     /// Two-way bind this number input to an `f64` field inside `model`. Skips
     /// pulling updates from `model` while focused so in-progress typing isn't
-    /// overwritten, then syncs once focus leaves.
-    pub fn bind<M, G, S>(self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
+    /// overwritten, then syncs once focus leaves. Preserves any previously
+    /// installed [`on_change`](Self::on_change) handler.
+    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
     where
         M: 'static,
         G: FnMut(&M) -> f64 + 'static,
@@ -179,10 +202,14 @@ impl NumberInput {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_change();
         self.with_value(initial)
-            .on_change(move |_, _, value| {
+            .on_change(move |w, cx, value| {
                 let set = set.clone();
                 write_model.update(move |m| (set.borrow_mut())(m, value));
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, value);
+                }
             })
             .update_with(move |input, _| {
                 let target = read_model.with(|m| get(m));
@@ -200,8 +227,10 @@ impl NumberInput {
 
 impl Dropdown {
     /// Two-way bind this dropdown's selected index to a `usize` field inside
-    /// `model`.
-    pub fn bind<M, G, S>(self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
+    /// `model`. Skips pulling updates while the dropdown popup is open, and
+    /// preserves any previously installed [`on_change`](Self::on_change)
+    /// handler.
+    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
     where
         M: 'static,
         G: FnMut(&M) -> usize + 'static,
@@ -211,14 +240,20 @@ impl Dropdown {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_change();
         self.with_selected(initial)
-            .on_change(move |_, _, idx| {
+            .on_change(move |w, cx, idx| {
                 let set = set.clone();
                 write_model.update(move |m| (set.borrow_mut())(m, idx));
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, idx);
+                }
             })
             .update_with(move |dd, _| {
                 let target = read_model.with(|m| get(m));
-                dd.set_selected(Some(target));
+                if !dd.is_open() && dd.selected_index() != Some(target) {
+                    dd.set_selected(Some(target));
+                }
             })
     }
 
@@ -230,8 +265,9 @@ impl Dropdown {
 
 impl ButtonGroup {
     /// Two-way bind this button group's selected index to a `usize` field
-    /// inside `model`.
-    pub fn bind<M, G, S>(self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
+    /// inside `model`. Preserves any previously installed
+    /// [`on_change`](Self::on_change) handler.
+    pub fn bind<M, G, S>(mut self, model: &Shared<M>, mut get: G, set: S) -> Updating<Self>
     where
         M: 'static,
         G: FnMut(&M) -> usize + 'static,
@@ -241,10 +277,14 @@ impl ButtonGroup {
         let set = Rc::new(RefCell::new(set));
         let write_model = model.clone();
         let read_model = model.clone();
+        let mut prev = self.take_on_change();
         self.with_selected(initial)
-            .on_change(move |_, _, idx| {
+            .on_change(move |w, cx, idx| {
                 let set = set.clone();
                 write_model.update(move |m| (set.borrow_mut())(m, idx));
+                if let Some(prev) = prev.as_mut() {
+                    prev(w, cx, idx);
+                }
             })
             .update_with(move |group, _| {
                 let target = read_model.with(|m| get(m));
@@ -498,5 +538,63 @@ mod tests {
                 kind: 1,
             })
         );
+    }
+
+    #[test]
+    fn bind_preserves_prior_on_change_and_dropdown_skips_sync_while_open() {
+        let flag = shared(false);
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen_cb = seen.clone();
+        let flag_cb = flag.clone();
+        let check = Checkbox::fit("Live")
+            .on_toggle(move |_, _, on| seen_cb.borrow_mut().push((on, flag_cb.get())))
+            .bind_value(&flag)
+            .shared();
+
+        let choice = shared(0_usize);
+        let dd = Dropdown::fit()
+            .with_items(["Top", "Center", "Bottom"])
+            .bind_value(&choice)
+            .shared();
+
+        let form = Form::new()
+            .row_natural("&Anchor:", dd.clone())
+            .unlabeled(check.clone());
+
+        let backend = MockBackend::new(360, 220);
+        let mut root = Container::new(360, 220);
+        crate::dialogs::show_dialog("Test", DialogFrame::ok_cancel(form));
+        backend.render(&mut root);
+
+        click_rect(&backend, &mut root, check.bounds());
+        assert_eq!(
+            *seen.borrow(),
+            [(true, true)],
+            "prior on_toggle ran after the bound model updated"
+        );
+
+        // Open the dropdown popup, then mutate the model externally: while open,
+        // the dropdown must not overwrite its selection.
+        click_rect(&backend, &mut root, dd.bounds());
+        assert!(dd.with(|d| d.widget().is_open()));
+        choice.set(2);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(
+            dd.with(|d| d.widget().selected_index()),
+            Some(0),
+            "open dropdown kept its current selection"
+        );
+
+        // Closing the popup with Escape lets the next update sync from the model.
+        backend.dispatch(
+            &mut root,
+            &Event::KeyDown {
+                key: Key::Named(NamedKey::Escape),
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert!(!dd.with(|d| d.widget().is_open()));
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(dd.with(|d| d.widget().selected_index()), Some(2));
     }
 }

@@ -131,6 +131,10 @@ impl Slider {
         self.on_change = Some(Box::new(handler));
     }
 
+    pub(crate) fn take_on_change(&mut self) -> Option<ChangeHandler> {
+        self.on_change.take()
+    }
+
     pub fn value(&self) -> i32 {
         self.value
     }
