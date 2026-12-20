@@ -41,9 +41,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
   The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
   their dialogs this way. (#151)
 - `DialogFrame<T = ()>` (and `DialogFrameBuilder<T = ()>`): wraps dialog
-  content with a standard button bar (`ok_cancel`, `close`, `on_ok`, `submit`,
-  or `builder` with `with_ok_label`, `with_cancel_label`, `without_cancel`,
-  `with_left_button`, `with_left_action`, `with_left_widget`,
+  content with a standard button bar (`ok_cancel`, `close`, `close_builder`,
+  `on_ok`, `submit`, or `builder` with `with_ok_label`, `with_cancel_label`,
+  `without_cancel`, `dismiss_on_ok`, `with_left_button`,
+  `with_left_button_enabled`, `with_left_action`, `with_left_widget`,
   `with_ok_enabled`, `on_submit`, `with_padding` and `with_spacing`), matched
   OK/Cancel button widths, and an inline validation error line (`on_ok` /
   `on_submit` / `with_left_action` veto closing on `Err(msg)`, and `set_error`

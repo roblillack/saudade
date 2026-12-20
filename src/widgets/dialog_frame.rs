@@ -31,7 +31,7 @@ enum Submit<T> {
 }
 
 enum LeftItem {
-    Button(String, ClickAction),
+    Button(String, Option<EnabledPredicate>, ClickAction),
     Action(String, ValidateAction),
     Widget(Box<dyn Widget>),
 }
@@ -92,11 +92,17 @@ impl DialogFrame<()> {
     /// Wrap `content` with a single right-aligned Close (default) button that
     /// dismisses the dialog via [`EventCtx::request_dismiss`].
     pub fn close(content: impl Widget + 'static) -> Self {
-        let mut builder = Self::builder(content)
+        Self::close_builder(content).build()
+    }
+
+    /// Start configuring a Close-only [`DialogFrame`] around `content` (e.g.
+    /// to add left-side action buttons or status widgets alongside a right-side
+    /// Close button that reports [`CloseOutcome::Dismissed`](crate::CloseOutcome::Dismissed)).
+    pub fn close_builder(content: impl Widget + 'static) -> DialogFrameBuilder<()> {
+        Self::builder(content)
             .with_ok_label("Close")
-            .without_cancel();
-        builder.dismiss_on_ok = true;
-        builder.build()
+            .without_cancel()
+            .dismiss_on_ok()
     }
 
     /// Start configuring a [`DialogFrame`] around `content`.
@@ -217,6 +223,14 @@ impl DialogFrameBuilder<()> {
     ) -> Self {
         self.on_submit(validate)
     }
+
+    /// Make the primary button close via [`EventCtx::request_dismiss`]
+    /// (`CloseOutcome::Dismissed`) instead of [`EventCtx::request_accept`] —
+    /// for Close-style dialogs built with custom left-side buttons or labels.
+    pub fn dismiss_on_ok(mut self) -> Self {
+        self.dismiss_on_ok = true;
+        self
+    }
 }
 
 impl<T: 'static> DialogFrameBuilder<T> {
@@ -259,7 +273,24 @@ impl<T: 'static> DialogFrameBuilder<T> {
         on_click: impl FnMut(&mut EventCtx) + 'static,
     ) -> Self {
         self.left_items
-            .push(LeftItem::Button(label.into(), Box::new(on_click)));
+            .push(LeftItem::Button(label.into(), None, Box::new(on_click)));
+        self
+    }
+
+    /// Add a secondary button on the left side of the button bar whose enabled
+    /// state stays in sync with `enabled` (evaluated initially and after every
+    /// event via [`WidgetExt::update_with`]).
+    pub fn with_left_button_enabled(
+        mut self,
+        label: impl Into<String>,
+        enabled: impl FnMut() -> bool + 'static,
+        on_click: impl FnMut(&mut EventCtx) + 'static,
+    ) -> Self {
+        self.left_items.push(LeftItem::Button(
+            label.into(),
+            Some(Box::new(enabled)),
+            Box::new(on_click),
+        ));
         self
     }
 
@@ -306,7 +337,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
             content: self.content,
             ok_label: self.ok_label,
             cancel_label: self.cancel_label,
-            dismiss_on_ok: self.dismiss_on_ok,
+            dismiss_on_ok: false,
             padding: self.padding,
             spacing: self.spacing,
             submit: Submit::Custom(Box::new(submit)),
@@ -332,8 +363,16 @@ impl<T: 'static> DialogFrameBuilder<T> {
             .with_align(Align::Center);
         for item in self.left_items {
             match item {
-                LeftItem::Button(label, mut handler) => {
-                    bar.push(Button::fit(label).on_click(move |_, cx| handler(cx)));
+                LeftItem::Button(label, mut enabled, mut handler) => {
+                    let initial = enabled.as_mut().is_none_or(|p| p());
+                    let button = Button::fit(label)
+                        .with_enabled(initial)
+                        .on_click(move |_, cx| handler(cx));
+                    if let Some(mut pred) = enabled {
+                        bar.push(button.update_with(move |b, _| b.set_enabled(pred())));
+                    } else {
+                        bar.push(button);
+                    }
                 }
                 LeftItem::Action(label, mut action) => {
                     let act_err = error.clone();
@@ -706,5 +745,46 @@ mod tests {
         assert!(backend.click_dialog_button(&mut root, "Go To"));
         assert!(backend.dialogs().is_empty());
         assert!(accepted.get());
+    }
+
+    #[test]
+    fn close_builder_supports_left_buttons_with_enabled_predicate_and_dismisses() {
+        let can_send = crate::shared(false);
+        let sent = crate::shared(0_usize);
+        let can_send_pred = can_send.clone();
+        let sent_inc = sent.clone();
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let seen = outcomes.clone();
+
+        let frame = DialogFrame::close_builder(Label::fit("Unsent"))
+            .with_left_button_enabled(
+                "Send Again",
+                move || can_send_pred.get(),
+                move |_| sent_inc.update(|n| *n += 1),
+            )
+            .build();
+
+        let backend = MockBackend::new(360, 200);
+        let mut root = Container::new(360, 200);
+        crate::dialogs::show_dialog("Unsent Changes", frame)
+            .with_size(320, 140)
+            .on_close(move |_, o| seen.borrow_mut().push(o));
+        backend.render(&mut root);
+
+        // Disabled initially: clicking Send Again does nothing.
+        assert!(backend.click_dialog_button(&mut root, "Send Again"));
+        assert_eq!(sent.get(), 0);
+
+        // Enable via tracked Shared state and click again.
+        can_send.set(true);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert!(backend.click_dialog_button(&mut root, "Send Again"));
+        assert_eq!(sent.get(), 1);
+        assert_eq!(backend.dialogs().len(), 1);
+
+        // Close dismisses rather than accepting.
+        assert!(backend.click_dialog_button(&mut root, "Close"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Dismissed]);
     }
 }
