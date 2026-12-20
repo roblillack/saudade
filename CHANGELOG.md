@@ -12,6 +12,17 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `&` mnemonics on `Button` and `Checkbox`: `Button::fit("&Delete")` shows
+  *Delete* with the **D** underlined, and Alt+D presses it wherever the focus
+  is; `Checkbox::fit("&Completed")` takes the focus and toggles on Alt+C.
+  `MockBackend::click_dialog_button` finds a button by its label with or
+  without the `&`.
+- `Button::with_room_for(label)`: a fitted button leaves room for a longer
+  label it will show later ("Attach…" that becomes "Attached: 3…").
+- `Button::is_focused`, `Checkbox::set_on_toggle` and `Checkbox::label`.
+- A `Dropdown` opens and closes its list with F4, Alt+Down and Alt+Up too, as
+  a Windows combo box does.
+
 - Single-projector two-way bindings (`bind_field(&model, |m| &mut m.field)`) on
   `TextInput`, `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and
   `ButtonGroup`, plus `Form::bound(&model)` (`BoundForm<M>`) for concise
@@ -398,6 +409,26 @@ While pre-1.0, the minor version is bumped for breaking changes.
   didn't — one pass over the whole buffer less per frame. (#125)
 
 ### Fixed
+
+- Tab reaches every control behind a `Shared<W>`: `Shared` now passes on
+  `focus_next`, `focus_last` and `focus_count`, so the second control of a
+  `Form` row (`row_with`, a `Row` of fields) and every button of a
+  `DialogFrame`'s bar are Tab stops of their own, and Shift+Tab into them
+  lands on the last.
+- A `&` mnemonic inside a `Column` or `Container` works while the focus is
+  elsewhere — on a dialog's OK button, say — as it did inside a `Row`, and
+  brings the focus back to a field that had it before.
+- Enter in a `Dropdown` list opened from the keyboard inside a `Form` or a
+  nested row picks from the list rather than pressing the dialog's default
+  button: a `Row`, `Column` or `Container` holds the pointer while its focused
+  child does.
+- A dialog opened with `show_dialog` or `show_modal` draws its content in an
+  opaque dialog window (on Wayland, and wherever a window has no alpha), and
+  in `MockBackend::place_dialog`.
+- `MockBackend::new` keeps the dialogs asked for before it, so a test can
+  build and show a dialog before it makes the backend.
+- `FileDialog::with_directory` is the fallback for a remembered directory
+  (`with_remembered_directory`) whichever of the two is called first.
 
 - The keyboard focus finds its way through nested rows, columns and
   containers: a click into a widget deep inside routes the keys there, and Tab

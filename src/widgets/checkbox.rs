@@ -6,6 +6,7 @@ use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
+use crate::widgets::mnemonic::{ParsedLabel, draw_label_with_mnemonic, parse_label};
 
 type ToggleHandler = Box<dyn FnMut(&mut Checkbox, &mut EventCtx, bool)>;
 
@@ -28,7 +29,7 @@ const CHECK: SvgImage = include_svg!("assets/checkbox/check.svg");
 /// `on_toggle` handler fires with the new value.
 pub struct Checkbox {
     rect: Rect,
-    label: String,
+    label: ParsedLabel,
     checked: bool,
     pressed: bool,
     armed: bool,
@@ -40,10 +41,13 @@ pub struct Checkbox {
 }
 
 impl Checkbox {
-    pub fn new(rect: Rect, label: impl Into<String>) -> Self {
+    /// A checkbox at `rect` labeled `label`. An `&` in the label marks the
+    /// letter that, with Alt, toggles the box, shown underlined:
+    /// `"&Completed"`. `&&` is a literal ampersand.
+    pub fn new(rect: Rect, label: impl AsRef<str>) -> Self {
         Self {
             rect,
-            label: label.into(),
+            label: parse_label(label.as_ref()),
             checked: false,
             pressed: false,
             armed: false,
@@ -57,7 +61,7 @@ impl Checkbox {
 
     /// A checkbox sized to fit its check box and label when the window or
     /// dialog opens (see [`Widget::fit`]).
-    pub fn fit(label: impl Into<String>) -> Self {
+    pub fn fit(label: impl AsRef<str>) -> Self {
         Self {
             fit: true,
             ..Self::new(Rect::sized(0, 0), label)
@@ -102,6 +106,20 @@ impl Checkbox {
     {
         self.on_toggle = Some(Box::new(handler));
         self
+    }
+
+    /// Install or replace the toggle handler after construction — see
+    /// [`on_toggle`](Self::on_toggle).
+    pub fn set_on_toggle(
+        &mut self,
+        handler: impl FnMut(&mut Checkbox, &mut EventCtx, bool) + 'static,
+    ) {
+        self.on_toggle = Some(Box::new(handler));
+    }
+
+    /// The label as shown, without its `&` mnemonic marker.
+    pub fn label(&self) -> &str {
+        &self.label.display
     }
 
     pub(crate) fn take_on_toggle(&mut self) -> Option<ToggleHandler> {
@@ -196,10 +214,10 @@ impl Widget for Checkbox {
         // Label sits to the right of the box, vertically centered with the
         // widget's bounds and lifted a hair (see `LABEL_NUDGE_Y`).
         let text_size = theme.font_size;
-        let measured = painter.measure_text(&self.label, text_size);
+        let measured = painter.measure_text(&self.label.display, text_size);
         let text_x = box_rect.right() + LABEL_GAP;
         let text_y = self.rect.y + ((self.rect.h - measured.h).max(0)) / 2 - LABEL_NUDGE_Y;
-        painter.text(text_x, text_y, &self.label, text_size, fg);
+        draw_label_with_mnemonic(painter, text_x, text_y, 0, &self.label, text_size, fg);
 
         if self.focused && self.enabled {
             let focus_rect = Rect::new(
@@ -254,6 +272,22 @@ impl Widget for Checkbox {
                 self.armed = false;
                 ctx.request_paint_rect(self.box_rect());
             }
+            // Alt with the `&`-marked letter focuses and toggles the box,
+            // wherever the focus is. Most backends send it as a `KeyDown`
+            // carrying the letter, some as a `Char`.
+            Event::KeyDown {
+                key: Key::Char(ch),
+                modifiers,
+            }
+            | Event::Char { ch, modifiers }
+                if modifiers.mnemonic_alt()
+                    && self.label.mnemonic_char == Some(ch.to_ascii_lowercase()) =>
+            {
+                ctx.request_focus();
+                ctx.request_paint_rect(self.paint_bounds());
+                self.toggle(ctx);
+                ctx.consume_event();
+            }
             Event::KeyDown { key, modifiers }
                 if self.focused
                     && !modifiers.has_command()
@@ -274,6 +308,12 @@ impl Widget for Checkbox {
         self.enabled
     }
 
+    /// A checkbox with an `&` mnemonic hears its Alt+letter wherever the
+    /// focus is.
+    fn accepts_accelerators(&self) -> bool {
+        self.enabled && self.label.mnemonic_char.is_some()
+    }
+
     fn set_focused(&mut self, focused: bool) {
         if self.focused != focused {
             self.redraw.request();
@@ -285,7 +325,7 @@ impl Widget for Checkbox {
         if !self.fit {
             return;
         }
-        let measured = painter.measure_text(&self.label, theme.font_size);
+        let measured = painter.measure_text(&self.label.display, theme.font_size);
         let w = BOX_SIZE + LABEL_GAP + measured.w + FOCUS_PAD_X;
         let h = measured.h.max(BOX_SIZE) + 4;
         self.rect = Rect::new(self.rect.x, self.rect.y, w, h);

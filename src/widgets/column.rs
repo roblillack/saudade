@@ -283,6 +283,14 @@ impl Column {
             .filter(|&idx| self.children[idx].widget.captures_pointer())
     }
 
+    /// Whether the focused child holds the pointer: an open popup, however it
+    /// was opened.
+    fn focused_captures(&self) -> bool {
+        self.focused
+            .and_then(|i| self.children.get(i))
+            .is_some_and(|c| c.widget.captures_pointer())
+    }
+
     fn choose_target(&self, event: &Event) -> Option<usize> {
         if event.is_keyboard() {
             return self.focused;
@@ -351,6 +359,13 @@ impl Column {
 
     fn change_focus(&mut self, new_focus: Option<usize>, ctx: &mut EventCtx) {
         if new_focus == self.focused {
+            // Already the child that has the focus here — though the focus
+            // may have left this branch since, and a mnemonic brings it back:
+            // have it show the focus again.
+            if let Some(c) = new_focus.and_then(|i| self.children.get_mut(i)) {
+                c.widget.set_focused(true);
+                ctx.request_paint_rect(c.widget.paint_bounds());
+            }
             return;
         }
         // Only the widget losing the focus and the one taking it change, so
@@ -613,8 +628,17 @@ impl Widget for Column {
         }
     }
 
+    /// Holding the pointer: a press began a capture here, an overlay is up,
+    /// or the focused child holds it — a popup opened from the keyboard,
+    /// which no press noted down.
     fn captures_pointer(&self) -> bool {
-        self.capturing().is_some() || self.active_overlay().is_some()
+        self.capturing().is_some() || self.active_overlay().is_some() || self.focused_captures()
+    }
+
+    fn accepts_accelerators(&self) -> bool {
+        self.children
+            .iter()
+            .any(|c| c.widget.accepts_accelerators())
     }
 
     fn focusable(&self) -> bool {

@@ -120,7 +120,6 @@ impl MockBackend {
     /// `logical × scale` (rounded), exactly as the live runtime would
     /// receive from winit at the same DPI.
     pub fn new(width: i32, height: i32) -> Self {
-        crate::dialogs::clear_queued();
         let backend = Self {
             logical_size: Size::new(width.max(1), height.max(1)),
             scale: 1.0,
@@ -1254,6 +1253,29 @@ mod tests {
         assert!(
             shaded & 0xFF < distinct.0 & 0xFF,
             "no shadow over the window behind"
+        );
+    }
+
+    /// A dialog opened with `show_dialog` draws its content in the window
+    /// `place_dialog` places, as the live runtime paints an opaque dialog
+    /// window: with the main pass alone.
+    #[test]
+    fn place_dialog_draws_the_content_of_a_shown_dialog() {
+        let backend = MockBackend::new(200, 150);
+        let mut root = crate::Container::new(200, 150);
+        backend.render(&mut root);
+        let red = Color::rgb(200, 0, 0);
+        crate::dialogs::show_dialog(
+            "T",
+            crate::DialogFrame::ok_cancel(crate::Container::new(60, 40).with_background(red)),
+        );
+        backend.render(&mut root);
+        assert_eq!(backend.dialogs().len(), 1);
+        let mut desktop = Desktop::new(400, 300, 1.0);
+        assert!(backend.place_dialog(&mut desktop, Point::new(10, 10), &mut root));
+        assert!(
+            count(desktop.snapshot(), red) >= 60 * 40,
+            "the dialog's content should be drawn"
         );
     }
 

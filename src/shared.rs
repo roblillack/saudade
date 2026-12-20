@@ -340,6 +340,15 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     fn focus_first(&mut self) -> bool {
         self.with_mut(true, |w| w.focus_first())
     }
+    fn focus_last(&mut self) -> bool {
+        self.with_mut(true, |w| w.focus_last())
+    }
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.with_mut(true, |w| w.focus_next(dir, ctx))
+    }
+    fn focus_count(&self) -> usize {
+        self.read(|w| w.focus_count())
+    }
     fn paints_own_background(&self) -> bool {
         self.read(|w| w.paints_own_background())
     }

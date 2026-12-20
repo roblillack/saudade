@@ -506,7 +506,7 @@ impl<M: 'static> BoundForm<M> {
         label: impl Into<String>,
         project: impl Fn(&mut M) -> &mut bool + 'static,
     ) {
-        let check = Checkbox::fit(label).bind_field(&self.model, project);
+        let check = Checkbox::fit(label.into()).bind_field(&self.model, project);
         self.form.push_unlabeled(check);
     }
 

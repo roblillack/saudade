@@ -1,4 +1,4 @@
-use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
+use crate::event::{Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::geometry::{Point, Rect};
 use crate::include_svg;
 use crate::painter::Painter;
@@ -519,6 +519,16 @@ impl Dropdown {
     }
 }
 
+/// The keys that open and close a dropdown's list: F4, and Alt+Down or Alt+Up.
+fn is_toggle_key(key: &Key, modifiers: &Modifiers) -> bool {
+    let plain = !modifiers.control && !modifiers.logo && !modifiers.shift;
+    match key {
+        Key::Named(NamedKey::F4) => plain && !modifiers.alt,
+        Key::Named(NamedKey::Down | NamedKey::Up) => plain && modifiers.alt && !modifiers.alt_graph,
+        _ => false,
+    }
+}
+
 impl Widget for Dropdown {
     fn bounds(&self) -> Rect {
         self.rect
@@ -704,6 +714,21 @@ impl Widget for Dropdown {
                     self.highlighted = Some(hit);
                     self.repaint_since(&before, ctx);
                 }
+            }
+            Event::KeyDown { key, modifiers } if self.focused && is_toggle_key(key, modifiers) => {
+                // F4, Alt+Down and Alt+Up drop the list open, as a Windows
+                // combo box does, and close it again on the highlighted row.
+                let before = self.view();
+                if self.open {
+                    if let Some(idx) = self.highlighted {
+                        self.commit(idx, ctx);
+                    }
+                    self.close();
+                } else {
+                    self.open_list();
+                }
+                self.repaint_since(&before, ctx);
+                ctx.consume_event();
             }
             Event::KeyDown { key, modifiers } if self.focused && !modifiers.has_command() => {
                 self.handle_key(key, ctx);

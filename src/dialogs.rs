@@ -770,19 +770,6 @@ pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
     (queued, CLOSING.replace(false))
 }
 
-/// Drop any dialogs queued on this thread and clear pending close flags so
-/// leftover state from an earlier test cannot leak into a new
-/// [`MockBackend`](crate::mock::MockBackend).
-pub(crate) fn clear_queued() {
-    let queued: Vec<Queued> = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
-    for q in queued {
-        q.handle.set_closed();
-    }
-    CLOSING.set(false);
-    OPEN_COUNT.set(0);
-    TOP_TITLE.set(None);
-}
-
 /// Update the mirrored state of the active dialog stack so [`any_open`] and
 /// [`top_title`] can be called safely from inside event handlers.
 pub(crate) fn set_open_state(count: usize, top_title: Option<String>) {

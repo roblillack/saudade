@@ -527,8 +527,14 @@ where
         let mut dialogs = self.dialogs.borrow_mut();
         dialogs.sync_focus(&mut *self.content);
         self.content.paint(painter, theme);
+        // A dialog draws its body in the overlay pass of its own window. An
+        // opaque window — a dialog on Wayland, or on a surface without alpha —
+        // is painted with `paint` alone, so pass it on here, as a `Column`
+        // does for its overlays; outside a dialog's pass it draws nothing.
         walk_mut(&mut dialogs.open, &mut Vec::new(), &mut |entry, _| {
-            entry.window.widget_mut().paint(painter, theme)
+            let window = entry.window.widget_mut();
+            window.paint(painter, theme);
+            window.paint_overlay(painter, theme);
         });
     }
 
@@ -1543,16 +1549,17 @@ mod tests {
         assert_eq!(backend.dialogs()[0].title, "Hello");
     }
 
+    /// A test that asks for a dialog before it makes its backend — building
+    /// the dialog first — finds it open by the first render.
     #[test]
-    fn mock_backend_new_clears_stale_queued_dialogs() {
-        let stale = crate::dialogs::show_error("Stale", "From an earlier test.");
-        assert!(stale.is_open());
-
+    fn a_dialog_asked_for_before_the_mock_backend_opens_with_it() {
+        let early = crate::dialogs::show_error("Early", "Asked for first.");
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
         backend.render(&mut root);
-        assert!(backend.dialogs().is_empty());
-        assert!(!stale.is_open());
+        assert_eq!(backend.dialogs().len(), 1);
+        assert_eq!(backend.dialogs()[0].title, "Early");
+        assert!(early.is_open());
     }
 
     #[test]
