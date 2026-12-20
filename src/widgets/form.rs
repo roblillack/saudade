@@ -1,13 +1,15 @@
 //! Two-column form layout: aligned mnemonic captions on the left, controls on
 //! the right.
 
+use std::rc::Rc;
+
 use crate::decorator::Decorator;
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::shared::Shared;
 use crate::theme::Theme;
 use crate::widget::Widget;
-use crate::widget_ext::WidgetExt;
+use crate::widget_ext::{Enableable, Updating, WidgetExt};
 use crate::widgets::{Align, Column, FocusLabel, Label, Row};
 
 const DEFAULT_ROW_SPACING: i32 = 8;
@@ -260,6 +262,109 @@ impl Form {
     pub fn push_full_width(&mut self, widget: impl Widget + 'static) {
         self.inner.push(widget);
     }
+
+    /// Add a group of rows whose controls share a reactive `predicate` for
+    /// their enabled state (via [`Enableable::enabled_when`]).
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let outside = shared(true);
+    /// let form = Form::new().enabled_group(clone!(outside, move || outside.get()), |g| {
+    ///     g.row_natural("&Scale:", NumberInput::fit(5).with_unit("%"))
+    ///         .unlabeled(Checkbox::fit("Turn with the shape"));
+    /// });
+    /// # let _ = form;
+    /// ```
+    pub fn enabled_group(
+        mut self,
+        predicate: impl Fn() -> bool + 'static,
+        build: impl FnOnce(&mut EnabledFormGroup<'_>),
+    ) -> Self {
+        self.push_enabled_group(predicate, build);
+        self
+    }
+
+    /// Append a group of rows whose controls share a reactive `predicate` for
+    /// their enabled state.
+    pub fn push_enabled_group(
+        &mut self,
+        predicate: impl Fn() -> bool + 'static,
+        build: impl FnOnce(&mut EnabledFormGroup<'_>),
+    ) {
+        let mut group = EnabledFormGroup {
+            form: self,
+            predicate: Rc::new(predicate),
+        };
+        build(&mut group);
+    }
+}
+
+/// Scoped builder passed to [`Form::enabled_group`] / [`Form::push_enabled_group`]
+/// that wraps each added [`Enableable`] control with the group's shared
+/// predicate.
+pub struct EnabledFormGroup<'a> {
+    form: &'a mut Form,
+    predicate: Rc<dyn Fn() -> bool>,
+}
+
+impl EnabledFormGroup<'_> {
+    fn wrap<W: Enableable>(&self, control: W) -> Updating<W> {
+        let pred = self.predicate.clone();
+        control.enabled_when(move || pred())
+    }
+
+    /// Add a labeled row with `control` enabled according to the group's predicate.
+    pub fn row(&mut self, label: impl AsRef<str>, control: impl Enableable) -> &mut Self {
+        let wrapped = self.wrap(control);
+        self.form.push_row(label, wrapped);
+        self
+    }
+
+    /// Add a natural-width labeled row with `control` enabled according to the group's predicate.
+    pub fn row_natural(&mut self, label: impl AsRef<str>, control: impl Enableable) -> &mut Self {
+        let wrapped = self.wrap(control);
+        self.form.push_row_natural(label, wrapped);
+        self
+    }
+
+    /// Add a top-aligned labeled row with `control` enabled according to the group's predicate.
+    pub fn row_top(&mut self, label: impl AsRef<str>, control: impl Enableable) -> &mut Self {
+        let wrapped = self.wrap(control);
+        self.form.push_row_top(label, wrapped);
+        self
+    }
+
+    /// Add a labeled row with a trailing widget, both enabled according to the group's predicate.
+    pub fn row_with(
+        &mut self,
+        label: impl AsRef<str>,
+        control: impl Enableable,
+        trailing: impl Enableable,
+    ) -> &mut Self {
+        let control = self.wrap(control);
+        let trailing = self.wrap(trailing);
+        self.form.push_row_with(label, control, trailing);
+        self
+    }
+
+    /// Add an unlabeled control indented into the right column, enabled according to the group's predicate.
+    pub fn unlabeled(&mut self, control: impl Enableable) -> &mut Self {
+        let wrapped = self.wrap(control);
+        self.form.push_unlabeled(wrapped);
+        self
+    }
+
+    /// Add a muted helper note indented into the right column.
+    pub fn note(&mut self, text: impl Into<String>) -> &mut Self {
+        self.form.push_note(text);
+        self
+    }
+
+    /// Add a widget spanning both columns.
+    pub fn full_width(&mut self, widget: impl Widget + 'static) -> &mut Self {
+        self.form.push_full_width(widget);
+        self
+    }
 }
 
 impl Default for Form {
@@ -480,5 +585,63 @@ mod tests {
             tall.bounds().y,
             "top-aligned label starts flush with the top of a tall control"
         );
+    }
+
+    #[test]
+    fn enabled_when_and_enabled_group_compose_with_bind() {
+        use crate::shared::shared;
+        use crate::widgets::{Dropdown, NumberInput};
+
+        #[derive(Clone)]
+        struct ShadowDraft {
+            inner: bool,
+            scale: f64,
+            anchor: usize,
+            turn: bool,
+        }
+
+        let draft = shared(ShadowDraft {
+            inner: true,
+            scale: 100.0,
+            anchor: 1,
+            turn: true,
+        });
+
+        let scale = NumberInput::fit(5)
+            .bind(&draft, |s| s.scale, |s, v| s.scale = v)
+            .enabled_when(crate::clone!(draft, move || !draft.with(|s| s.inner)))
+            .shared();
+        let anchor = Dropdown::fit()
+            .with_items(["Top", "Center", "Bottom"])
+            .bind(&draft, |s| s.anchor, |s, i| s.anchor = i)
+            .shared();
+        let turn = Checkbox::fit("Turn with the shape")
+            .bind(&draft, |s| s.turn, |s, v| s.turn = v)
+            .shared();
+
+        let mut form = Form::new()
+            .row_natural("&Scale:", scale.clone())
+            .enabled_group(
+                crate::clone!(draft, move || !draft.with(|s| s.inner)),
+                |g| {
+                    g.row_natural("A&nchor:", anchor.clone())
+                        .unlabeled(turn.clone());
+                },
+            );
+
+        let backend = MockBackend::new(400, 240);
+        backend.render(&mut form);
+
+        // Initially inner == true: all three controls start disabled.
+        assert!(!scale.with(|s| s.widget().widget().is_enabled()));
+        assert!(!anchor.with(|a| a.widget().is_enabled()));
+        assert!(!turn.with(|t| t.widget().is_enabled()));
+
+        // Switching to outside shadow re-enables all three reactively.
+        draft.update(|s| s.inner = false);
+        backend.dispatch(&mut form, &Event::Tick);
+        assert!(scale.with(|s| s.widget().widget().is_enabled()));
+        assert!(anchor.with(|a| a.widget().is_enabled()));
+        assert!(turn.with(|t| t.widget().is_enabled()));
     }
 }
