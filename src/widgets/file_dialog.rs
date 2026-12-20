@@ -1,6 +1,12 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+thread_local! {
+    /// Last accepted directory per [`FileDialog::with_remembered_directory`] key.
+    static LAST_DIRS: RefCell<HashMap<String, PathBuf>> = RefCell::new(HashMap::new());
+}
 
 use crate::event::{Event, EventCtx, Key, NamedKey};
 use crate::geometry::{Rect, Size};
@@ -162,31 +168,73 @@ impl FileFilter {
 pub struct FileDialog {
     modal: Modal,
     /// Directory the next `show_*` opens at. Defaults to the process's current
-    /// working directory.
-    directory: PathBuf,
+    /// working directory; updated when a file is accepted so a reused dialog
+    /// reopens where the user last accepted a file.
+    directory: Rc<RefCell<PathBuf>>,
     /// File-type filters for the dropdown. Defaults to a lone "All Files".
     filters: Vec<FileFilter>,
+    /// Optional custom window title (defaults to `"Open"` / `"Save As"`).
+    title: Option<String>,
+    /// Optional key for persisting the last accepted directory across fresh
+    /// `FileDialog` instances passed to `show_open` / `show_save`.
+    remember_key: Option<String>,
 }
 
 impl FileDialog {
     pub fn new() -> Self {
         Self {
             modal: Modal::new(),
-            directory: std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            directory: Rc::new(RefCell::new(
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            )),
             filters: vec![FileFilter::all_files()],
+            title: None,
+            remember_key: None,
         }
     }
 
+    /// Set a custom title for the file dialog window, replacing the default
+    /// `"Open"` or `"Save As"`.
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Set (or replace) the window title after construction.
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        self.title = Some(title.into());
+    }
+
+    /// Remember the directory of the last accepted file under `key`, so fresh
+    /// `FileDialog` values created for [`EventCtx::show_open`](crate::EventCtx::show_open)
+    /// / [`EventCtx::show_save`](crate::EventCtx::show_save) reopen where the
+    /// user last was. [`with_directory`](Self::with_directory) acts as the
+    /// fallback until a file has been accepted under `key`.
+    pub fn with_remembered_directory(mut self, key: impl Into<String>) -> Self {
+        self.remember_key = Some(key.into());
+        self
+    }
+
     /// Set the directory the dialog opens at.
-    pub fn with_directory(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.directory = dir.into();
+    pub fn with_directory(self, dir: impl Into<PathBuf>) -> Self {
+        *self.directory.borrow_mut() = dir.into();
         self
     }
 
     /// Set the directory the next `show_*` opens at, after construction —
     /// handy for a shared dialog that should reopen near the current document.
     pub fn set_directory(&mut self, dir: impl Into<PathBuf>) {
-        self.directory = dir.into();
+        *self.directory.borrow_mut() = dir.into();
+    }
+
+    fn start_directory(&self) -> PathBuf {
+        if let Some(key) = self.remember_key.as_deref()
+            && let Some(saved) = LAST_DIRS.with_borrow(|m| m.get(key).cloned())
+            && saved.is_dir()
+        {
+            return saved;
+        }
+        self.directory.borrow().clone()
     }
 
     /// Replace the file-type filters. The first becomes the initial selection;
@@ -209,7 +257,8 @@ impl FileDialog {
         F: FnMut(&mut EventCtx, &Path) + 'static,
     {
         // No suggested name → the field opens empty and focused.
-        self.show("Open", None, Box::new(on_open));
+        let title = self.title.clone();
+        self.show(title.as_deref().unwrap_or("Open"), None, Box::new(on_open));
     }
 
     /// Open the dialog to choose a save destination. `suggested_name` pre-fills
@@ -221,7 +270,12 @@ impl FileDialog {
     where
         F: FnMut(&mut EventCtx, &Path) + 'static,
     {
-        self.show("Save As", Some(suggested_name.into()), Box::new(on_save));
+        let title = self.title.clone();
+        self.show(
+            title.as_deref().unwrap_or("Save As"),
+            Some(suggested_name.into()),
+            Box::new(on_save),
+        );
     }
 
     fn show(&mut self, title: &str, suggested_name: Option<String>, on_accept: AcceptHandler) {
@@ -232,7 +286,7 @@ impl FileDialog {
     /// The dialog [`show_open`](Self::show_open) would open, for the stack of
     /// dialogs an app keeps — see [`show_open`](crate::dialogs::show_open).
     pub(crate) fn open_request(&self, on_open: AcceptHandler) -> ModalRequest {
-        self.request("Open", None, on_open)
+        self.request(self.title.as_deref().unwrap_or("Open"), None, on_open)
     }
 
     /// The dialog [`show_save`](Self::show_save) would open, for the stack of
@@ -242,7 +296,11 @@ impl FileDialog {
         suggested_name: String,
         on_save: AcceptHandler,
     ) -> ModalRequest {
-        self.request("Save As", Some(suggested_name), on_save)
+        self.request(
+            self.title.as_deref().unwrap_or("Save As"),
+            Some(suggested_name),
+            on_save,
+        )
     }
 
     fn request(
@@ -252,7 +310,9 @@ impl FileDialog {
         on_accept: AcceptHandler,
     ) -> ModalRequest {
         let body = FileDialogBody::new(
+            self.start_directory(),
             self.directory.clone(),
+            self.remember_key.clone(),
             self.filters.clone(),
             suggested_name,
             on_accept,
@@ -359,6 +419,8 @@ struct FileDialogBody {
 
     // Navigation state.
     dir: PathBuf,
+    saved_directory: Rc<RefCell<PathBuf>>,
+    remember_key: Option<String>,
     filters: Vec<FileFilter>,
     /// Patterns the file list is currently filtered by — the selected filter's,
     /// or a one-off wildcard the user typed into the File name field.
@@ -378,6 +440,8 @@ struct FileDialogBody {
 impl FileDialogBody {
     fn new(
         dir: PathBuf,
+        saved_directory: Rc<RefCell<PathBuf>>,
+        remember_key: Option<String>,
         filters: Vec<FileFilter>,
         suggested_name: Option<String>,
         on_accept: AcceptHandler,
@@ -427,6 +491,8 @@ impl FileDialogBody {
             signals,
             on_accept,
             dir,
+            saved_directory,
+            remember_key,
             filters,
             active_patterns,
             save_mode: suggested_name.is_some(),
@@ -560,6 +626,17 @@ impl FileDialogBody {
             return;
         }
 
+        let accepted_dir = candidate
+            .parent()
+            .filter(|p| p.is_dir())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.dir.clone());
+        *self.saved_directory.borrow_mut() = accepted_dir.clone();
+        if let Some(key) = self.remember_key.as_deref() {
+            LAST_DIRS.with_borrow_mut(|m| {
+                m.insert(key.to_string(), accepted_dir);
+            });
+        }
         (self.on_accept)(ctx, &candidate);
         ctx.request_dismiss();
     }
@@ -1020,7 +1097,7 @@ mod tests {
     }
 
     /// Type `s` into the focused widget, one `Char` event per character.
-    fn type_text(backend: &MockBackend, dlg: &mut FileDialog, s: &str) {
+    fn type_text(backend: &MockBackend, dlg: &mut dyn Widget, s: &str) {
         for ch in s.chars() {
             backend.dispatch(
                 dlg,
@@ -1330,5 +1407,100 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_title_overrides_default_open_and_save_titles() {
+        let dir = unique_temp();
+        let backend = MockBackend::new(DIALOG_W, DIALOG_H);
+        let mut root = Container::new(DIALOG_W, DIALOG_H);
+
+        let open_dlg = FileDialog::new()
+            .with_directory(&dir)
+            .with_title("Insert Image");
+        crate::dialogs::show_open(open_dlg, |_, _| {});
+        backend.render(&mut root);
+        assert_eq!(backend.dialogs()[0].title, "Insert Image");
+        backend.dispatch(&mut root, &key(NamedKey::Escape, true));
+
+        let save_dlg = FileDialog::new()
+            .with_directory(&dir)
+            .with_title("Export PowerPoint");
+        crate::dialogs::show_save(save_dlg, "deck.pptx", |_, _| {});
+        backend.render(&mut root);
+        assert_eq!(backend.dialogs()[0].title, "Export PowerPoint");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remembered_directory_persists_across_fresh_file_dialogs() {
+        let base = unique_temp();
+        let sub = base.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let target = sub.join("note.txt");
+        std::fs::write(&target, b"hello").unwrap();
+
+        let remember_key = format!("test-remember-{}", base.file_name().unwrap().to_string_lossy());
+        let backend = MockBackend::new(DIALOG_W, DIALOG_H);
+        let mut root = Container::new(DIALOG_W, DIALOG_H);
+
+        let chosen: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let dlg = FileDialog::new()
+            .with_directory(&base)
+            .with_remembered_directory(&remember_key);
+        let slot = chosen.clone();
+        crate::dialogs::show_open(dlg, move |_, p| *slot.borrow_mut() = Some(p.to_path_buf()));
+        backend.render(&mut root);
+
+        // Accepting an absolute path inside `sub` records `sub` under `remember_key`.
+        type_text(&backend, &mut root, &target.to_string_lossy());
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(chosen.borrow().as_deref(), Some(target.as_path()));
+
+        // A fresh dialog with the same key and fallback `base` opens directly in `sub`.
+        let chosen2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let dlg2 = FileDialog::new()
+            .with_directory(&base)
+            .with_remembered_directory(&remember_key);
+        let slot2 = chosen2.clone();
+        crate::dialogs::show_open(dlg2, move |_, p| *slot2.borrow_mut() = Some(p.to_path_buf()));
+        backend.render(&mut root);
+        type_text(&backend, &mut root, "note.txt");
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(
+            chosen2.borrow().as_deref(),
+            Some(target.as_path()),
+            "second dialog resolved relative name inside the remembered directory"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn owned_file_dialog_remembers_last_accepted_directory() {
+        let base = unique_temp();
+        let sub = base.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let target = sub.join("note.txt");
+        std::fs::write(&target, b"hello").unwrap();
+
+        let backend = MockBackend::new(DIALOG_W, DIALOG_H);
+        let mut dlg = FileDialog::new().with_directory(&base);
+        let chosen: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        {
+            let chosen = chosen.clone();
+            dlg.show_open(move |_, p| *chosen.borrow_mut() = Some(p.to_path_buf()));
+        }
+        backend.render(&mut dlg);
+        type_text(&backend, &mut dlg, &target.to_string_lossy());
+        backend.dispatch(&mut dlg, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut dlg, &key(NamedKey::Enter, false));
+        assert_eq!(chosen.borrow().as_deref(), Some(target.as_path()));
+        assert_eq!(dlg.start_directory(), sub);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
