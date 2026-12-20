@@ -148,6 +148,12 @@ pub(crate) struct MessageRequest {
     /// The buttons of a confirmation box but Cancel, which comes last — each
     /// label with what it runs. Empty for a message box, which has just OK.
     buttons: Vec<(String, Handler)>,
+    /// Label for the trailing cancel button on a confirmation box (`None`
+    /// omits it). Defaults to `"Cancel"`.
+    cancel_label: Option<String>,
+    /// Index of the default / initially-focused button on a confirmation box.
+    /// `None` means the trailing cancel button (or button 0 if omitted).
+    default_button: Option<usize>,
     size: Option<Size>,
     on_dismiss: Option<Handler>,
     on_cancel: Option<Handler>,
@@ -166,6 +172,8 @@ impl MessageRequest {
             icon,
             message: message.into(),
             buttons: Vec::new(),
+            cancel_label: Some(CANCEL_LABEL.to_string()),
+            default_button: None,
             size: None,
             on_dismiss: None,
             on_cancel: None,
@@ -204,7 +212,9 @@ impl MessageRequest {
             return vec!["OK".to_string()];
         }
         let mut labels: Vec<String> = self.buttons.iter().map(|(l, _)| l.clone()).collect();
-        labels.push(CANCEL_LABEL.to_string());
+        if let Some(cancel) = &self.cancel_label {
+            labels.push(cancel.clone());
+        }
         labels
     }
 
@@ -214,6 +224,14 @@ impl MessageRequest {
         if !self.buttons.is_empty() {
             self.buttons.push((label, handler));
         }
+    }
+
+    pub(crate) fn set_cancel_label(&mut self, label: Option<String>) {
+        self.cancel_label = label;
+    }
+
+    pub(crate) fn set_default_button(&mut self, index: usize) {
+        self.default_button = Some(index);
     }
 
     pub(crate) fn set_size(&mut self, size: Size) {
@@ -317,6 +335,8 @@ impl Dialog {
             icon,
             message,
             buttons,
+            cancel_label,
+            default_button,
             size,
             on_dismiss,
             on_cancel,
@@ -338,14 +358,29 @@ impl Dialog {
                     (label, w, Some(handler))
                 })
                 .collect();
-            let cancel_w = confirm_button_w(painter, theme, CANCEL_LABEL);
-            row.push((CANCEL_LABEL.to_string(), cancel_w, None));
+            let cancel_idx = cancel_label.as_ref().map(|label| {
+                let w = confirm_button_w(painter, theme, label);
+                let idx = row.len();
+                row.push((label.clone(), w, None));
+                idx
+            });
+            let default_index = default_button
+                .filter(|&i| i < row.len())
+                .or(cancel_idx)
+                .unwrap_or(0);
             let size = size.unwrap_or_else(|| {
                 let total: i32 = row.iter().map(|(_, w, _)| w).sum();
                 let gaps = CONFIRM_BTN_GAP * (row.len() as i32 - 1);
                 fit(painter, theme, &message, icon, total + gaps)
             });
-            body = Box::new(ConfirmBody::new(icon, message, row, cancel.clone(), size));
+            body = Box::new(ConfirmBody::new(
+                icon,
+                message,
+                row,
+                cancel.clone(),
+                default_index,
+                size,
+            ));
             size
         };
         self.modal.set_on_cancel(move |ctx| {
@@ -495,8 +530,8 @@ struct ConfirmBody {
     message: Label,
     rect: Rect,
     body: Container,
-    /// Which of the container's children Cancel is.
-    cancel_index: usize,
+    /// Which of the container's children is the default / initially focused.
+    default_index: usize,
 }
 
 impl ConfirmBody {
@@ -507,6 +542,7 @@ impl ConfirmBody {
         message: Label,
         row: Vec<(String, i32, Option<Handler>)>,
         cancel: SharedHandler,
+        default_index: usize,
         size: Size,
     ) -> Self {
         // A centered button row along the bottom.
@@ -515,7 +551,6 @@ impl ConfirmBody {
         let mut x = (size.w - total) / 2;
         let y = size.h - BUTTON_H - PADDING;
         let mut body = Container::new(size.w, size.h);
-        let mut cancel_index = 0;
         for (i, (label, w, handler)) in row.into_iter().enumerate() {
             let rect = Rect::new(x, y, w, BUTTON_H);
             x += w + CONFIRM_BTN_GAP;
@@ -524,21 +559,20 @@ impl ConfirmBody {
                     handler(ctx);
                     ctx.request_dismiss();
                 }),
-                // Cancel is the default (Enter accelerator) and carries the
-                // visible default border, so a stray confirm key lands on the
-                // safe choice.
                 None => {
-                    cancel_index = i;
                     let cancel = cancel.clone();
-                    Button::new(rect, label)
-                        .with_default(true)
-                        .on_click(move |_, ctx| {
-                            if let Some(handler) = cancel.borrow_mut().as_mut() {
-                                handler(ctx);
-                            }
-                            ctx.request_dismiss();
-                        })
+                    Button::new(rect, label).on_click(move |_, ctx| {
+                        if let Some(handler) = cancel.borrow_mut().as_mut() {
+                            handler(ctx);
+                        }
+                        ctx.request_dismiss();
+                    })
                 }
+            };
+            let button = if i == default_index {
+                button.with_default(true)
+            } else {
+                button
             };
             body.push(button);
         }
@@ -548,7 +582,7 @@ impl ConfirmBody {
             message,
             rect: Rect::new(0, 0, 0, 0),
             body,
-            cancel_index,
+            default_index,
         }
     }
 }
@@ -584,9 +618,9 @@ impl Widget for ConfirmBody {
     }
 
     fn focus_first(&mut self) -> bool {
-        // Open with Cancel focused so Enter *and* a stray Space back out
-        // safely; confirming takes a deliberate Tab to an action.
-        self.body.focus_child(self.cancel_index)
+        // Open with the default button focused (Cancel by default, so Enter
+        // and a stray Space back out safely unless the caller chose another).
+        self.body.focus_child(self.default_index)
     }
 
     fn captures_pointer(&self) -> bool {

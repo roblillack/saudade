@@ -870,6 +870,39 @@ mod tests {
     }
 
     #[test]
+    fn confirm_handle_supports_custom_cancel_label_omission_and_default() {
+        let confirmed = Rc::new(Cell::new(0));
+        let cancelled = Rc::new(Cell::new(0));
+        let (c, x) = (confirmed.clone(), cancelled.clone());
+        let (backend, mut host, _) = window(move |cx| {
+            let (c, x) = (c.clone(), x.clone());
+            cx.show_confirm("Overwrite", "Replace the file?", "Replace", move |_| {
+                c.set(c.get() + 1)
+            })
+            .with_cancel_label("Keep")
+            .with_default_button(0)
+            .on_cancel(move |_| x.set(x.get() + 1));
+        });
+        click(&backend, &mut host, center(SHOW));
+        assert_eq!(host.dialogs.borrow().shown()[0].buttons, ["Replace", "Keep"]);
+        press(&backend, &mut host, NamedKey::Enter);
+        assert_eq!((confirmed.get(), cancelled.get()), (1, 0));
+
+        let cancelled2 = Rc::new(Cell::new(0));
+        let x2 = cancelled2.clone();
+        let (backend, mut host, _) = window(move |cx| {
+            let x2 = x2.clone();
+            cx.show_confirm("Proceed", "Continue?", "Yes", |_| {})
+                .without_cancel()
+                .on_cancel(move |_| x2.set(x2.get() + 1));
+        });
+        click(&backend, &mut host, center(SHOW));
+        assert_eq!(host.dialogs.borrow().shown()[0].buttons, ["Yes"]);
+        backend.dispatch(&mut host, &key(NamedKey::Escape));
+        assert_eq!(cancelled2.get(), 1);
+    }
+
+    #[test]
     fn a_confirmation_box_can_offer_more_than_one_action() {
         let chosen = Rc::new(RefCell::new(Vec::new()));
         let seen = chosen.clone();
@@ -1229,7 +1262,7 @@ mod tests {
         host.dialogs.borrow_mut().update(None);
         // What a handler in the preferences asks for is theirs.
         let seen = inner_cancels.clone();
-        let path = vec![outer.clone()];
+        let path = vec![outer.clone().into()];
         crate::dialogs::with_opener(path, || {
             crate::dialogs::show_modal("Add Account", body("Server"))
                 .on_cancel(move |_| seen.set(seen.get() + 1));
@@ -1282,7 +1315,7 @@ mod tests {
                     .show_modal("Outer", Column::new().with_padding(16).add(more))
                     .on_cancel(move |_| oc.set(oc.get() + 1))
                     .on_dismiss(move |_| od.set(od.get() + 1));
-                *outer_slot.borrow_mut() = Some(outer);
+                *outer_slot.borrow_mut() = Some(outer.into());
             }))
             .add(
                 crate::widgets::Timer::new(std::time::Duration::ZERO).on_tick(move |_, _, _| {

@@ -203,16 +203,6 @@ impl DialogHandle {
         })
     }
 
-    /// Run `handler` when the dialog is accepted — closed via
-    /// [`EventCtx::request_accept`] — before [`on_dismiss`](Self::on_dismiss).
-    pub fn on_accept(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        self.configure(|request| {
-            if let Request::Modal(m) = request {
-                m.on_accept = Some(Box::new(handler));
-            }
-        })
-    }
-
     /// Run `handler` when the dialog closes, telling it whether it was
     /// `Accepted`, `Cancelled`, or `Dismissed`, before
     /// [`on_dismiss`](Self::on_dismiss).
@@ -331,6 +321,14 @@ impl ConfirmHandle {
         Self(self.0.on_cancel(handler))
     }
 
+    /// See [`DialogHandle::on_close`].
+    pub fn on_close(
+        self,
+        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
+    ) -> Self {
+        Self(self.0.on_close(handler))
+    }
+
     /// Another button for the confirmation box, `label`ed and running `handler`
     /// before the box closes, placed after the ones before it and before
     /// Cancel: "Save", "Don't Save", "Cancel".
@@ -346,6 +344,37 @@ impl ConfirmHandle {
             }
         }))
     }
+
+    /// Change the label of the trailing cancel button (default `"Cancel"`),
+    /// e.g. `"No"` or `"Keep Editing"`.
+    pub fn with_cancel_label(self, label: impl Into<String>) -> Self {
+        let label = label.into();
+        Self(self.0.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_cancel_label(Some(label));
+            }
+        }))
+    }
+
+    /// Omit the trailing cancel button. Escape and the window's close button
+    /// still cancel the box.
+    pub fn without_cancel(self) -> Self {
+        Self(self.0.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_cancel_label(None);
+            }
+        }))
+    }
+
+    /// Choose which button (0-indexed, left to right) is the default and
+    /// starts focused. Defaults to the trailing cancel button.
+    pub fn with_default_button(self, index: usize) -> Self {
+        Self(self.0.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_default_button(index);
+            }
+        }))
+    }
 }
 
 impl Deref for ConfirmHandle {
@@ -358,6 +387,63 @@ impl Deref for ConfirmHandle {
 
 impl From<ConfirmHandle> for DialogHandle {
     fn from(handle: ConfirmHandle) -> Self {
+        handle.0
+    }
+}
+
+/// Handle returned by [`show_modal`] and [`EventCtx::show_modal`].
+///
+/// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
+/// [`close`](DialogHandle::close), and adds [`on_accept`](Self::on_accept) so
+/// accept handlers are only offered on modal dialogs.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ModalHandle(DialogHandle);
+
+impl ModalHandle {
+    /// See [`DialogHandle::with_size`].
+    pub fn with_size(self, width: i32, height: i32) -> Self {
+        Self(self.0.with_size(width, height))
+    }
+
+    /// Run `handler` when the modal is accepted via
+    /// [`EventCtx::request_accept`], before [`on_dismiss`](Self::on_dismiss).
+    pub fn on_accept(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.configure(|request| {
+            if let Request::Modal(m) = request {
+                m.on_accept = Some(Box::new(handler));
+            }
+        }))
+    }
+
+    /// See [`DialogHandle::on_cancel`].
+    pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.on_cancel(handler))
+    }
+
+    /// See [`DialogHandle::on_close`].
+    pub fn on_close(
+        self,
+        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
+    ) -> Self {
+        Self(self.0.on_close(handler))
+    }
+
+    /// See [`DialogHandle::on_dismiss`].
+    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.on_dismiss(handler))
+    }
+}
+
+impl Deref for ModalHandle {
+    type Target = DialogHandle;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<ModalHandle> for DialogHandle {
+    fn from(handle: ModalHandle) -> Self {
         handle.0
     }
 }
@@ -454,9 +540,9 @@ pub fn show_confirm(
 
 /// Open a dialog of the app's own: `content` in a window titled `title`. See
 /// [`EventCtx::show_modal`].
-pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> DialogHandle {
+pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> ModalHandle {
     let request = ModalRequest::new(title.into(), Box::new(content));
-    DialogHandle::queue(Request::Modal(request))
+    ModalHandle(DialogHandle::queue(Request::Modal(request)))
 }
 
 /// Ask for a file to open, in a file dialog with `dialog`'s filters and

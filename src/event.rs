@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
-use crate::dialogs::{self, ConfirmHandle, DialogHandle};
+use crate::dialogs::{self, ConfirmHandle, DialogHandle, ModalHandle};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
@@ -1061,7 +1061,7 @@ impl EventCtx {
         &mut self,
         title: impl Into<String>,
         content: impl Widget + 'static,
-    ) -> DialogHandle {
+    ) -> ModalHandle {
         dialogs::show_modal(title, content)
     }
 
