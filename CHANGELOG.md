@@ -12,6 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- The Color dialog, after the Windows 3.1 common dialog: a grid of the basic
+  colors — and of the app's own, with `ColorDialog::with_custom_colors` — a
+  sample of the color picked, and its red, green and blue as sliders,
+  numbers and a hex code. `EventCtx::show_color(title, initial)` and
+  `dialogs::show_color` open it, and hand the color picked to `on_accept`;
+  `show_dialog` takes a `ColorDialog`. `ColorButton` is a button whose face
+  is a color: pressing it opens the dialog, and it binds to a model's color
+  like any other control.
 - `Widget::takes_key(key, modifiers)`: a focused widget takes a key itself,
   ahead of the accelerators around it. A `TextEditor` takes Enter for a new
   line instead of pressing a dialog's default button — not when read-only.
