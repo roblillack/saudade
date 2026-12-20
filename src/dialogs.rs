@@ -54,7 +54,11 @@ use std::rc::Rc;
 use crate::event::{CloseOutcome, EventCtx};
 use crate::geometry::Size;
 use crate::widget::Widget;
-use crate::widgets::{DialogFrame, DialogIcon, FileDialog, MessageRequest, ModalRequest};
+use crate::widget_ext::WidgetExt;
+use crate::widgets::{
+    Column, DialogFrame, DialogIcon, FileDialog, FocusLabel, MessageRequest, ModalRequest,
+    TextInput,
+};
 
 thread_local! {
     /// What has been asked for and not yet taken by a stack: see
@@ -133,12 +137,77 @@ pub(crate) fn with_opener<R>(path: Vec<DialogHandle>, f: impl FnOnce() -> R) -> 
     f()
 }
 
+type PromptValidator = Box<dyn FnMut(&str) -> Result<(), String>>;
+type PromptAccept = Box<dyn FnMut(&mut EventCtx, String)>;
+type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
+type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
+
+/// Configuration for a single-line text prompt opened with [`show_prompt`].
+pub(crate) struct PromptRequest {
+    title: String,
+    label: String,
+    initial: String,
+    ok_label: String,
+    cancel_label: String,
+    validate: Option<PromptValidator>,
+    on_ok: PromptAccept,
+    size: Option<Size>,
+    on_cancel: Option<DismissHandler>,
+    on_close: Option<CloseHandler>,
+    on_dismiss: Option<DismissHandler>,
+}
+
+impl PromptRequest {
+    pub(crate) fn into_modal_request(self) -> ModalRequest {
+        let mut input = TextInput::fit(28).with_text(&self.initial);
+        input.select_all();
+        let input = input.shared();
+
+        let body = Column::new()
+            .with_spacing(6)
+            .add(FocusLabel::fit(&self.label))
+            .add(input.clone());
+
+        let mut validate = self.validate;
+        let input_read = input.clone();
+        let frame = DialogFrame::builder(body)
+            .with_ok_label(self.ok_label)
+            .with_cancel_label(self.cancel_label)
+            .on_submit(move |_| {
+                let text = input_read.with(TextInput::text);
+                if let Some(check) = validate.as_mut() {
+                    check(&text)?;
+                }
+                Ok(text)
+            })
+            .build();
+
+        let slot = frame.result_slot();
+        let mut on_ok = self.on_ok;
+        ModalRequest {
+            title: self.title,
+            content: Box::new(frame),
+            size: self.size,
+            on_accept: Some(Box::new(move |ctx| {
+                if let Some(text) = slot.borrow_mut().take() {
+                    on_ok(ctx, text);
+                }
+            })),
+            on_cancel: self.on_cancel,
+            on_close: self.on_close,
+            on_dismiss: self.on_dismiss,
+        }
+    }
+}
+
 /// What a [`DialogHandle`] opens.
 pub(crate) enum Request {
     /// A message or confirmation box.
     Message(MessageRequest),
     /// A dialog of the app's own, a file dialog included.
     Modal(ModalRequest),
+    /// A single-line text prompt, turned into a modal when opened.
+    Prompt(PromptRequest),
 }
 
 impl Request {
@@ -150,6 +219,7 @@ impl Request {
         match self {
             Request::Message(m) => m.title(),
             Request::Modal(m) => &m.title,
+            Request::Prompt(p) => &p.title,
         }
     }
 }
@@ -196,6 +266,7 @@ impl DialogHandle {
         self.configure(|request| match request {
             Request::Message(m) => m.set_size(size),
             Request::Modal(m) => m.size = Some(size),
+            Request::Prompt(p) => p.size = Some(size),
         })
     }
 
@@ -208,6 +279,7 @@ impl DialogHandle {
         self.configure(|request| match request {
             Request::Message(m) => m.set_on_dismiss(Box::new(handler)),
             Request::Modal(m) => m.on_dismiss = Some(Box::new(handler)),
+            Request::Prompt(p) => p.on_dismiss = Some(Box::new(handler)),
         })
     }
 
@@ -218,6 +290,7 @@ impl DialogHandle {
         self.configure(|request| match request {
             Request::Message(m) => m.set_on_close(Box::new(handler)),
             Request::Modal(m) => m.on_close = Some(Box::new(handler)),
+            Request::Prompt(p) => p.on_close = Some(Box::new(handler)),
         })
     }
 
@@ -231,6 +304,7 @@ impl DialogHandle {
         self.configure(|request| match request {
             Request::Message(m) => m.set_on_cancel(Box::new(handler)),
             Request::Modal(m) => m.on_cancel = Some(Box::new(handler)),
+            Request::Prompt(p) => p.on_cancel = Some(Box::new(handler)),
         })
     }
 
@@ -506,6 +580,81 @@ impl<T> From<ModalHandle<T>> for DialogHandle {
     }
 }
 
+/// Handle returned by [`show_prompt`] and [`EventCtx::show_prompt`].
+///
+/// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
+/// [`close`](DialogHandle::close), and adds inline validation and button-label
+/// options for single-line text prompts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PromptHandle(DialogHandle);
+
+impl PromptHandle {
+    /// Validate the entered text when OK is pressed. Returning `Err(msg)` shows
+    /// `msg` inline and keeps the prompt open; returning `Ok(())` accepts and
+    /// passes the text to `on_ok`.
+    pub fn validate(self, validator: impl FnMut(&str) -> Result<(), String> + 'static) -> Self {
+        Self(self.0.configure(|request| {
+            if let Request::Prompt(p) = request {
+                p.validate = Some(Box::new(validator));
+            }
+        }))
+    }
+
+    /// Set the primary button's label (default `"OK"`), e.g. `"Rename"`.
+    pub fn with_ok_label(self, label: impl Into<String>) -> Self {
+        let label = label.into();
+        Self(self.0.configure(|request| {
+            if let Request::Prompt(p) = request {
+                p.ok_label = label;
+            }
+        }))
+    }
+
+    /// Set the cancel button's label (default `"Cancel"`).
+    pub fn with_cancel_label(self, label: impl Into<String>) -> Self {
+        let label = label.into();
+        Self(self.0.configure(|request| {
+            if let Request::Prompt(p) = request {
+                p.cancel_label = label;
+            }
+        }))
+    }
+
+    /// See [`DialogHandle::with_size`].
+    pub fn with_size(self, width: i32, height: i32) -> Self {
+        Self(self.0.with_size(width, height))
+    }
+
+    /// See [`DialogHandle::on_cancel`].
+    pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.on_cancel(handler))
+    }
+
+    /// See [`DialogHandle::on_close`].
+    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
+        Self(self.0.on_close(handler))
+    }
+
+    /// See [`DialogHandle::on_dismiss`].
+    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        Self(self.0.on_dismiss(handler))
+    }
+}
+
+impl Deref for PromptHandle {
+    type Target = DialogHandle;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<PromptHandle> for DialogHandle {
+    fn from(handle: PromptHandle) -> Self {
+        handle.0
+    }
+}
+
 /// What has been asked for since the last call, in order, and whether a
 /// dialog is to be closed from outside: for the stack to act on.
 pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
@@ -618,6 +767,32 @@ pub fn show_dialog<T: 'static>(title: impl Into<String>, frame: DialogFrame<T>) 
         handle: DialogHandle::queue(Request::Modal(request)),
         result,
     }
+}
+
+/// Open a single-line text prompt titled `title` with a mnemonic-capable
+/// `label` (e.g. `"&Name:"`) and pre-selected `initial` text; `on_ok` runs
+/// with the entered string when accepted. Chain [`PromptHandle::validate`] for
+/// inline validation. See [`EventCtx::show_prompt`].
+pub fn show_prompt(
+    title: impl Into<String>,
+    label: impl Into<String>,
+    initial: impl Into<String>,
+    on_ok: impl FnMut(&mut EventCtx, String) + 'static,
+) -> PromptHandle {
+    let request = PromptRequest {
+        title: title.into(),
+        label: label.into(),
+        initial: initial.into(),
+        ok_label: "OK".to_string(),
+        cancel_label: "Cancel".to_string(),
+        validate: None,
+        on_ok: Box::new(on_ok),
+        size: None,
+        on_cancel: None,
+        on_close: None,
+        on_dismiss: None,
+    };
+    PromptHandle(DialogHandle::queue(Request::Prompt(request)))
 }
 
 /// Ask for a file to open, in a file dialog with `dialog`'s filters and

@@ -424,6 +424,20 @@ impl Dialogs {
                 modal.open_request(request);
                 (Window::Modal(modal), shown)
             }
+            Request::Prompt(prompt) => {
+                let request = prompt.into_modal_request();
+                let shown = ShownDialog {
+                    title: request.title.clone(),
+                    message: None,
+                    icon: None,
+                    buttons: Vec::new(),
+                    opener: None,
+                };
+                let mut modal = Modal::new();
+                modal.layout(over);
+                modal.open_request(request);
+                (Window::Modal(modal), shown)
+            }
         };
         handle.set_open();
         siblings.push(Entry {
@@ -1691,5 +1705,65 @@ mod tests {
         backend.dispatch(&mut root, &key(NamedKey::Escape));
         assert!(backend.dialogs().is_empty());
         assert_eq!(seen.borrow().len(), 1);
+    }
+
+    #[test]
+    fn show_prompt_validates_replaces_selected_text_and_handles_cancel() {
+        let renamed = Rc::new(RefCell::new(None::<String>));
+        let cancelled = Rc::new(Cell::new(0));
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let (r, c, o) = (renamed.clone(), cancelled.clone(), outcomes.clone());
+
+        let backend = MockBackend::new(400, 300);
+        let mut root = Container::new(400, 300);
+        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Old", move |_, text| {
+            *r.borrow_mut() = Some(text);
+        })
+        .with_ok_label("Rename")
+        .validate(|s| {
+            if s.trim().is_empty() {
+                Err("Name cannot be empty.".into())
+            } else {
+                Ok(())
+            }
+        })
+        .on_cancel(move |_| c.set(c.get() + 1))
+        .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+        backend.render(&mut root);
+        assert_eq!(backend.dialogs()[0].title, "Rename Slide");
+
+        // Initial text is selected, so Backspace clears it in one keystroke.
+        backend.dispatch(&mut root, &key(NamedKey::Backspace));
+        press(&backend, &mut root, NamedKey::Enter);
+        assert_eq!(backend.dialogs().len(), 1, "empty name vetoed by validator");
+        assert!(renamed.borrow().is_none());
+
+        // Type a new name and press Rename.
+        for ch in "Intro".chars() {
+            backend.dispatch(
+                &mut root,
+                &Event::Char {
+                    ch,
+                    modifiers: Modifiers::default(),
+                },
+            );
+        }
+        assert!(backend.click_dialog_button(&mut root, "Rename"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(renamed.borrow().as_deref(), Some("Intro"));
+        assert_eq!(cancelled.get(), 0);
+        assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Accepted]);
+
+        // Escape cancels without invoking on_ok.
+        let (r2, c2) = (renamed.clone(), cancelled.clone());
+        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Intro", move |_, text| {
+            *r2.borrow_mut() = Some(text);
+        })
+        .on_cancel(move |_| c2.set(c2.get() + 1));
+        backend.render(&mut root);
+        backend.cancel_dialog(&mut root);
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(renamed.borrow().as_deref(), Some("Intro"));
+        assert_eq!(cancelled.get(), 1);
     }
 }
