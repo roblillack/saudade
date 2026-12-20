@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::decorator::Decorator;
-use crate::event::{Event, EventCtx};
+use crate::event::{Event, EventCtx, Ime, Key, NamedKey};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
 use crate::shared::Shared;
@@ -18,6 +18,19 @@ const DEFAULT_PADDING: i32 = 14;
 const DEFAULT_SPACING: i32 = 8;
 const ERROR_LINE_H: i32 = 18;
 const ERROR_COLOR: Color = Color::rgb(192, 0, 0);
+
+fn is_content_edit(event: &Event, content_bounds: Option<Rect>) -> bool {
+    match event {
+        Event::Char { ch, .. } => !matches!(*ch, '\r' | '\n' | '\t'),
+        Event::Ime(Ime::Commit(s)) => !s.is_empty(),
+        Event::KeyDown {
+            key: Key::Named(NamedKey::Backspace | NamedKey::Delete),
+            ..
+        } => true,
+        Event::PointerDown { pos, .. } => content_bounds.is_some_and(|b| b.contains(*pos)),
+        _ => false,
+    }
+}
 
 type SubmitHandler<T> = Box<dyn FnMut(&mut EventCtx) -> Result<T, String>>;
 type ValidateAction = Box<dyn FnMut(&mut EventCtx) -> Result<(), String>>;
@@ -235,9 +248,14 @@ impl<T: 'static> Decorator for DialogFrame<T> {
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        let had_error = self.error_mounted && self.error.with(|l| !l.text().is_empty());
+        let content_bounds = self.inner.child(0).map(Widget::bounds);
         self.inner.event(event, ctx);
         if self.error_dirty.replace(false) {
             self.sync_error_layout();
+            ctx.request_paint();
+        } else if had_error && is_content_edit(event, content_bounds) {
+            self.clear_error();
             ctx.request_paint();
         }
     }
@@ -914,5 +932,43 @@ mod tests {
             reserved_err.bounds().w > 0 && reserved_err.bounds().h == ERROR_LINE_H,
             "with_error_line mounts the error slot upfront"
         );
+    }
+
+    #[test]
+    fn typing_in_content_clears_inline_error() {
+        let input = TextInput::new(Rect::sized(180, 22))
+            .with_text("old")
+            .with_select_all(true)
+            .shared();
+        let input_check = input.clone();
+        let frame = DialogFrame::builder(input.clone())
+            .on_ok(move |_| {
+                if input_check.with(TextInput::text).trim().len() < 4 {
+                    Err("Too short.".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .build();
+        let err_label = frame.error.clone();
+
+        let backend = MockBackend::new(320, 160);
+        let mut root = Container::new(320, 160);
+        crate::dialogs::show_dialog("Rename", frame).with_size(280, 140);
+        backend.render(&mut root);
+
+        press_enter(&backend, &mut root);
+        assert_eq!(err_label.with(|l| l.text().to_string()), "Too short.");
+
+        // Typing into the pre-selected input replaces "old" and auto-clears the error.
+        backend.dispatch(
+            &mut root,
+            &Event::Char {
+                ch: 'A',
+                modifiers: Default::default(),
+            },
+        );
+        assert_eq!(input.with(TextInput::text), "A");
+        assert_eq!(err_label.with(|l| l.text().to_string()), "");
     }
 }

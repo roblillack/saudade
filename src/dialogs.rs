@@ -163,9 +163,10 @@ pub(crate) struct PromptRequest {
 
 impl PromptRequest {
     pub(crate) fn into_modal_request(self) -> ModalRequest {
-        let mut input = TextInput::fit(28).with_text(&self.initial);
-        input.select_all();
-        let input = input.shared();
+        let input = TextInput::fit(28)
+            .with_text(&self.initial)
+            .with_select_all(true)
+            .shared();
 
         let body = Column::new()
             .with_spacing(6)
