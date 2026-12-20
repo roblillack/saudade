@@ -187,6 +187,9 @@ pub struct FileDialog {
     /// Optional key for persisting the last accepted directory across fresh
     /// `FileDialog` instances passed to `show_open` / `show_save`.
     remember_key: Option<String>,
+    /// Optional extension appended automatically on Save when the chosen path
+    /// has none (without a leading dot, e.g. `"deck"`).
+    default_extension: Option<String>,
 }
 
 /// A cheaply cloneable preset for [`FileDialog`] — shares its filters, title,
@@ -212,6 +215,7 @@ impl Clone for FileDialog {
             filters: self.filters.clone(),
             title: self.title.clone(),
             remember_key: self.remember_key.clone(),
+            default_extension: self.default_extension.clone(),
         }
     }
 }
@@ -227,7 +231,17 @@ impl FileDialog {
             filters: vec![FileFilter::all_files()],
             title: None,
             remember_key: None,
+            default_extension: None,
         }
+    }
+
+    /// Automatically append `ext` (with or without a leading `.`) on Save when
+    /// the user enters a filename without an extension. Ignored on Open.
+    pub fn with_default_extension(mut self, ext: impl Into<String>) -> Self {
+        let ext = ext.into();
+        let trimmed = ext.trim_start_matches('.').to_string();
+        self.default_extension = (!trimmed.is_empty()).then_some(trimmed);
+        self
     }
 
     /// Set a custom title for the file dialog window, replacing the default
@@ -370,10 +384,14 @@ impl FileDialog {
         suggested_name: Option<String>,
         on_accept: AcceptHandler,
     ) -> ModalRequest {
+        let default_extension = suggested_name
+            .as_ref()
+            .and_then(|_| self.default_extension.clone());
         let body = FileDialogBody::new(
             self.start_directory(),
             self.directory.clone(),
             self.remember_key.clone(),
+            default_extension,
             self.filters.clone(),
             suggested_name,
             on_accept,
@@ -482,6 +500,7 @@ struct FileDialogBody {
     dir: PathBuf,
     saved_directory: Rc<RefCell<PathBuf>>,
     remember_key: Option<String>,
+    default_extension: Option<String>,
     filters: Vec<FileFilter>,
     /// Patterns the file list is currently filtered by — the selected filter's,
     /// or a one-off wildcard the user typed into the File name field.
@@ -503,6 +522,7 @@ impl FileDialogBody {
         dir: PathBuf,
         saved_directory: Rc<RefCell<PathBuf>>,
         remember_key: Option<String>,
+        default_extension: Option<String>,
         filters: Vec<FileFilter>,
         suggested_name: Option<String>,
         on_accept: AcceptHandler,
@@ -554,6 +574,7 @@ impl FileDialogBody {
             dir,
             saved_directory,
             remember_key,
+            default_extension,
             filters,
             active_patterns,
             save_mode: suggested_name.is_some(),
@@ -671,7 +692,7 @@ impl FileDialogBody {
             return;
         }
 
-        let candidate = {
+        let mut candidate = {
             let p = Path::new(&raw);
             if p.is_absolute() {
                 p.to_path_buf()
@@ -685,6 +706,12 @@ impl FileDialogBody {
             self.set_dir(candidate);
             ctx.request_paint();
             return;
+        }
+
+        if let Some(ext) = self.default_extension.as_deref()
+            && candidate.extension().is_none()
+        {
+            candidate.set_extension(ext);
         }
 
         let accepted_dir = candidate
@@ -1637,6 +1664,60 @@ mod tests {
         backend.dispatch(&mut dlg, &key(NamedKey::Enter, false));
         assert_eq!(chosen.borrow().as_deref(), Some(target.as_path()));
         assert_eq!(dlg.start_directory(), sub);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn default_extension_appends_on_save_only_when_missing() {
+        let base = unique_temp();
+        let backend = MockBackend::new(DIALOG_W + 40, DIALOG_H + 40);
+        let mut root = Container::new(DIALOG_W + 40, DIALOG_H + 40);
+        let preset = FileDialog::new()
+            .with_directory(&base)
+            .with_default_extension(".deck");
+
+        // Save without extension → gets ".deck".
+        let saved1: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let slot1 = saved1.clone();
+        crate::dialogs::show_save(preset.clone(), "slides", move |_, p| {
+            *slot1.borrow_mut() = Some(p.to_path_buf())
+        });
+        backend.render(&mut root);
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(
+            saved1.borrow().as_deref(),
+            Some(base.join("slides.deck").as_path())
+        );
+
+        // Save with explicit extension → preserved.
+        let saved2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let slot2 = saved2.clone();
+        crate::dialogs::show_save(preset.clone(), "export.pptx", move |_, p| {
+            *slot2.borrow_mut() = Some(p.to_path_buf())
+        });
+        backend.render(&mut root);
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(
+            saved2.borrow().as_deref(),
+            Some(base.join("export.pptx").as_path())
+        );
+
+        // Open ignores default_extension.
+        let bare = base.join("README");
+        std::fs::write(&bare, b"hi").unwrap();
+        let opened: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let slot3 = opened.clone();
+        crate::dialogs::show_open(preset, move |_, p| {
+            *slot3.borrow_mut() = Some(p.to_path_buf())
+        });
+        backend.render(&mut root);
+        type_text(&backend, &mut root, "README");
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(opened.borrow().as_deref(), Some(bare.as_path()));
 
         let _ = std::fs::remove_dir_all(&base);
     }

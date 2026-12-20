@@ -34,6 +34,7 @@ pub struct Checkbox {
     armed: bool,
     focused: bool,
     enabled: bool,
+    fit: bool,
     on_toggle: Option<ToggleHandler>,
     redraw: Redraw,
 }
@@ -48,8 +49,18 @@ impl Checkbox {
             armed: false,
             focused: false,
             enabled: true,
+            fit: false,
             on_toggle: None,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// A checkbox sized to fit its check box and label when the window or
+    /// dialog opens (see [`Widget::fit`]).
+    pub fn fit(label: impl Into<String>) -> Self {
+        Self {
+            fit: true,
+            ..Self::new(Rect::sized(0, 0), label)
         }
     }
 
@@ -266,7 +277,18 @@ impl Widget for Checkbox {
         self.focused = focused;
     }
 
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if !self.fit {
+            return;
+        }
+        let measured = painter.measure_text(&self.label, theme.font_size);
+        let w = BOX_SIZE + LABEL_GAP + measured.w + FOCUS_PAD_X;
+        let h = measured.h.max(BOX_SIZE) + 4;
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
+    }
+
     fn layout(&mut self, bounds: Rect) {
+        self.fit = false;
         if self.rect != bounds {
             self.redraw.request_moved();
         }

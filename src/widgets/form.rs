@@ -318,7 +318,7 @@ mod tests {
         let short = TextInput::fit(16).shared();
         let long = TextInput::fit(16).shared();
         let extra = Button::fit("…").shared();
-        let check = Checkbox::new(Rect::sized(120, 18), "Private").shared();
+        let check = Checkbox::fit("Private").shared();
 
         let mut form = Form::new()
             .row("&ID:", short.clone())
@@ -409,5 +409,35 @@ mod tests {
             narrow.bounds().w,
             wide.bounds().w
         );
+    }
+
+    #[test]
+    fn form_hosts_fitted_checkbox_number_input_button_group_and_bevel() {
+        use crate::widgets::{Bevel, ButtonGroup, NumberInput};
+
+        let font = include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(440, 260)
+            .with_sans_font(crate::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"));
+
+        let num = NumberInput::fit(5).with_unit("px").shared();
+        let group = ButtonGroup::fit_horizontal()
+            .with_buttons(["Outer", "Inner"])
+            .shared();
+        let check = Checkbox::fit("Turn with the shape").shared();
+        let divider = Bevel::horizontal().shared();
+
+        let mut form = Form::new()
+            .row_natural("&Blur:", num.clone())
+            .row_natural("&Kind:", group.clone())
+            .full_width(divider.clone())
+            .unlabeled(check.clone());
+
+        backend.render(&mut form);
+
+        assert!(num.bounds().w > 40 && num.bounds().h >= 22);
+        assert!(group.bounds().w > 60 && group.bounds().h >= 24);
+        assert!(check.bounds().w > 80 && check.bounds().h >= 17);
+        assert_eq!(divider.bounds().h, 2);
+        assert!(divider.bounds().w > 100);
     }
 }

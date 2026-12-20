@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Form-ready widget polish: `Checkbox::fit`, `NumberInput::fit`,
+  `ButtonGroup::fit` / `fit_horizontal` / `fit_vertical`, `Bevel::horizontal`,
+  `TextInput::with_password` / `set_password` / `is_password` (bullet masking
+  with Copy/Cut blocked), and `FileDialog::with_default_extension`.
 - `List::on_select` / `set_on_select` and `List::on_activate` /
   `set_on_activate` callbacks for selection changes and row activations
   (double-click or Enter), composing directly with `ActionSender::map`. (#157)

@@ -30,6 +30,13 @@ impl Bevel {
         }
     }
 
+    /// A 2-px-tall horizontal etched divider for layout containers such as
+    /// [`Column`](crate::Column) and [`Form::full_width`](crate::Form::full_width),
+    /// stretching to whatever width it is laid out into.
+    pub fn horizontal() -> Self {
+        Self::etched_line(0, 0, 0)
+    }
+
     pub fn raised(rect: Rect) -> Self {
         Self {
             rect,
