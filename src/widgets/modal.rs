@@ -1,4 +1,4 @@
-use crate::event::{Event, EventCtx, Key, NamedKey};
+use crate::event::{CloseOutcome, CloseRequest, Event, EventCtx, Key, NamedKey};
 use crate::geometry::{Point, Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -6,6 +6,7 @@ use crate::theme::Theme;
 use crate::widget::{PopupKind, PopupRequest, Widget};
 
 pub(crate) type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
+pub(crate) type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
 
 /// A modal dialog hosted in its own top-level window.
 ///
@@ -75,7 +76,9 @@ pub struct Modal {
     frozen_origin: Option<Point>,
     content: Option<Box<dyn Widget>>,
     on_dismiss: Option<DismissHandler>,
+    on_accept: Option<DismissHandler>,
     on_cancel: Option<DismissHandler>,
+    on_close: Option<CloseHandler>,
     /// `show` and `dismiss` open or close the dialog outside an event of its
     /// own, and repaint the whole window through it: the dialog comes and goes
     /// over everything, and with the window it may be hosted in.
@@ -92,7 +95,9 @@ impl Modal {
             frozen_origin: None,
             content: None,
             on_dismiss: None,
+            on_accept: None,
             on_cancel: None,
+            on_close: None,
             redraw: Redraw::new(),
         }
     }
@@ -109,6 +114,18 @@ impl Modal {
         self.on_dismiss = Some(Box::new(handler));
     }
 
+    /// Install a handler run when the dialog is accepted — closed via
+    /// [`EventCtx::request_accept`] — before [`on_dismiss`](Self::on_dismiss).
+    pub fn on_accept(mut self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        self.on_accept = Some(Box::new(handler));
+        self
+    }
+
+    /// Install (or replace) the accept handler after construction.
+    pub fn set_on_accept(&mut self, handler: impl FnMut(&mut EventCtx) + 'static) {
+        self.on_accept = Some(Box::new(handler));
+    }
+
     /// Install a handler run when the dialog is cancelled — closed with
     /// Escape or the window's close button rather than by its content's
     /// [`request_dismiss`](EventCtx::request_dismiss) — after the content's
@@ -122,6 +139,24 @@ impl Modal {
     /// Install (or replace) the cancel handler after construction.
     pub fn set_on_cancel(&mut self, handler: impl FnMut(&mut EventCtx) + 'static) {
         self.on_cancel = Some(Box::new(handler));
+    }
+
+    /// Install a handler told how the dialog closed (`Accepted`, `Cancelled`,
+    /// or `Dismissed`), run before [`on_dismiss`](Self::on_dismiss).
+    pub fn on_close(
+        mut self,
+        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
+    ) -> Self {
+        self.on_close = Some(Box::new(handler));
+        self
+    }
+
+    /// Install (or replace) the close-outcome handler after construction.
+    pub fn set_on_close(
+        &mut self,
+        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
+    ) {
+        self.on_close = Some(Box::new(handler));
     }
 
     /// Open the dialog, centered over the parent, as big as `content` — see
@@ -177,13 +212,21 @@ impl Modal {
             content,
             size,
             on_dismiss,
+            on_accept,
             on_cancel,
+            on_close,
         } = request;
         if let Some(handler) = on_dismiss {
             self.on_dismiss = Some(handler);
         }
+        if let Some(handler) = on_accept {
+            self.on_accept = Some(handler);
+        }
         if let Some(handler) = on_cancel {
             self.on_cancel = Some(handler);
+        }
+        if let Some(handler) = on_close {
+            self.on_close = Some(handler);
         }
         self.open_with(title, size, content);
     }
@@ -202,7 +245,7 @@ impl Modal {
         if let Some(handler) = self.on_cancel.as_mut() {
             handler(ctx);
         }
-        self.fire_dismiss(ctx);
+        self.fire_dismiss_with(ctx, CloseOutcome::Cancelled);
     }
 
     /// Close the dialog without running `on_dismiss`. Use this for a
@@ -251,10 +294,19 @@ impl Modal {
         Point::new(px.max(b.x), py.max(b.y))
     }
 
-    /// Run `on_dismiss` then tear the dialog down. Clears the dismiss request
-    /// flag so it doesn't leak past this dispatch.
-    fn fire_dismiss(&mut self, ctx: &mut EventCtx) {
+    /// Run `on_accept` (if accepted), `on_close(outcome)`, and `on_dismiss`,
+    /// then tear the dialog down.
+    fn fire_dismiss_with(&mut self, ctx: &mut EventCtx, outcome: CloseOutcome) {
         ctx.dismiss_requested = false;
+        ctx.close_request = None;
+        if outcome == CloseOutcome::Accepted
+            && let Some(handler) = self.on_accept.as_mut()
+        {
+            handler(ctx);
+        }
+        if let Some(handler) = self.on_close.as_mut() {
+            handler(ctx, outcome);
+        }
         if let Some(handler) = self.on_dismiss.as_mut() {
             handler(ctx);
         }
@@ -345,8 +397,12 @@ impl Widget for Modal {
         if let Some(content) = self.content.as_mut() {
             content.event(event, ctx);
         }
-        if ctx.is_dismiss_requested() {
-            self.fire_dismiss(ctx);
+        if let Some(req) = ctx.take_close_request() {
+            match req {
+                CloseRequest::Accept => self.fire_dismiss_with(ctx, CloseOutcome::Accepted),
+                CloseRequest::Cancel => self.cancel(ctx),
+                CloseRequest::Dismiss => self.fire_dismiss_with(ctx, CloseOutcome::Dismissed),
+            }
             return;
         }
         if matches!(
@@ -413,7 +469,9 @@ pub(crate) struct ModalRequest {
     pub(crate) content: Box<dyn Widget>,
     pub(crate) size: Option<Size>,
     pub(crate) on_dismiss: Option<DismissHandler>,
+    pub(crate) on_accept: Option<DismissHandler>,
     pub(crate) on_cancel: Option<DismissHandler>,
+    pub(crate) on_close: Option<CloseHandler>,
 }
 
 impl ModalRequest {
@@ -423,7 +481,9 @@ impl ModalRequest {
             content,
             size: None,
             on_dismiss: None,
+            on_accept: None,
             on_cancel: None,
+            on_close: None,
         }
     }
 }

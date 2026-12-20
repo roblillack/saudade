@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::event::{Event, EventCtx};
+use crate::event::{CloseOutcome, Event, EventCtx};
 use crate::font::FontFamily;
 use crate::geometry::{Rect, Size};
 use crate::include_svg;
@@ -151,6 +151,7 @@ pub(crate) struct MessageRequest {
     size: Option<Size>,
     on_dismiss: Option<Handler>,
     on_cancel: Option<Handler>,
+    on_close: Option<Box<dyn FnMut(&mut EventCtx, CloseOutcome)>>,
 }
 
 impl MessageRequest {
@@ -168,6 +169,7 @@ impl MessageRequest {
             size: None,
             on_dismiss: None,
             on_cancel: None,
+            on_close: None,
         }
     }
 
@@ -224,6 +226,10 @@ impl MessageRequest {
 
     pub(crate) fn set_on_cancel(&mut self, handler: Handler) {
         self.on_cancel = Some(handler);
+    }
+
+    pub(crate) fn set_on_close(&mut self, handler: Box<dyn FnMut(&mut EventCtx, CloseOutcome)>) {
+        self.on_close = Some(handler);
     }
 }
 
@@ -314,6 +320,7 @@ impl Dialog {
             size,
             on_dismiss,
             on_cancel,
+            on_close,
         } = request;
         let message = Label::new(Rect::new(0, 0, 0, 0), message);
         let size = size.or(self.size);
@@ -348,6 +355,7 @@ impl Dialog {
         });
         let request = ModalRequest {
             on_dismiss,
+            on_close,
             ..ModalRequest::new(title, body)
         };
         self.modal.open_request(ModalRequest {

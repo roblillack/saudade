@@ -103,8 +103,8 @@ pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
 pub use dialogs::{ConfirmHandle, DialogHandle};
 pub use event::{
-    Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers, MouseButton,
-    NamedKey,
+    CloseOutcome, Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers,
+    MouseButton, NamedKey,
 };
 pub use font::{Font, FontFamily, FontMetrics, FontSet, FontStyle};
 pub use geometry::{Color, Point, Rect, Size};

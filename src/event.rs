@@ -7,6 +7,32 @@ use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
 
+/// How a [`Modal`](crate::Modal) was asked to close during an event dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CloseRequest {
+    /// Content asked to accept and close ([`EventCtx::request_accept`]).
+    Accept,
+    /// Content asked to cancel and close ([`EventCtx::request_cancel`]).
+    Cancel,
+    /// Content asked to close without saying accept or cancel
+    /// ([`EventCtx::request_dismiss`]).
+    Dismiss,
+}
+
+/// How a modal dialog closed, for
+/// [`DialogHandle::on_close`](crate::dialogs::DialogHandle::on_close) and
+/// [`Modal::on_close`](crate::Modal::on_close).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseOutcome {
+    /// Accepted by the dialog's content ([`EventCtx::request_accept`]).
+    Accepted,
+    /// Cancelled by Escape, the close button, Cancel, or
+    /// [`EventCtx::request_cancel`].
+    Cancelled,
+    /// Closed via [`EventCtx::request_dismiss`] or a message box button.
+    Dismissed,
+}
+
 /// How many document lines one mouse-wheel detent (notch) scrolls. Matches the
 /// modern desktop default of three lines per notch. The platform backends
 /// multiply a raw wheel step by this when building an [`Event::Scroll`], so the
@@ -532,9 +558,9 @@ pub struct EventCtx {
     pub(crate) consumed: bool,
     /// Set by content inside a modal dialog to ask its host to close. The
     /// hosting [`Modal`](crate::widgets::Modal) observes this after forwarding
-    /// an event to its content, runs its `on_dismiss` handler, and tears the
-    /// dialog down — the same protocol a message box's OK button uses.
+    /// an event to its content, runs its handlers, and tears the dialog down.
     pub(crate) dismiss_requested: bool,
+    pub(crate) close_request: Option<CloseRequest>,
     /// Set when a widget calls [`Self::request_window_size`] to ask the runtime
     /// to resize the window. Applied after dispatch, alongside the other
     /// requests. The window's size is the app's to choose (unlike the scale
@@ -612,6 +638,7 @@ impl EventCtx {
             focus_entered: false,
             consumed: false,
             dismiss_requested: false,
+            close_request: None,
             resize_request: None,
             drag_request: None,
             accepted_drop: None,
@@ -876,13 +903,36 @@ impl EventCtx {
     /// dismisses after the current event finishes dispatching.
     pub fn request_dismiss(&mut self) {
         self.dismiss_requested = true;
+        self.close_request = Some(CloseRequest::Dismiss);
     }
 
-    /// `true` if a widget called [`Self::request_dismiss`] during this
+    /// Content inside a modal dialog calls this to accept and close — e.g.
+    /// from an OK button's `on_click`. Runs `on_accept`, `on_close(Accepted)`,
+    /// and `on_dismiss` without running `on_cancel`.
+    pub fn request_accept(&mut self) {
+        self.dismiss_requested = true;
+        self.close_request = Some(CloseRequest::Accept);
+    }
+
+    /// Content inside a modal dialog calls this to cancel and close — e.g.
+    /// from a Cancel button's `on_click`. Runs the content's `on_cancel`,
+    /// `on_cancel`, `on_close(Cancelled)`, and `on_dismiss`, just like Escape.
+    pub fn request_cancel(&mut self) {
+        self.dismiss_requested = true;
+        self.close_request = Some(CloseRequest::Cancel);
+    }
+
+    /// `true` if a widget called [`Self::request_dismiss`],
+    /// [`Self::request_accept`], or [`Self::request_cancel`] during this
     /// dispatch. Read by [`Modal`](crate::widgets::Modal) after forwarding an
     /// event to its content.
     pub fn is_dismiss_requested(&self) -> bool {
         self.dismiss_requested
+    }
+
+    pub(crate) fn take_close_request(&mut self) -> Option<CloseRequest> {
+        self.dismiss_requested = false;
+        self.close_request.take()
     }
 
     /// Show a message box with an info icon, `message` and an OK button,

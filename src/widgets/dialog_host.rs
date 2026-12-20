@@ -945,6 +945,51 @@ mod tests {
     }
 
     #[test]
+    fn a_modal_distinguishes_accept_cancel_and_close_outcome() {
+        let accepted = Rc::new(Cell::new(0));
+        let cancelled = Rc::new(Cell::new(0));
+        let dismissed = Rc::new(Cell::new(0));
+        let outcomes = Rc::new(RefCell::new(Vec::new()));
+        let (a, c, d, o) = (
+            accepted.clone(),
+            cancelled.clone(),
+            dismissed.clone(),
+            outcomes.clone(),
+        );
+        let (backend, mut host, _) = window(move |cx| {
+            let (a, c, d, o) = (a.clone(), c.clone(), d.clone(), o.clone());
+            let body = Column::new()
+                .with_padding(16)
+                .with_spacing(8)
+                .add(Label::fit("x"))
+                .add(
+                    Button::fit("OK")
+                        .with_default(true)
+                        .on_click(|_, cx| cx.request_accept()),
+                )
+                .add(Button::fit("Cancel").on_click(|_, cx| cx.request_cancel()));
+            cx.show_modal("Edit", body)
+                .on_accept(move |_| a.set(a.get() + 1))
+                .on_cancel(move |_| c.set(c.get() + 1))
+                .on_dismiss(move |_| d.set(d.get() + 1))
+                .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+        });
+        click(&backend, &mut host, center(SHOW));
+        press(&backend, &mut host, NamedKey::Enter);
+        assert_eq!((accepted.get(), cancelled.get(), dismissed.get()), (1, 0, 1));
+        assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Accepted]);
+
+        click(&backend, &mut host, center(SHOW));
+        press(&backend, &mut host, NamedKey::Tab);
+        press(&backend, &mut host, NamedKey::Space);
+        assert_eq!((accepted.get(), cancelled.get(), dismissed.get()), (1, 1, 2));
+        assert_eq!(
+            *outcomes.borrow(),
+            [crate::CloseOutcome::Accepted, crate::CloseOutcome::Cancelled]
+        );
+    }
+
+    #[test]
     fn a_modal_sized_by_the_caller_opens_at_that_size() {
         let (backend, mut host, _) = window(|cx| {
             cx.show_modal("Canvas", body("x")).with_size(240, 120);

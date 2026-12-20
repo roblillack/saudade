@@ -51,7 +51,7 @@ use std::ops::Deref;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::event::EventCtx;
+use crate::event::{CloseOutcome, EventCtx};
 use crate::geometry::Size;
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog, MessageRequest, ModalRequest};
@@ -200,6 +200,29 @@ impl DialogHandle {
         self.configure(|request| match request {
             Request::Message(m) => m.set_on_dismiss(Box::new(handler)),
             Request::Modal(m) => m.on_dismiss = Some(Box::new(handler)),
+        })
+    }
+
+    /// Run `handler` when the dialog is accepted — closed via
+    /// [`EventCtx::request_accept`] — before [`on_dismiss`](Self::on_dismiss).
+    pub fn on_accept(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        self.configure(|request| {
+            if let Request::Modal(m) = request {
+                m.on_accept = Some(Box::new(handler));
+            }
+        })
+    }
+
+    /// Run `handler` when the dialog closes, telling it whether it was
+    /// `Accepted`, `Cancelled`, or `Dismissed`, before
+    /// [`on_dismiss`](Self::on_dismiss).
+    pub fn on_close(
+        self,
+        handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
+    ) -> Self {
+        self.configure(|request| match request {
+            Request::Message(m) => m.set_on_close(Box::new(handler)),
+            Request::Modal(m) => m.on_close = Some(Box::new(handler)),
         })
     }
 
