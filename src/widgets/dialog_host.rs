@@ -1766,4 +1766,69 @@ mod tests {
         assert_eq!(renamed.borrow().as_deref(), Some("Intro"));
         assert_eq!(cancelled.get(), 1);
     }
+
+    #[test]
+    fn show_prompt_non_empty_and_parsed_deliver_trimmed_or_typed_values() {
+        let title = Rc::new(RefCell::new(None::<String>));
+        let t = title.clone();
+        let backend = MockBackend::new(400, 300);
+        let mut root = Container::new(400, 300);
+
+        crate::dialogs::show_prompt("Page Title", "&Title:", "   ", move |_, s| {
+            *t.borrow_mut() = Some(s);
+        })
+        .non_empty("Please give the page a title.");
+        backend.render(&mut root);
+
+        // Whitespace-only is rejected by non_empty.
+        press(&backend, &mut root, NamedKey::Enter);
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(title.borrow().is_none());
+
+        for ch in "  Notes  ".chars() {
+            backend.dispatch(
+                &mut root,
+                &Event::Char {
+                    ch,
+                    modifiers: Modifiers::default(),
+                },
+            );
+        }
+        press(&backend, &mut root, NamedKey::Enter);
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(title.borrow().as_deref(), Some("Notes"));
+
+        // Single-pass typed parsing with non-Clone payload.
+        struct Port(u16);
+        let parsed = Rc::new(RefCell::new(None::<u16>));
+        let p = parsed.clone();
+        crate::dialogs::show_prompt_parsed("Port", "&Port:", "bad", |s| {
+            s.parse::<u16>()
+                .map(Port)
+                .map_err(|_| "Enter a valid port.".into())
+        })
+        .trimmed()
+        .with_ok_label("Connect")
+        .on_accept(move |_, port| *p.borrow_mut() = Some(port.0));
+        backend.render(&mut root);
+
+        // Invalid text stays open.
+        press(&backend, &mut root, NamedKey::Enter);
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(parsed.borrow().is_none());
+
+        // Replace selected text with a valid padded number.
+        for ch in " 8080 ".chars() {
+            backend.dispatch(
+                &mut root,
+                &Event::Char {
+                    ch,
+                    modifiers: Modifiers::default(),
+                },
+            );
+        }
+        assert!(backend.click_dialog_button(&mut root, "Connect"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(*parsed.borrow(), Some(8080));
+    }
 }

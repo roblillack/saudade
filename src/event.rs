@@ -1121,6 +1121,34 @@ impl EventCtx {
         dialogs::show_prompt(title, label, initial, on_ok)
     }
 
+    /// Open a single-line text prompt whose `parse` closure validates and
+    /// converts the input into `T` in a single pass, delivering `T` to
+    /// [`PromptHandle::on_accept`].
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let pick_port = Button::fit("Port…").on_click(|_, cx| {
+    ///     cx.show_prompt_parsed("Server Port", "&Port:", "8080", |s| {
+    ///         s.trim()
+    ///             .parse::<u16>()
+    ///             .map_err(|_| "Enter a port between 0 and 65535.".into())
+    ///     })
+    ///     .with_ok_label("Connect")
+    ///     .on_accept(|_, port| {
+    ///         println!("connecting to port {port}");
+    ///     });
+    /// });
+    /// ```
+    pub fn show_prompt_parsed<T: 'static>(
+        &mut self,
+        title: impl Into<String>,
+        label: impl Into<String>,
+        initial: impl Into<String>,
+        parse: impl FnMut(&str) -> Result<T, String> + 'static,
+    ) -> PromptHandle<T> {
+        dialogs::show_prompt_parsed(title, label, initial, parse)
+    }
+
     /// Ask for a file to open, in a file dialog with `dialog`'s filters and
     /// starting directory: `on_open` runs with the path the user picks. Cancel
     /// and Escape close it without calling back.

@@ -13,9 +13,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 ### Added
 
 - Single-line text prompts: `EventCtx::show_prompt(title, label, initial, on_ok)`
-  and `dialogs::show_prompt` open a pre-selected text input dialog with a
-  mnemonic-capable `FocusLabel::fit` caption and return a `PromptHandle`
-  supporting `.validate(|s| ...)`, `.with_ok_label(...)`, `.with_cancel_label(...)`,
+  / `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
+  `dialogs::` siblings) open a pre-selected text input dialog with a
+  mnemonic-capable `FocusLabel::fit` caption and return a `PromptHandle<T>`
+  supporting `.trimmed()`, `.non_empty(msg)`, `.validate(|s| ...)`,
+  `.on_accept(|cx, val| ...)`, `.with_ok_label(...)`, `.with_cancel_label(...)`,
   `with_size`, `on_cancel`, `on_close`, and `on_dismiss`.
 - `FocusLabel::fit(text)`: sizes a mnemonic label to its visible text on `fit`.
 - Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
