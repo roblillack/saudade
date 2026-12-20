@@ -2,7 +2,7 @@
 //! bar is drawn in the window: what [`App::with_menu_bar`](crate::App::with_menu_bar)
 //! builds on Windows, X11 and Wayland, and what [`MenuBar::above`] hands out.
 
-use crate::event::{Event, EventCtx};
+use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::theme::Theme;
@@ -94,6 +94,10 @@ impl Widget for MenuBarHost {
 
     fn on_cancel(&mut self, ctx: &mut EventCtx) {
         self.content_mut().on_cancel(ctx);
+    }
+
+    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        self.content_mut().on_dialog_key(key, modifiers, ctx)
     }
 
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {

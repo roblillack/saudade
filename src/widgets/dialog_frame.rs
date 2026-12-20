@@ -1,11 +1,11 @@
 //! Standard dialog frame with content, optional validation error line, and
 //! an aligned button bar (OK / Cancel, Close, or custom left/right buttons).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::decorator::Decorator;
-use crate::event::EventCtx;
+use crate::event::{Event, EventCtx};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
 use crate::shared::Shared;
@@ -16,6 +16,7 @@ use crate::widgets::{Align, Button, Column, Container, Label, Row};
 
 const DEFAULT_PADDING: i32 = 14;
 const DEFAULT_SPACING: i32 = 8;
+const ERROR_LINE_H: i32 = 18;
 const ERROR_COLOR: Color = Color::rgb(192, 0, 0);
 
 type SubmitHandler<T> = Box<dyn FnMut(&mut EventCtx) -> Result<T, String>>;
@@ -72,6 +73,8 @@ pub struct DialogFrame<T = ()> {
     right_buttons: Option<(Shared<Button>, Shared<Button>)>,
     error: Shared<Label>,
     error_mounted: bool,
+    error_dirty: Rc<Cell<bool>>,
+    padding: i32,
     result: Rc<RefCell<Option<T>>>,
 }
 
@@ -117,6 +120,7 @@ impl DialogFrame<()> {
             submit: Submit::Default(|| ()),
             ok_enabled: None,
             left_items: Vec::new(),
+            reserve_error: false,
         }
     }
 
@@ -147,6 +151,13 @@ impl DialogFrame<()> {
 
 impl<T> DialogFrame<T> {
     /// Show or clear the inline error message directly.
+    ///
+    /// Long messages wrap to the frame's width. If the frame was constructed
+    /// without `on_ok` / `on_submit` / `with_left_action` /
+    /// [`DialogFrameBuilder::with_error_line`], the error label is mounted on
+    /// demand inside the existing bounds; call
+    /// [`DialogFrameBuilder::with_error_line`] upfront on auto-sized dialogs
+    /// so showing an error later doesn't shrink the content area.
     pub fn set_error(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
         let non_empty = !msg.is_empty();
@@ -160,11 +171,47 @@ impl<T> DialogFrame<T> {
                 self.inner.layout(bounds);
             }
         }
+        self.sync_error_layout();
     }
 
     /// Clear the inline error message.
     pub fn clear_error(&mut self) {
         self.set_error("");
+    }
+
+    fn sync_error_layout(&mut self) {
+        if !self.error_mounted {
+            return;
+        }
+        let inner_bounds = self.inner.bounds();
+        let width = if self.inner.is_laid_out() {
+            (inner_bounds.w - 2 * self.padding).max(1)
+        } else {
+            self.bar.bounds().w.max(240)
+        };
+        let target_h = self.error.with(|l| {
+            if l.text().is_empty() {
+                ERROR_LINE_H
+            } else {
+                crate::widget::with_fit_painter(|painter, theme| {
+                    l.text_height(painter, theme, width)
+                })
+                .max(ERROR_LINE_H)
+            }
+        });
+        let max_h = if self.inner.is_laid_out() {
+            (inner_bounds.h / 2).max(ERROR_LINE_H)
+        } else {
+            target_h
+        };
+        let h = target_h.min(max_h);
+        if self.error.with(|l| l.bounds().h != h) {
+            self.error.update(move |l| {
+                let r = l.bounds();
+                l.set_rect(Rect::new(r.x, r.y, r.w.max(width), h));
+            });
+            self.inner.set_child_natural_height(1, h);
+        }
     }
 
     pub(crate) fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
@@ -181,6 +228,14 @@ impl<T: 'static> Decorator for DialogFrame<T> {
 
     fn inner_mut(&mut self) -> &mut Column {
         &mut self.inner
+    }
+
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        self.inner.event(event, ctx);
+        if self.error_dirty.replace(false) {
+            self.sync_error_layout();
+            ctx.request_paint();
+        }
     }
 
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
@@ -211,6 +266,7 @@ pub struct DialogFrameBuilder<T = ()> {
     submit: Submit<T>,
     ok_enabled: Option<EnabledPredicate>,
     left_items: Vec<LeftItem>,
+    reserve_error: bool,
 }
 
 impl DialogFrameBuilder<()> {
@@ -323,6 +379,14 @@ impl<T: 'static> DialogFrameBuilder<T> {
         self
     }
 
+    /// Reserve space for the inline error line upfront even without `on_ok`,
+    /// `on_submit`, or `with_left_action` — for frames whose errors are shown
+    /// externally via [`DialogFrame::set_error`].
+    pub fn with_error_line(mut self) -> Self {
+        self.reserve_error = true;
+        self
+    }
+
     /// Validate and produce a typed value `U` when the primary button is
     /// clicked. On `Ok(value)`, `value` is passed to
     /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) when shown
@@ -343,19 +407,22 @@ impl<T: 'static> DialogFrameBuilder<T> {
             submit: Submit::Custom(Box::new(submit)),
             ok_enabled: self.ok_enabled,
             left_items: self.left_items,
+            reserve_error: self.reserve_error,
         }
     }
 
     /// Finish building the [`DialogFrame`].
     pub fn build(self) -> DialogFrame<T> {
-        let error = Label::new(Rect::sized(0, 18), "")
+        let error = Label::new(Rect::sized(0, ERROR_LINE_H), "")
             .with_color(ERROR_COLOR)
             .shared();
+        let error_dirty = Rc::new(Cell::new(false));
         let has_left_action = self
             .left_items
             .iter()
             .any(|item| matches!(item, LeftItem::Action(_, _)));
-        let has_validate = matches!(self.submit, Submit::Custom(_)) || has_left_action;
+        let has_validate =
+            self.reserve_error || matches!(self.submit, Submit::Custom(_)) || has_left_action;
         let result: Rc<RefCell<Option<T>>> = Rc::new(RefCell::new(None));
 
         let mut bar = Row::new()
@@ -376,13 +443,16 @@ impl<T: 'static> DialogFrameBuilder<T> {
                 }
                 LeftItem::Action(label, mut action) => {
                     let act_err = error.clone();
+                    let act_dirty = error_dirty.clone();
                     bar.push(Button::fit(label).on_click(move |_, cx| match action(cx) {
                         Ok(()) => {
                             act_err.update(|l| l.set_text(""));
+                            act_dirty.set(true);
                             cx.request_dismiss();
                         }
                         Err(msg) => {
                             act_err.update(move |l| l.set_text(msg));
+                            act_dirty.set(true);
                         }
                     }));
                 }
@@ -394,6 +464,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
         bar.push_fill(Container::new(0, 0));
 
         let ok_err = error.clone();
+        let ok_dirty = error_dirty.clone();
         let ok_result = result.clone();
         let mut submit = self.submit;
         let dismiss_on_ok = self.dismiss_on_ok;
@@ -418,11 +489,13 @@ impl<T: 'static> DialogFrameBuilder<T> {
                     Submit::Custom(f) => match f(cx) {
                         Ok(value) => {
                             ok_err.update(|l| l.set_text(""));
+                            ok_dirty.set(true);
                             *ok_result.borrow_mut() = Some(value);
                             close(cx);
                         }
                         Err(msg) => {
                             ok_err.update(move |l| l.set_text(msg));
+                            ok_dirty.set(true);
                         }
                     },
                 }
@@ -461,6 +534,8 @@ impl<T: 'static> DialogFrameBuilder<T> {
             right_buttons,
             error,
             error_mounted: has_validate,
+            error_dirty,
+            padding: self.padding,
             result,
         }
     }
@@ -786,5 +861,41 @@ mod tests {
         assert!(backend.click_dialog_button(&mut root, "Close"));
         assert!(backend.dialogs().is_empty());
         assert_eq!(*outcomes.borrow(), [crate::CloseOutcome::Dismissed]);
+    }
+
+    #[test]
+    fn long_validation_errors_wrap_and_with_error_line_reserves_slot() {
+        let font = include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec();
+        let backend = MockBackend::new(360, 240)
+            .with_sans_font(crate::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"));
+        let mut root = Container::new(360, 240);
+
+        let long_msg = "The CalDAV server rejected the credentials: please verify the server address, username, and app-specific password before trying again.";
+        let frame = DialogFrame::builder(Label::fit("Account"))
+            .on_ok(move |_| Err(long_msg.into()))
+            .build();
+        let err_label = frame.error.clone();
+        crate::dialogs::show_dialog("Account", frame).with_size(280, 180);
+        backend.render(&mut root);
+
+        assert_eq!(err_label.bounds().h, ERROR_LINE_H);
+        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert!(
+            err_label.bounds().h > ERROR_LINE_H,
+            "wrapped error should expand beyond one line (got {} px)",
+            err_label.bounds().h
+        );
+        assert!(backend.close_dialog());
+
+        let reserved = DialogFrame::builder(Label::fit("Body"))
+            .with_error_line()
+            .build();
+        let reserved_err = reserved.error.clone();
+        crate::dialogs::show_dialog("Reserved", reserved).with_size(280, 160);
+        backend.render(&mut root);
+        assert!(
+            reserved_err.bounds().w > 0 && reserved_err.bounds().h == ERROR_LINE_H,
+            "with_error_line mounts the error slot upfront"
+        );
     }
 }

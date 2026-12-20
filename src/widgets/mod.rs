@@ -79,7 +79,7 @@ pub(crate) use dialog::MessageRequest;
 pub use dialog::{Dialog, DialogIcon};
 pub use dialog_frame::{DialogFrame, DialogFrameBuilder};
 pub use dialog_host::ShownDialog;
-pub(crate) use dialog_host::{DialogHost, Dialogs, DialogsHandle};
+pub(crate) use dialog_host::{DialogHost, DialogKeyHandler, Dialogs, DialogsHandle};
 pub use dropdown::Dropdown;
 pub use file_dialog::{FileDialog, FileFilter};
 pub use flex::Align;

@@ -1,6 +1,6 @@
 //! Widgets that wrap one other widget: [`Decorator`].
 
-use crate::event::{Event, EventCtx};
+use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -164,6 +164,10 @@ pub trait Decorator {
     fn wants_ticks(&self) -> bool {
         self.inner().wants_ticks()
     }
+    /// See [`Widget::on_dialog_key`].
+    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        self.inner_mut().on_dialog_key(key, modifiers, ctx)
+    }
     /// See [`Widget::collect_panes`].
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.inner().collect_panes(out);
@@ -246,6 +250,9 @@ impl<D: Decorator> Widget for D {
     }
     fn wants_ticks(&self) -> bool {
         Decorator::wants_ticks(self)
+    }
+    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        Decorator::on_dialog_key(self, key, modifiers, ctx)
     }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         Decorator::collect_panes(self, out);

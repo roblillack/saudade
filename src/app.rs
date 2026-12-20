@@ -47,7 +47,7 @@ use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::waker::Waker;
 use crate::widget::{PopupKind, PopupRequest, Widget};
-use crate::widgets::{DialogHost, Dialogs, DialogsHandle, MenuBar};
+use crate::widgets::{DialogHost, DialogKeyHandler, Dialogs, DialogsHandle, MenuBar};
 // The main window's own drop target, where saudade has one: see
 // `AppHandler::flush_os_drags`.
 #[cfg(windows)]
@@ -307,6 +307,9 @@ pub struct App {
     /// [`EventCtx::show_modal`](crate::EventCtx::show_modal) and their
     /// siblings: set as [`run`](Self::run) puts them there — see [`DialogHost`].
     dialogs: Option<DialogsHandle>,
+    /// App-wide fallback for unhandled [`Event::KeyDown`] events while a
+    /// dialog is open (e.g. `F1` help).
+    on_dialog_key: Option<DialogKeyHandler>,
 }
 
 impl App {
@@ -321,7 +324,20 @@ impl App {
             menu_bar: None,
             repaint_after_handlers: false,
             dialogs: None,
+            on_dialog_key: None,
         }
+    }
+
+    /// Handle unhandled [`Event::KeyDown`] events while a modal dialog is open
+    /// — e.g. `F1` context-sensitive help inspecting
+    /// [`dialogs::top_title`](crate::dialogs::top_title). Runs before the root
+    /// widget's [`Widget::on_dialog_key`]; return `true` to consume the key.
+    pub fn on_dialog_key(
+        mut self,
+        handler: impl FnMut(Key, Modifiers, &mut EventCtx) -> bool + 'static,
+    ) -> Self {
+        self.on_dialog_key = Some(Box::new(handler));
+        self
     }
 
     /// Give the window a menu bar — the system's on a Mac, the window's own
@@ -495,9 +511,11 @@ impl App {
     /// siblings.
     fn with_dialog_host(self) -> Self {
         let dialogs = Dialogs::handle();
+        let on_dialog_key = self.on_dialog_key;
         Self {
-            root: Box::new(DialogHost::new(self.root, dialogs.clone())),
+            root: Box::new(DialogHost::new(self.root, dialogs.clone()).with_on_key(on_dialog_key)),
             dialogs: Some(dialogs),
+            on_dialog_key: None,
             ..self
         }
     }

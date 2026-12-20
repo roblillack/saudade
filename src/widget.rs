@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::event::{Event, EventCtx};
+use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -347,11 +347,6 @@ pub trait Widget {
         false
     }
 
-    /// `true` if this widget needs periodic [`Event::Tick`](crate::event::Event::Tick)
-    /// events to drive an animation. The runtime polls this after every
-    /// dispatch and, while any widget in the tree wants ticks, fires
-    /// `Tick` at roughly 60 Hz. Container widgets propagate from
-    /// children. Default: no animation.
     /// Text label if this widget is a push button, used by
     /// [`MockBackend::click_dialog_button`](crate::mock::MockBackend::click_dialog_button).
     /// Default: `None`.
@@ -359,7 +354,22 @@ pub trait Widget {
         None
     }
 
+    /// `true` if this widget needs periodic [`Event::Tick`](crate::event::Event::Tick)
+    /// events to drive an animation. The runtime polls this after every
+    /// dispatch and, while any widget in the tree wants ticks, fires
+    /// `Tick` at roughly 60 Hz. Container widgets propagate from
+    /// children. Default: no animation.
     fn wants_ticks(&self) -> bool {
+        false
+    }
+
+    /// Called on the app's root widget when a [`Event::KeyDown`] reaches an
+    /// open dialog hosted in [`App`](crate::App)'s dialog stack and neither
+    /// the dialog nor its content consumes or closes on it — for app-wide
+    /// shortcuts such as `F1` context-sensitive help (which can inspect
+    /// [`dialogs::top_title`](crate::dialogs::top_title)). Return `true` to
+    /// mark the key event consumed. Default: `false`.
+    fn on_dialog_key(&mut self, _key: Key, _modifiers: Modifiers, _ctx: &mut EventCtx) -> bool {
         false
     }
 }
@@ -443,6 +453,9 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     }
     fn wants_ticks(&self) -> bool {
         self.borrow().wants_ticks()
+    }
+    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        self.borrow_mut().on_dialog_key(key, modifiers, ctx)
     }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.borrow().collect_panes(out);

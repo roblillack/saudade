@@ -9,7 +9,7 @@ use std::ops::DerefMut;
 use std::rc::Rc;
 
 use crate::dialogs::{self, DialogHandle, Queued, Request};
-use crate::event::{Event, EventCtx};
+use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::theme::Theme;
@@ -474,14 +474,26 @@ impl Dialogs {
 /// every event dispatched through the host; the runtime does it as well before
 /// it waits for the next one, for what was asked for anywhere else, through
 /// the [`DialogsHandle`] it kept.
+pub(crate) type DialogKeyHandler = Box<dyn FnMut(Key, Modifiers, &mut EventCtx) -> bool>;
+
 pub(crate) struct DialogHost<C> {
     content: C,
     dialogs: DialogsHandle,
+    on_key: Option<DialogKeyHandler>,
 }
 
 impl<C> DialogHost<C> {
     pub(crate) fn new(content: C, dialogs: DialogsHandle) -> Self {
-        Self { content, dialogs }
+        Self {
+            content,
+            dialogs,
+            on_key: None,
+        }
+    }
+
+    pub(crate) fn with_on_key(mut self, on_key: Option<DialogKeyHandler>) -> Self {
+        self.on_key = on_key;
+        self
     }
 }
 
@@ -516,29 +528,56 @@ where
     }
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        let mut dialogs = self.dialogs.borrow_mut();
-        dialogs.sync_focus(&mut *self.content);
-        if !event.is_keyboard() && event.position().is_none() {
-            // Not input — a tick, the window coming to the front, the pointer
-            // leaving: everything hears of it, each dialog as itself.
-            self.content.event(event, ctx);
-            walk_mut(&mut dialogs.open, &mut Vec::new(), &mut |entry, path| {
-                let window = entry.window.widget_mut();
-                dialogs::with_opener(path.to_vec(), || window.event(event, ctx));
-            });
-        } else {
-            match dialogs.top_mut() {
-                Some((top, path)) => {
-                    let window = top.window.widget_mut();
-                    dialogs::with_opener(path, || window.event(event, ctx));
+        let mut fallback_key: Option<(Key, Modifiers, Vec<DialogHandle>)> = None;
+        {
+            let mut dialogs = self.dialogs.borrow_mut();
+            dialogs.sync_focus(&mut *self.content);
+            if !event.is_keyboard() && event.position().is_none() {
+                // Not input — a tick, the window coming to the front, the pointer
+                // leaving: everything hears of it, each dialog as itself.
+                self.content.event(event, ctx);
+                walk_mut(&mut dialogs.open, &mut Vec::new(), &mut |entry, path| {
+                    let window = entry.window.widget_mut();
+                    dialogs::with_opener(path.to_vec(), || window.event(event, ctx));
+                });
+            } else {
+                match dialogs.top_mut() {
+                    Some((top, path)) => {
+                        let window = top.window.widget_mut();
+                        dialogs::with_opener(path.clone(), || window.event(event, ctx));
+                        if let Event::KeyDown { key, modifiers } = *event
+                            && !ctx.is_consumed()
+                            && top.window.is_open()
+                        {
+                            fallback_key = Some((key, modifiers, path));
+                        }
+                    }
+                    None => self.content.event(event, ctx),
                 }
-                None => self.content.event(event, ctx),
             }
+            if dialogs.update(Some(ctx)) {
+                ctx.request_paint();
+            }
+            dialogs.sync_focus(&mut *self.content);
         }
-        if dialogs.update(Some(ctx)) {
-            ctx.request_paint();
+        if let Some((key, modifiers, path)) = fallback_key {
+            let handled = dialogs::with_opener(path, || {
+                if let Some(on_key) = self.on_key.as_mut()
+                    && on_key(key, modifiers, ctx)
+                {
+                    return true;
+                }
+                self.content.on_dialog_key(key, modifiers, ctx)
+            });
+            if handled {
+                ctx.consume_event();
+            }
+            let mut dialogs = self.dialogs.borrow_mut();
+            if dialogs.update(Some(ctx)) {
+                ctx.request_paint();
+            }
+            dialogs.sync_focus(&mut *self.content);
         }
-        dialogs.sync_focus(&mut *self.content);
     }
 
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
@@ -1588,5 +1627,69 @@ mod tests {
         assert!(backend.dialogs().is_empty());
         assert_eq!(cancelled.get(), 1, "close_dialog runs no handlers");
         assert!(!backend.close_dialog());
+    }
+
+    #[test]
+    fn unhandled_dialog_key_reaches_root_on_dialog_key_with_top_title() {
+        type KeyLog = Rc<RefCell<Vec<(Key, Option<String>)>>>;
+
+        struct HelpRoot {
+            inner: Container,
+            seen: KeyLog,
+        }
+
+        impl crate::decorator::Decorator for HelpRoot {
+            type Inner = Container;
+            fn inner(&self) -> &Container {
+                &self.inner
+            }
+            fn inner_mut(&mut self) -> &mut Container {
+                &mut self.inner
+            }
+            fn on_dialog_key(
+                &mut self,
+                key: Key,
+                modifiers: Modifiers,
+                _ctx: &mut EventCtx,
+            ) -> bool {
+                if key == Key::Named(NamedKey::F1)
+                    && !modifiers.shift
+                    && !modifiers.control
+                    && !modifiers.alt
+                {
+                    self.seen
+                        .borrow_mut()
+                        .push((key, crate::dialogs::top_title()));
+                    return true;
+                }
+                false
+            }
+        }
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut root = HelpRoot {
+            inner: Container::new(400, 300),
+            seen: seen.clone(),
+        };
+        let backend = MockBackend::new(400, 300);
+
+        crate::dialogs::show_modal("Preferences", Label::fit("Settings"));
+        backend.render(&mut root);
+
+        backend.dispatch(&mut root, &key(NamedKey::F1));
+        assert_eq!(
+            *seen.borrow(),
+            [(Key::Named(NamedKey::F1), Some("Preferences".to_string()))]
+        );
+        assert_eq!(
+            backend.dialogs().len(),
+            1,
+            "dialog remains open after F1 help"
+        );
+
+        // Escape is consumed by the modal itself and must not trigger on_dialog_key.
+        backend.dispatch(&mut root, &key(NamedKey::Escape));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(seen.borrow().len(), 1);
     }
 }

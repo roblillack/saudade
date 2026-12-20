@@ -135,6 +135,24 @@ impl Column {
         self.laid_out
     }
 
+    /// Update a natural-sized child's preferred height (e.g. a wrapped error
+    /// line inside [`DialogFrame`](crate::DialogFrame)) and re-layout if
+    /// already laid out.
+    pub(crate) fn set_child_natural_height(&mut self, index: usize, height: i32) {
+        if let Some(child) = self.children.get_mut(index)
+            && child.natural.h != height
+        {
+            child.natural.h = height;
+            self.redraw.request();
+            if self.laid_out {
+                let bounds = self.bounds;
+                self.layout(bounds);
+            } else {
+                self.refresh_natural();
+            }
+        }
+    }
+
     /// The size that fits every child at its own size: until the column is
     /// laid out, its bounds, so a column nests in a row or another column at
     /// that size.

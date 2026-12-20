@@ -175,6 +175,11 @@ pub struct FileDialog {
     /// working directory; updated when a file is accepted so a reused dialog
     /// reopens where the user last accepted a file.
     directory: Rc<RefCell<PathBuf>>,
+    /// One-shot explicit directory set via [`with_directory`](Self::with_directory)
+    /// / [`set_directory`](Self::set_directory) *after*
+    /// [`with_remembered_directory`](Self::with_remembered_directory), taking
+    /// precedence over the remembered directory for this open/save call.
+    directory_override: Option<PathBuf>,
     /// File-type filters for the dropdown. Defaults to a lone "All Files".
     filters: Vec<FileFilter>,
     /// Optional custom window title (defaults to `"Open"` / `"Save As"`).
@@ -203,6 +208,7 @@ impl Clone for FileDialog {
         Self {
             modal: Modal::new(),
             directory: self.directory.clone(),
+            directory_override: self.directory_override.clone(),
             filters: self.filters.clone(),
             title: self.title.clone(),
             remember_key: self.remember_key.clone(),
@@ -217,6 +223,7 @@ impl FileDialog {
             directory: Rc::new(RefCell::new(
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             )),
+            directory_override: None,
             filters: vec![FileFilter::all_files()],
             title: None,
             remember_key: None,
@@ -238,26 +245,49 @@ impl FileDialog {
     /// Remember the directory of the last accepted file under `key`, so fresh
     /// `FileDialog` values created for [`EventCtx::show_open`](crate::EventCtx::show_open)
     /// / [`EventCtx::show_save`](crate::EventCtx::show_save) reopen where the
-    /// user last was. [`with_directory`](Self::with_directory) acts as the
-    /// fallback until a file has been accepted under `key`.
+    /// user last was. A [`with_directory`](Self::with_directory) call *before*
+    /// this acts as the fallback until a file has been accepted under `key`;
+    /// calling [`with_directory`](Self::with_directory) or
+    /// [`set_directory`](Self::set_directory) *after* this overrides the
+    /// starting directory for that invocation while still updating `key` on
+    /// accept.
     pub fn with_remembered_directory(mut self, key: impl Into<String>) -> Self {
         self.remember_key = Some(key.into());
+        self.directory_override = None;
         self
     }
 
     /// Set the directory the dialog opens at.
-    pub fn with_directory(self, dir: impl Into<PathBuf>) -> Self {
-        *self.directory.borrow_mut() = dir.into();
+    ///
+    /// When called *before* [`with_remembered_directory`](Self::with_remembered_directory),
+    /// acts as the fallback until a file has been accepted under that key;
+    /// when called *after*, overrides the starting directory for this dialog
+    /// without mutating a cloned preset's remembered directory on cancel.
+    pub fn with_directory(mut self, dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        if self.remember_key.is_some() {
+            self.directory_override = Some(dir);
+        } else {
+            *self.directory.borrow_mut() = dir;
+        }
         self
     }
 
     /// Set the directory the next `show_*` opens at, after construction —
     /// handy for a shared dialog that should reopen near the current document.
     pub fn set_directory(&mut self, dir: impl Into<PathBuf>) {
-        *self.directory.borrow_mut() = dir.into();
+        let dir = dir.into();
+        if self.remember_key.is_some() {
+            self.directory_override = Some(dir);
+        } else {
+            *self.directory.borrow_mut() = dir;
+        }
     }
 
     fn start_directory(&self) -> PathBuf {
+        if let Some(dir) = &self.directory_override {
+            return dir.clone();
+        }
         if let Some(key) = self.remember_key.as_deref()
             && let Some(saved) = LAST_DIRS.with_borrow(|m| m.get(key).cloned())
             && saved.is_dir()
@@ -310,6 +340,7 @@ impl FileDialog {
 
     fn show(&mut self, title: &str, suggested_name: Option<String>, on_accept: AcceptHandler) {
         let request = self.request(title, suggested_name, on_accept);
+        self.directory_override = None;
         self.modal.open_request(request);
     }
 
@@ -1509,6 +1540,39 @@ mod tests {
             chosen2.borrow().as_deref(),
             Some(target.as_path()),
             "second dialog resolved relative name inside the remembered directory"
+        );
+
+        // Calling `with_directory` *after* `with_remembered_directory` overrides
+        // the starting directory for that invocation without losing the key.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let other_file = other.join("override.txt");
+        std::fs::write(&other_file, b"override").unwrap();
+
+        let chosen3: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let preset = FileDialog::new()
+            .with_directory(&base)
+            .with_remembered_directory(&remember_key);
+        let dlg3 = preset.clone().with_directory(&other);
+        assert_eq!(
+            preset.start_directory(),
+            sub,
+            "preset stays at remembered dir"
+        );
+        assert_eq!(dlg3.start_directory(), other, "override wins for this call");
+        let slot3 = chosen3.clone();
+        crate::dialogs::show_open(dlg3, move |_, p| {
+            *slot3.borrow_mut() = Some(p.to_path_buf())
+        });
+        backend.render(&mut root);
+        type_text(&backend, &mut root, "override.txt");
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(chosen3.borrow().as_deref(), Some(other_file.as_path()));
+        assert_eq!(
+            preset.start_directory(),
+            other,
+            "accepting in the overridden dir updates the remembered key"
         );
 
         let _ = std::fs::remove_dir_all(&base);
