@@ -35,6 +35,7 @@ pub struct FocusLabel {
     size: Option<f32>,
     color: Option<Color>,
     background: Option<Color>,
+    fit: bool,
     redraw: Redraw,
 }
 
@@ -49,7 +50,17 @@ impl FocusLabel {
             size: None,
             color: None,
             background: None,
+            fit: false,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// Create a mnemonic label sized to fit its visible text when the window
+    /// or dialog opens (see [`Widget::fit`]).
+    pub fn fit(text: impl AsRef<str>) -> Self {
+        Self {
+            fit: true,
+            ..Self::new(Rect::sized(0, 0), text)
         }
     }
 
@@ -107,10 +118,20 @@ impl Widget for FocusLabel {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        self.fit = false;
         if self.rect != bounds {
             self.redraw.request_moved();
         }
         self.rect = bounds;
+    }
+
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        if !self.fit {
+            return;
+        }
+        let size = self.size.unwrap_or(theme.font_size);
+        let measured = painter.measure_text(&self.parsed.display, size);
+        self.rect = Rect::new(self.rect.x, self.rect.y, measured.w, measured.h.max(1));
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {

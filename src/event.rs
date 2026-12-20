@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
-use crate::dialogs::{self, ConfirmHandle, DialogHandle, ModalHandle};
+use crate::dialogs::{self, ConfirmHandle, DialogHandle, ModalHandle, PromptHandle};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
@@ -1091,6 +1091,62 @@ impl EventCtx {
         frame: crate::widgets::DialogFrame<T>,
     ) -> ModalHandle<T> {
         dialogs::show_dialog(title, frame)
+    }
+
+    /// Open a single-line text prompt titled `title`, with a mnemonic-capable
+    /// `label` (e.g. `"&Name:"`) and pre-selected `initial` text; `on_ok` runs
+    /// with the entered string when accepted.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let rename = Button::fit("Rename…").on_click(|_, cx| {
+    ///     cx.show_prompt("Rename Slide", "&Name:", "Untitled", |_, name| {
+    ///         println!("renamed to {name}");
+    ///     })
+    ///     .with_ok_label("Rename")
+    ///     .validate(|s| {
+    ///         (!s.trim().is_empty())
+    ///             .then_some(())
+    ///             .ok_or_else(|| "Name cannot be empty.".into())
+    ///     });
+    /// });
+    /// ```
+    pub fn show_prompt(
+        &mut self,
+        title: impl Into<String>,
+        label: impl Into<String>,
+        initial: impl Into<String>,
+        on_ok: impl FnMut(&mut EventCtx, String) + 'static,
+    ) -> PromptHandle {
+        dialogs::show_prompt(title, label, initial, on_ok)
+    }
+
+    /// Open a single-line text prompt whose `parse` closure validates and
+    /// converts the input into `T` in a single pass, delivering `T` to
+    /// [`PromptHandle::on_accept`].
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let pick_port = Button::fit("Port…").on_click(|_, cx| {
+    ///     cx.show_prompt_parsed("Server Port", "&Port:", "8080", |s| {
+    ///         s.trim()
+    ///             .parse::<u16>()
+    ///             .map_err(|_| "Enter a port between 0 and 65535.".into())
+    ///     })
+    ///     .with_ok_label("Connect")
+    ///     .on_accept(|_, port| {
+    ///         println!("connecting to port {port}");
+    ///     });
+    /// });
+    /// ```
+    pub fn show_prompt_parsed<T: 'static>(
+        &mut self,
+        title: impl Into<String>,
+        label: impl Into<String>,
+        initial: impl Into<String>,
+        parse: impl FnMut(&str) -> Result<T, String> + 'static,
+    ) -> PromptHandle<T> {
+        dialogs::show_prompt_parsed(title, label, initial, parse)
     }
 
     /// Ask for a file to open, in a file dialog with `dialog`'s filters and
