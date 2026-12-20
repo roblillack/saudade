@@ -2,28 +2,25 @@
 //!
 //! A launcher window with one button per dialog kind:
 //!
-//! * **Message boxes** — [`Dialog::show_info`] / [`show_warning`] /
-//!   [`show_error`] / [`show`] (a plain, icon-less notice). One shared
-//!   [`Dialog`] drives them all; each just OKs away.
-//! * **A confirmation box** — [`Dialog::show_confirm`], whose affirmative button
-//!   runs a handler and whose Cancel / Escape / window-close back out. The
-//!   dialog's [`on_dismiss`](Dialog::on_dismiss) reports which happened.
-//! * **A custom dialog** — a general-purpose [`Modal`] hosting our own body. The
+//! * **Message boxes** — [`EventCtx::show_info`] / [`EventCtx::show_warning`] /
+//!   [`EventCtx::show_error`] / [`EventCtx::show_message`] (a plain, icon-less
+//!   notice). Each opens in the dialog stack the [`App`] keeps over the window.
+//! * **A confirmation box** — [`EventCtx::show_confirm`], whose affirmative
+//!   button runs a handler and whose Cancel / Escape / window-close run
+//!   [`ConfirmHandle::on_cancel`](saudade::ConfirmHandle::on_cancel).
+//! * **A custom dialog** — [`EventCtx::show_modal`] hosting our own body. The
 //!   body is just a [`Container`] of standard widgets (a slider + OK / Cancel),
 //!   so no bespoke widget is needed; it previews a value live in the launcher
-//!   while open, commits on OK, and — via [`Widget::on_cancel`] — reverts on
-//!   Cancel, Escape, or the window's close button.
-//!
-//! [`show_warning`]: Dialog::show_warning
-//! [`show_error`]: Dialog::show_error
-//! [`show`]: Dialog::show
+//!   while open, commits on [`ModalHandle::on_accept`](saudade::ModalHandle::on_accept),
+//!   and reverts on [`ModalHandle::on_cancel`](saudade::ModalHandle::on_cancel)
+//!   (Cancel, Escape, or the window's close button).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use saudade::{
-    App, Button, Column, Container, Dialog, DialogIcon, Event, EventCtx, Label, Modal, Painter,
-    Rect, Redraw, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig, clone, shared,
+    App, Button, Column, Container, DialogIcon, Event, EventCtx, Label, Painter, Rect, Redraw,
+    Shared, Slider, Theme, Widget, WindowConfig, clone, shared,
 };
 
 const W: i32 = 320;
@@ -52,40 +49,11 @@ pub fn window() -> (WindowConfig, impl Widget) {
 }
 
 /// Assemble the launcher plus the shared state behind it. Returns the shared
-/// handles too, so tests can show each dialog against the same tree the mock
-/// backend renders.
-#[allow(clippy::type_complexity)]
-fn build_app() -> (
-    Shared<Dialog>,
-    Shared<Dialog>,
-    Shared<Modal>,
-    SharedValue,
-    SharedStatus,
-    Column,
-) {
+/// handles too, so tests can drive and inspect the same tree the mock backend
+/// renders.
+fn build_app() -> (SharedValue, SharedStatus, Column) {
     let status: SharedStatus = shared("Pick a dialog to open.".to_string());
     let value: SharedValue = Rc::new(Cell::new(42));
-    // Set by the confirm box's affirmative handler; read (and cleared) by its
-    // on_dismiss to tell a confirm from a cancel.
-    let confirmed = Rc::new(Cell::new(false));
-
-    // One message box, reused for the four icon variants.
-    let msg = Dialog::new().shared();
-
-    // A separate confirm box: its on_dismiss runs on *every* close, so it reads
-    // the `confirmed` flag the affirmative handler sets to report the outcome.
-    let confirm = Dialog::new()
-        .on_dismiss(clone!(status, confirmed, move |_| {
-            status.set(if confirmed.take() {
-                "Confirmed — the file was deleted.".to_string()
-            } else {
-                "Cancelled — nothing was deleted.".to_string()
-            });
-        }))
-        .shared();
-
-    // The custom dialog is a general-purpose Modal we fill with our own body.
-    let custom = Modal::new().shared();
 
     let mut y = 70;
     let mut next_row = || {
@@ -95,62 +63,52 @@ fn build_app() -> (
     };
 
     let info = Button::new(next_row(), "Information message").on_click(clone!(
-        msg,
         status,
-        move |_, _| {
-            msg.update(|m| m.show_info("Information", "Your changes have been saved."));
+        move |_, cx| {
+            cx.show_info("Information", "Your changes have been saved.");
             status.set("Showed an information box.".to_string());
         }
     ));
     let warning =
-        Button::new(next_row(), "Warning message").on_click(clone!(msg, status, move |_, _| {
-            msg.update(|m| m.show_warning("Warning", "This may overwrite existing data."));
+        Button::new(next_row(), "Warning message").on_click(clone!(status, move |_, cx| {
+            cx.show_warning("Warning", "This may overwrite existing data.");
             status.set("Showed a warning box.".to_string());
         }));
-    let error =
-        Button::new(next_row(), "Error message").on_click(clone!(msg, status, move |_, _| {
-            msg.update(|m| m.show_error("Error", "The file could not be opened."));
-            status.set("Showed an error box.".to_string());
-        }));
+    let error = Button::new(next_row(), "Error message").on_click(clone!(status, move |_, cx| {
+        cx.show_error("Error", "The file could not be opened.");
+        status.set("Showed an error box.".to_string());
+    }));
     let plain = Button::new(next_row(), "Plain message (no icon)").on_click(clone!(
-        msg,
         status,
-        move |_, _| {
-            msg.update(|m| {
-                m.show(
-                    "Notice",
-                    "A plain message with no icon decoration.",
-                    DialogIcon::None,
-                )
-            });
+        move |_, cx| {
+            cx.show_message(
+                "Notice",
+                "A plain message with no icon decoration.",
+                DialogIcon::None,
+            );
             status.set("Showed a plain box.".to_string());
         }
     ));
-    let confirm_btn = Button::new(next_row(), "Confirmation\u{2026}").on_click(clone!(
-        confirm,
-        confirmed,
-        status,
-        move |_, _| {
-            confirmed.set(false);
-            let confirmed = confirmed.clone();
-            confirm.update(move |c| {
-                c.show_confirm(
-                    "Delete file?",
-                    "This permanently deletes the file. This cannot be undone.",
-                    "Delete",
-                    move |_| confirmed.set(true),
-                )
-            });
+    let confirm_btn =
+        Button::new(next_row(), "Confirmation\u{2026}").on_click(clone!(status, move |_, cx| {
+            cx.show_confirm(
+                "Delete file?",
+                "This permanently deletes the file. This cannot be undone.",
+                "Delete",
+                clone!(status, move |_| {
+                    status.set("Confirmed — the file was deleted.".to_string());
+                }),
+            )
+            .on_cancel(clone!(status, move |_| {
+                status.set("Cancelled — nothing was deleted.".to_string());
+            }));
             status.set("Confirm or cancel the deletion\u{2026}".to_string());
-        }
-    ));
+        }));
     let custom_btn = Button::new(next_row(), "Custom dialog\u{2026}").on_click(clone!(
-        custom,
         value,
         status,
-        move |_, _| {
-            let body = NumberDialog::new(value.clone(), status.clone());
-            custom.update(move |c| c.show("Set value", body));
+        move |_, cx| {
+            open_custom(cx, &value, &status);
         }
     ));
 
@@ -171,15 +129,23 @@ fn build_app() -> (
         redraw: Redraw::polling(),
     };
 
-    // The dialogs float as overlays so the runtime can host each in its own
-    // top-level window; only one is ever open at a time.
-    let root = Column::new()
-        .add_fill(launcher)
-        .add_overlay(msg.clone())
-        .add_overlay(confirm.clone())
-        .add_overlay(custom.clone());
+    // No dialog overlays needed: `EventCtx::show_*` opens every dialog in the
+    // stack `App` keeps over the window.
+    let root = Column::new().add_fill(launcher);
 
-    (msg, confirm, custom, value, status, root)
+    (value, status, root)
+}
+
+fn open_custom(cx: &mut EventCtx, value: &SharedValue, status: &SharedStatus) {
+    let original = value.get();
+    cx.show_modal("Set value", NumberDialog::new(value.clone()))
+        .on_accept(clone!(value, status, move |_| {
+            status.set(format!("Kept the value at {}.", value.get()));
+        }))
+        .on_cancel(clone!(value, status, move |_| {
+            value.set(original);
+            status.set(format!("Reverted to {original}."));
+        }));
 }
 
 // ============================================================================
@@ -291,9 +257,6 @@ impl Widget for Launcher {
 
 struct NumberDialog {
     value: SharedValue,
-    /// The value the dialog opened at — what a cancel restores.
-    original: i32,
-    status: SharedStatus,
     body: Container,
     rect: Rect,
     /// The value its readout showed at the last `on_update`.
@@ -303,7 +266,7 @@ struct NumberDialog {
 }
 
 impl NumberDialog {
-    fn new(value: SharedValue, status: SharedStatus) -> Self {
+    fn new(value: SharedValue) -> Self {
         let original = value.get();
         let local = Rect::new(0, 0, CUSTOM_W, CUSTOM_H);
 
@@ -314,18 +277,9 @@ impl NumberDialog {
             .on_change(clone!(value, move |_, _, v| value.set(v)));
         let ok = Button::new(Self::ok_rect(local), "OK")
             .with_default(true)
-            .on_click(clone!(value, status, move |_, cx| {
-                status.set(format!("Kept the value at {}.", value.get()));
-                cx.request_dismiss();
-            }));
-        let cancel = Button::new(Self::cancel_rect(local), "Cancel").on_click(clone!(
-            value,
-            status,
-            move |_, cx| {
-                revert(&value, original, &status);
-                cx.request_dismiss();
-            }
-        ));
+            .on_click(|_, cx| cx.request_accept());
+        let cancel = Button::new(Self::cancel_rect(local), "Cancel")
+            .on_click(|_, cx| cx.request_cancel());
 
         let body = Container::new(CUSTOM_W, CUSTOM_H)
             .add(Label::new(
@@ -339,8 +293,6 @@ impl NumberDialog {
         Self {
             redraw: Redraw::polling(),
             value,
-            original,
-            status,
             body,
             // As big as the dialog it fills, until it is laid out there.
             rect: local,
@@ -369,12 +321,6 @@ impl NumberDialog {
     fn cancel_rect(base: Rect) -> Rect {
         Rect::new(base.right() - 16 - 70, base.bottom() - 16 - 26, 70, 26)
     }
-}
-
-/// Restore the value the dialog opened at and note it in the status line.
-fn revert(value: &SharedValue, original: i32, status: &SharedStatus) {
-    value.set(original);
-    status.set(format!("Reverted to {original}."));
 }
 
 impl Widget for NumberDialog {
@@ -417,13 +363,6 @@ impl Widget for NumberDialog {
         }
     }
 
-    /// Cancelling — Escape, or the window's close button — reverts the live
-    /// preview, exactly like the Cancel button. OK doesn't go through here, so
-    /// the kept value survives.
-    fn on_cancel(&mut self, _ctx: &mut EventCtx) {
-        revert(&self.value, self.original, &self.status);
-    }
-
     fn focusable(&self) -> bool {
         self.body.focusable()
     }
@@ -440,12 +379,20 @@ impl Widget for NumberDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use saudade::dialogs;
     use saudade::mock::MockBackend;
     use saudade::{Key, NamedKey};
 
-    fn open_custom(custom: &Shared<Modal>, value: &SharedValue, status: &SharedStatus) {
-        let body = NumberDialog::new(value.clone(), status.clone());
-        custom.update(move |c| c.show("Set value", body));
+    fn show_custom(value: &SharedValue, status: &SharedStatus) {
+        let original = value.get();
+        dialogs::show_modal("Set value", NumberDialog::new(value.clone()))
+            .on_accept(clone!(value, status, move |_| {
+                status.set(format!("Kept the value at {}.", value.get()));
+            }))
+            .on_cancel(clone!(value, status, move |_| {
+                value.set(original);
+                status.set(format!("Reverted to {original}."));
+            }));
     }
 
     fn key(named: NamedKey, down: bool) -> Event {
@@ -462,57 +409,58 @@ mod tests {
     /// panicking — including the confirm box, which nothing else exercises.
     #[test]
     fn every_dialog_kind_renders() {
-        let (msg, confirm, custom, value, status, mut root) = build_app();
+        let (value, status, mut root) = build_app();
         let backend = MockBackend::new(W, H);
         backend.render(&mut root);
 
-        msg.update(|m| m.show_info("Information", "Saved."));
+        dialogs::show_info("Information", "Saved.");
         backend.render(&mut root);
-        msg.update(Dialog::dismiss);
+        assert!(backend.close_dialog());
 
-        msg.update(|m| m.show_warning("Warning", "Careful."));
+        dialogs::show_warning("Warning", "Careful.");
         backend.render(&mut root);
-        msg.update(Dialog::dismiss);
+        assert!(backend.close_dialog());
 
-        msg.update(|m| m.show_error("Error", "Failed."));
+        dialogs::show_error("Error", "Failed.");
         backend.render(&mut root);
-        msg.update(Dialog::dismiss);
+        assert!(backend.close_dialog());
 
-        msg.update(|m| m.show("Notice", "Plain.", DialogIcon::None));
+        dialogs::show_message("Notice", "Plain.", DialogIcon::None);
         backend.render(&mut root);
-        msg.update(Dialog::dismiss);
+        assert!(backend.close_dialog());
 
-        confirm.update(|c| c.show_confirm("Delete?", "Sure?", "Delete", |_| {}));
+        dialogs::show_confirm("Delete?", "Sure?", "Delete", |_| {});
         backend.render(&mut root);
-        confirm.update(Dialog::dismiss);
+        assert!(backend.close_dialog());
 
-        open_custom(&custom, &value, &status);
+        show_custom(&value, &status);
         backend.render(&mut root);
-        custom.update(Modal::dismiss);
+        assert!(backend.close_dialog());
     }
 
     /// Escape cancels the custom dialog and reverts the live-previewed value —
-    /// the `on_cancel` revert, driven through the `Modal` by a real Escape.
+    /// driven through the `ModalHandle::on_cancel` handler by a real Escape.
     #[test]
     fn custom_dialog_reverts_on_escape() {
-        let (.., custom, value, status, mut root) = build_app();
+        let (value, status, mut root) = build_app();
         let backend = MockBackend::new(W, H);
-        open_custom(&custom, &value, &status);
+        show_custom(&value, &status);
         backend.render(&mut root); // lays the dialog out
 
         value.set(80); // stand in for a slider drag
-        backend.dispatch(&mut root, &key(NamedKey::Escape, true));
+        backend.cancel_dialog(&mut root);
 
         assert_eq!(value.get(), 42, "Escape reverts to the opening value");
-        assert!(!custom.with(Modal::is_open), "Escape closes the dialog");
+        assert!(backend.dialogs().is_empty(), "Escape closes the dialog");
+        assert_eq!(status.get(), "Reverted to 42.");
     }
 
     /// Enter fires the default OK button on release, which keeps the value.
     #[test]
     fn custom_dialog_keeps_value_on_ok() {
-        let (.., custom, value, status, mut root) = build_app();
+        let (value, status, mut root) = build_app();
         let backend = MockBackend::new(W, H);
-        open_custom(&custom, &value, &status);
+        show_custom(&value, &status);
         backend.render(&mut root);
 
         value.set(80);
@@ -520,7 +468,8 @@ mod tests {
         backend.dispatch(&mut root, &key(NamedKey::Enter, false)); // fires it
 
         assert_eq!(value.get(), 80, "OK keeps the previewed value");
-        assert!(!custom.with(Modal::is_open), "OK closes the dialog");
+        assert!(backend.dialogs().is_empty(), "OK closes the dialog");
+        assert_eq!(status.get(), "Kept the value at 80.");
     }
     /// Runs `poke` on a tick before handing it on, as a handler changing the
     /// shared state in the middle of an event would.

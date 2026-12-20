@@ -130,32 +130,36 @@ impl FileFilter {
 /// control: **Alt+L** ("Location") to the list, **Alt+N** to the File name
 /// field, **Alt+T** to the File types filter.
 ///
-/// The application owns it as an overlay — typically `Rc<RefCell<FileDialog>>`
-/// added with [`Column::add_overlay`](crate::Column::add_overlay), exactly like
-/// [`Dialog`](crate::Dialog) — and opens it with [`show_open`](Self::show_open)
-/// or [`show_save`](Self::show_save), passing a callback that receives the
-/// chosen [`Path`] when the user confirms. Cancelling (the Cancel button,
-/// Escape, or the window's close button) simply closes the dialog without
-/// calling back.
+/// Most apps never own one as an overlay: build a `FileDialog` with the filters
+/// and starting directory you want (or [`Clone`] a preset so it remembers the
+/// last accepted directory across calls) and hand it to
+/// [`EventCtx::show_open`](crate::EventCtx::show_open) /
+/// [`EventCtx::show_save`](crate::EventCtx::show_save) — or
+/// [`dialogs::show_open`](crate::dialogs::show_open) /
+/// [`dialogs::show_save`](crate::dialogs::show_save) outside a handler — with a
+/// callback that receives the chosen [`Path`] when the user confirms.
+/// Cancelling (the Cancel button, Escape, or the window's close button) closes
+/// the dialog without calling back.
 ///
 /// ```no_run
-/// use std::cell::RefCell;
-/// use std::rc::Rc;
-/// use saudade::{FileDialog, FileFilter};
+/// use saudade::{Button, FileDialog, FileFilter};
 ///
-/// let dialog = Rc::new(RefCell::new(
-///     FileDialog::new().with_filters(vec![
-///         FileFilter::new("Text Files (*.txt)", ["*.txt"]),
-///         FileFilter::all_files(),
-///     ]),
-/// ));
+/// let files = FileDialog::new().with_filters(vec![
+///     FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+///     FileFilter::all_files(),
+/// ]);
 ///
-/// // From a menu / button handler:
-/// dialog.borrow_mut().show_open(|cx, path| {
-///     // load `path` …
-///     cx.request_paint();
+/// let open = Button::fit("Open…").on_click(move |_, cx| {
+///     cx.show_open(files.clone(), |cx, path| {
+///         // load `path` …
+///         cx.request_paint();
+///     });
 /// });
 /// ```
+///
+/// An app can still own one as an overlay (`Shared<FileDialog>` added with
+/// [`Column::add_overlay`](crate::Column::add_overlay)) and open it directly
+/// with [`show_open`](Self::show_open) or [`show_save`](Self::show_save).
 ///
 /// Interaction:
 ///
@@ -188,12 +192,11 @@ pub struct FileDialog {
 /// ```no_run
 /// use saudade::{FileDialog, FileFilter};
 ///
-/// let deck_files = FileDialog::new()
-///     .with_filters(vec![
-///         FileFilter::new("Text Files (*.txt)", ["*.txt"]),
-///         FileFilter::all_files(),
-///     ])
-///     .shared();
+/// let deck_files = FileDialog::new().with_filters(vec![
+///     FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+///     FileFilter::all_files(),
+/// ]);
+/// let open_copy = deck_files.clone();
 /// ```
 impl Clone for FileDialog {
     fn clone(&self) -> Self {
