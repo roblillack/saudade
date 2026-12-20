@@ -180,6 +180,33 @@ pub struct FileDialog {
     remember_key: Option<String>,
 }
 
+/// A cheaply cloneable preset for [`FileDialog`] — shares its filters, title,
+/// and last accepted directory across calls to
+/// [`EventCtx::show_open`](crate::EventCtx::show_open) and
+/// [`EventCtx::show_save`](crate::EventCtx::show_save).
+///
+/// ```no_run
+/// use saudade::{FileDialog, FileFilter};
+///
+/// let deck_files = FileDialog::new()
+///     .with_filters(vec![
+///         FileFilter::new("Text Files (*.txt)", ["*.txt"]),
+///         FileFilter::all_files(),
+///     ])
+///     .shared();
+/// ```
+impl Clone for FileDialog {
+    fn clone(&self) -> Self {
+        Self {
+            modal: Modal::new(),
+            directory: self.directory.clone(),
+            filters: self.filters.clone(),
+            title: self.title.clone(),
+            remember_key: self.remember_key.clone(),
+        }
+    }
+}
+
 impl FileDialog {
     pub fn new() -> Self {
         Self {
@@ -1475,6 +1502,44 @@ mod tests {
             Some(target.as_path()),
             "second dialog resolved relative name inside the remembered directory"
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cloned_file_dialog_preset_shares_last_accepted_directory() {
+        let base = unique_temp();
+        let sub = base.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let target = sub.join("note.txt");
+        std::fs::write(&target, b"hello").unwrap();
+
+        let preset = FileDialog::new().with_directory(&base);
+        let backend = MockBackend::new(DIALOG_W, DIALOG_H);
+        let mut root = Container::new(DIALOG_W, DIALOG_H);
+
+        let chosen1: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let slot1 = chosen1.clone();
+        crate::dialogs::show_open(preset.clone(), move |_, p| {
+            *slot1.borrow_mut() = Some(p.to_path_buf())
+        });
+        backend.render(&mut root);
+        type_text(&backend, &mut root, &target.to_string_lossy());
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(chosen1.borrow().as_deref(), Some(target.as_path()));
+        assert_eq!(preset.start_directory(), sub);
+
+        let chosen2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let slot2 = chosen2.clone();
+        crate::dialogs::show_open(preset.clone(), move |_, p| {
+            *slot2.borrow_mut() = Some(p.to_path_buf())
+        });
+        backend.render(&mut root);
+        type_text(&backend, &mut root, "note.txt");
+        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
+        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
+        assert_eq!(chosen2.borrow().as_deref(), Some(target.as_path()));
 
         let _ = std::fs::remove_dir_all(&base);
     }
