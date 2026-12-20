@@ -13,19 +13,21 @@ While pre-1.0, the minor version is bumped for breaking changes.
 ### Added
 
 - Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
-  `show_message`, `show_confirm`, `show_modal(title, body)`, `show_open` and
-  `show_save` — and the `saudade::dialogs` functions of the same names, for
-  code that isn't a handler — open a message box, a confirmation, a dialog of
-  the app's own or a file dialog in a stack the `App` keeps over the root
-  widget. An app no longer needs a `Shared<Dialog>`, `Shared<Modal>` or
-  `Shared<FileDialog>` overlay, or a handle on one passed to every widget that
-  opens it. Each hands back a handle with `on_dismiss`, `on_cancel`,
-  `on_close(outcome)`, `with_size`, `is_open` and `close`: `show_confirm`
-  returns a `ConfirmHandle` with `with_button` (more actions before Cancel:
-  Save / Don't Save / Cancel), `with_cancel_label`, `without_cancel` and
-  `with_default_button`; `show_modal` returns a `ModalHandle` with
-  `on_accept`; the other `show_*` functions return `DialogHandle` (which both
-  deref and convert into). `dialogs::any_open`, `dialogs::top_title` and
+  `show_message`, `show_confirm`, `show_modal(title, body)`,
+  `show_dialog(title, frame)`, `show_open` and `show_save` — and the
+  `saudade::dialogs` functions of the same names, for code that isn't a
+  handler — open a message box, a confirmation, a dialog of the app's own or a
+  file dialog in a stack the `App` keeps over the root widget. An app no longer
+  needs a `Shared<Dialog>`, `Shared<Modal>` or `Shared<FileDialog>` overlay, or
+  a handle on one passed to every widget that opens it. Each hands back a
+  handle with `on_dismiss`, `on_cancel`, `on_close(outcome)`, `with_size`,
+  `is_open` and `close`: `show_confirm` returns a `ConfirmHandle` with
+  `with_button` (more actions before Cancel: Save / Don't Save / Cancel),
+  `with_cancel_label`, `without_cancel`, `with_icon` and `with_default_button`;
+  `show_modal` and `show_dialog` return `ModalHandle<T = ()>` with
+  `on_accept(ctx, value)` delivering the typed result `T` produced by a
+  `DialogFrame<T>`; the other `show_*` functions return `DialogHandle` (which
+  both deref and convert into). `dialogs::any_open`, `dialogs::top_title` and
   `EventCtx::has_dialog` report whether a dialog is open or queued and the
   topmost dialog's title. A dialog opened from a dialog is that dialog's own —
   over it, centered on it, and cancelled when it closes (or closed without
@@ -38,12 +40,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
   drives them with `click_dialog_button`, `cancel_dialog` and `close_dialog`.
   The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
   their dialogs this way. (#151)
-- `DialogFrame` (and `DialogFrameBuilder`): wraps dialog content with a
-  standard button bar (`ok_cancel`, `close`, `on_ok`, or `builder` with
-  `with_ok_label`, `with_cancel_label`, `without_cancel`, `with_left_button`,
-  `with_padding` and `with_spacing`), matched OK/Cancel button widths, and an
-  inline validation error line (`on_ok` vetoes closing on `Err(msg)`, and
-  `set_error` mounts the error line on demand). (#151)
+- `DialogFrame<T = ()>` (and `DialogFrameBuilder<T = ()>`): wraps dialog
+  content with a standard button bar (`ok_cancel`, `close`, `on_ok`, `submit`,
+  or `builder` with `with_ok_label`, `with_cancel_label`, `without_cancel`,
+  `with_left_button`, `with_left_action`, `with_left_widget`,
+  `with_ok_enabled`, `on_submit`, `with_padding` and `with_spacing`), matched
+  OK/Cancel button widths, and an inline validation error line (`on_ok` /
+  `on_submit` / `with_left_action` veto closing on `Err(msg)`, and `set_error`
+  mounts the error line on demand). (#151)
 - `CloseOutcome` (`Accepted`, `Cancelled`, `Dismissed`),
   `EventCtx::request_accept` and `EventCtx::request_cancel`, and
   `Modal::on_accept`, `Modal::set_on_accept`, `Modal::on_cancel`,
