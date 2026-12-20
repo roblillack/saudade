@@ -397,7 +397,11 @@ impl Widget for Row {
 
         if ctx.focus_requested {
             ctx.focus_requested = false;
-            self.change_focus(Some(idx), ctx);
+            if self.focused == Some(idx) {
+                self.children[idx].widget.set_focused(true);
+            } else {
+                self.change_focus(Some(idx), ctx);
+            }
         }
         // A widget further down took the focus: this child is the way to it.
         focus::follow(&mut self.children, &mut self.focused, idx, ctx);

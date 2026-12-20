@@ -307,11 +307,13 @@ impl Column {
             .find(|&i| self.children[i].widget.bounds().contains(pos))
     }
 
-    /// True while a child menu is open and owns the keyboard.
+    /// True while a non-focused child menu is open and owns the keyboard.
     fn menu_capturing(&self) -> bool {
-        self.children
-            .iter()
-            .any(|c| c.widget.accepts_accelerators() && c.widget.captures_pointer())
+        self.children.iter().enumerate().any(|(i, c)| {
+            Some(i) != self.focused
+                && c.widget.accepts_accelerators()
+                && c.widget.captures_pointer()
+        })
     }
 
     /// Suspend the focused child's focus visual while a menu or modal overlay
@@ -595,7 +597,11 @@ impl Widget for Column {
 
         if ctx.focus_requested {
             ctx.focus_requested = false;
-            self.change_focus(Some(idx), ctx);
+            if self.focused == Some(idx) {
+                self.children[idx].widget.set_focused(true);
+            } else {
+                self.change_focus(Some(idx), ctx);
+            }
         }
         // A widget further down took the focus: this child is the way to it.
         focus::follow(&mut self.children, &mut self.focused, idx, ctx);
