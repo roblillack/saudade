@@ -57,7 +57,7 @@ where
     F: FnMut() -> Box<dyn Widget>,
 {
     for &scale in SCALES {
-        snapshot_one(name, width, height, scale, build());
+        snapshot_one(name, width, height, scale, &mut build);
     }
 }
 
@@ -99,11 +99,18 @@ pub fn snapshot_framed_themed_at_all_scales<F>(
     }
 }
 
-fn snapshot_one(name: &str, width: i32, height: i32, scale: f32, mut widget: Box<dyn Widget>) {
+fn snapshot_one(
+    name: &str,
+    width: i32,
+    height: i32,
+    scale: f32,
+    build: &mut dyn FnMut() -> Box<dyn Widget>,
+) {
     let backend = MockBackend::new(width, height)
         .with_scale(scale)
         .with_sans_font(sans_font())
         .with_mono_font(mono_font());
+    let mut widget = build();
     let snap = backend.render(widget.as_mut());
     compare_snapshot(name, scale, &snap);
 }

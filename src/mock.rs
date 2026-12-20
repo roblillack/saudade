@@ -121,7 +121,7 @@ impl MockBackend {
     /// receive from winit at the same DPI.
     pub fn new(width: i32, height: i32) -> Self {
         crate::dialogs::clear_queued();
-        Self {
+        let backend = Self {
             logical_size: Size::new(width.max(1), height.max(1)),
             scale: 1.0,
             theme: Theme::default(),
@@ -146,7 +146,9 @@ impl MockBackend {
             rendered: std::cell::Cell::new(false),
             redraw: WindowRedraw::new(false),
             dialogs: Dialogs::handle(),
-        }
+        };
+        backend.sync_fit_context();
+        backend
     }
 
     /// Repaint everything after any handler a widget runs, as
@@ -333,6 +335,7 @@ impl MockBackend {
 
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
+        self.sync_fit_context();
         self
     }
 
@@ -341,6 +344,7 @@ impl MockBackend {
     /// byte-identical across machines.
     pub fn with_sans_font(mut self, font: Font) -> Self {
         self.font = Some(Rc::new(font));
+        self.sync_fit_context();
         self
     }
 
@@ -348,6 +352,7 @@ impl MockBackend {
     /// [`FontFamily::Serif`](crate::FontFamily::Serif).
     pub fn with_serif_font(mut self, font: Font) -> Self {
         self.serif_font = Some(Rc::new(font));
+        self.sync_fit_context();
         self
     }
 
@@ -355,6 +360,7 @@ impl MockBackend {
     /// [`Painter::text_styled`] with [`FontFamily::Mono`](crate::FontFamily::Mono).
     pub fn with_mono_font(mut self, font: Font) -> Self {
         self.mono_font = Some(Rc::new(font));
+        self.sync_fit_context();
         self
     }
 
@@ -908,6 +914,15 @@ impl MockBackend {
         canvas.blit(content, x + m.content.x, y + m.content.y);
     }
 
+    fn sync_fit_context(&self) {
+        crate::widget::set_fit_fonts([
+            self.font.clone(),
+            self.serif_font.clone(),
+            self.mono_font.clone(),
+        ]);
+        crate::widget::set_fit_theme(self.theme.clone());
+    }
+
     /// [Fit](Widget::fit) `root` to what it shows, with the backend's fonts
     /// and theme.
     /// `root` with the dialogs the mock keeps over it, as an
@@ -916,12 +931,7 @@ impl MockBackend {
     /// a dialog shown — are measured with the fonts and theme the mock paints
     /// with.
     fn hosted<'a>(&self, root: &'a mut dyn Widget) -> DialogHost<&'a mut dyn Widget> {
-        crate::widget::set_fit_fonts([
-            self.font.clone(),
-            self.serif_font.clone(),
-            self.mono_font.clone(),
-        ]);
-        crate::widget::set_fit_theme(self.theme.clone());
+        self.sync_fit_context();
         self.dialogs.borrow().publish_state();
         DialogHost::new(root, self.dialogs.clone())
     }
