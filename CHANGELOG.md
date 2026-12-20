@@ -16,7 +16,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and `ButtonGroup`, plus
   `TextInput::bind_parsed` for formatted/parsed fields (e.g. hex colors),
   automatically preserving in-progress focus/drag edits while keeping sibling
-  controls in sync.
+  controls in sync. (#159)
 - Form-ready widget polish: `Checkbox::fit`, `NumberInput::fit`,
   `ButtonGroup::fit` / `fit_horizontal` / `fit_vertical`, `Bevel::horizontal`,
   `TextInput::with_password` / `set_password` / `is_password` (bullet masking
