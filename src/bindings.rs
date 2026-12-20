@@ -59,7 +59,7 @@ use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextE
 /// /// A control picking one of a few colors, of the app's own.
 /// struct Swatch {
 ///     color: usize,
-///     on_pick: Vec<Box<dyn FnMut(&mut Swatch, &mut EventCtx, &usize)>>,
+///     on_pick: Vec<Box<dyn FnMut(&mut EventCtx, &usize)>>,
 ///     rect: Rect,
 /// }
 ///
@@ -73,7 +73,7 @@ use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextE
 ///     type Value = usize;
 ///     fn value(&self) -> usize { self.color }
 ///     fn set_value(&mut self, color: usize) { self.color = color; }
-///     fn on_edit(mut self, handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static) -> Self {
+///     fn on_edit(mut self, handler: impl FnMut(&mut EventCtx, &usize) + 'static) -> Self {
 ///         self.on_pick.push(Box::new(handler));
 ///         self
 ///     }
@@ -99,8 +99,7 @@ pub trait ValueWidget: Widget + Sized + 'static {
 
     /// Run `handler` with the new value whenever the user changes it, after
     /// any handler the control had for that already.
-    fn on_edit(self, handler: impl FnMut(&mut Self, &mut EventCtx, &Self::Value) + 'static)
-    -> Self;
+    fn on_edit(self, handler: impl FnMut(&mut EventCtx, &Self::Value) + 'static) -> Self;
 
     /// Whether the user is in the middle of changing the value — typing in
     /// the focused field, dragging the slider, choosing from an open list —
@@ -209,7 +208,7 @@ fn bind_to<W: ValueWidget, M: 'static>(
     let write_model = model.clone();
     let read_model = model.clone();
     widget
-        .on_edit(move |_, _, value| write(&write_model, value.clone()))
+        .on_edit(move |_, value| write(&write_model, value.clone()))
         .update_with(move |widget, _| {
             let target = read(&read_model);
             if !widget.is_editing() && widget.value() != target {
@@ -229,16 +228,13 @@ impl ValueWidget for TextInput {
         self.set_text(&value);
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &String) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &String) + 'static) -> Self {
         let mut before = self.take_on_change();
         self.on_change(move |w, cx, text| {
             if let Some(before) = before.as_mut() {
                 before(w, cx, text);
             }
-            handler(w, cx, &text.to_owned());
+            handler(cx, &text.to_owned());
         })
     }
 
@@ -258,17 +254,13 @@ impl ValueWidget for TextEditor {
         self.set_text(&value);
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &String) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &String) + 'static) -> Self {
         let mut before = self.take_on_change();
         self.on_change(move |w, cx| {
             if let Some(before) = before.as_mut() {
                 before(w, cx);
             }
-            let text = w.text();
-            handler(w, cx, &text);
+            handler(cx, &w.text());
         })
     }
 
@@ -288,16 +280,13 @@ impl ValueWidget for Checkbox {
         self.set_checked(value);
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &bool) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &bool) + 'static) -> Self {
         let mut before = self.take_on_toggle();
         self.on_toggle(move |w, cx, checked| {
             if let Some(before) = before.as_mut() {
                 before(w, cx, checked);
             }
-            handler(w, cx, &checked);
+            handler(cx, &checked);
         })
     }
 }
@@ -313,16 +302,13 @@ impl ValueWidget for Slider {
         Slider::set_value(self, value);
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &i32) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &i32) + 'static) -> Self {
         let mut before = self.take_on_change();
         self.on_change(move |w, cx, value| {
             if let Some(before) = before.as_mut() {
                 before(w, cx, value);
             }
-            handler(w, cx, &value);
+            handler(cx, &value);
         })
     }
 
@@ -342,16 +328,13 @@ impl ValueWidget for NumberInput {
         NumberInput::set_value(self, value);
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &f64) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &f64) + 'static) -> Self {
         let mut before = self.take_on_change();
         self.on_change(move |w, cx, value| {
             if let Some(before) = before.as_mut() {
                 before(w, cx, value);
             }
-            handler(w, cx, &value);
+            handler(cx, &value);
         })
     }
 
@@ -372,16 +355,13 @@ impl ValueWidget for Dropdown {
         self.set_selected(Some(value));
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &usize) + 'static) -> Self {
         let mut before = self.take_on_change();
         self.on_change(move |w, cx, index| {
             if let Some(before) = before.as_mut() {
                 before(w, cx, index);
             }
-            handler(w, cx, &index);
+            handler(cx, &index);
         })
     }
 
@@ -402,16 +382,13 @@ impl ValueWidget for ButtonGroup {
         self.set_selected(Some(value));
     }
 
-    fn on_edit(
-        mut self,
-        mut handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static,
-    ) -> Self {
+    fn on_edit(mut self, mut handler: impl FnMut(&mut EventCtx, &usize) + 'static) -> Self {
         let mut before = self.take_on_change();
         self.on_change(move |w, cx, index| {
             if let Some(before) = before.as_mut() {
                 before(w, cx, index);
             }
-            handler(w, cx, &index);
+            handler(cx, &index);
         })
     }
 }

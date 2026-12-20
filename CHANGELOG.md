@@ -65,8 +65,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   enum, text that has to parse. A bound control shows the model, writes what
   the user changes back, and shows the model anew when something else changes
   it, but not while the user is busy with it (typing, dragging, an open list).
-  An app's own control implements `value`, `set_value`, `on_edit` and
-  `is_editing`, and binds the same way. (#159, #164)
+  An app's own control implements `value`, `set_value`, `on_edit(|cx,
+  value| …)` and, if it has one, `is_editing`, and binds the same way. (#159,
+  #164)
 - Form-ready widget polish: `Checkbox::fit`, `NumberInput::fit`,
   `ButtonGroup::fit` / `fit_horizontal` / `fit_vertical`, `Bevel::horizontal`,
   `TextInput::with_password` / `set_password` / `is_password` (bullet masking

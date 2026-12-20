@@ -236,7 +236,7 @@ fn account_form(account: Account) -> DialogFrameBuilder<Account> {
 const SWATCH: i32 = 18;
 const GAP: i32 = 4;
 
-type PickHandler = Box<dyn FnMut(&mut Swatches, &mut EventCtx, &usize)>;
+type PickHandler = Box<dyn FnMut(&mut EventCtx, &usize)>;
 
 struct Swatches {
     colors: Vec<Color>,
@@ -273,11 +273,9 @@ impl Swatches {
             return;
         }
         self.set_value(i);
-        let mut handlers = std::mem::take(&mut self.on_pick);
-        for handler in &mut handlers {
-            handler(self, ctx, &i);
+        for handler in &mut self.on_pick {
+            handler(ctx, &i);
         }
-        self.on_pick = handlers;
         ctx.note_handler_ran();
     }
 }
@@ -296,7 +294,7 @@ impl ValueWidget for Swatches {
         }
     }
 
-    fn on_edit(mut self, handler: impl FnMut(&mut Self, &mut EventCtx, &usize) + 'static) -> Self {
+    fn on_edit(mut self, handler: impl FnMut(&mut EventCtx, &usize) + 'static) -> Self {
         self.on_pick.push(Box::new(handler));
         self
     }
