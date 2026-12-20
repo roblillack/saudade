@@ -14,7 +14,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 - `List::on_select` / `set_on_select` and `List::on_activate` /
   `set_on_activate` callbacks for selection changes and row activations
-  (double-click or Enter), composing directly with `ActionSender::map`.
+  (double-click or Enter), composing directly with `ActionSender::map`. (#157)
 - `actions()` (`ActionBus`, `ActionSender`, `Driven`, `DrivenDialog`,
   `DialogOutput`): lightweight FIFO action queue for stateful dialogs and
   composite widgets, eliminating manual `Rc<Cell<Option<Action>>>` + `Decorator`
