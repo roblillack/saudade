@@ -156,6 +156,10 @@ pub trait Decorator {
     fn paints_own_background(&self) -> bool {
         self.inner().paints_own_background()
     }
+    /// See [`Widget::button_label`].
+    fn button_label(&self) -> Option<&str> {
+        self.inner().button_label()
+    }
     /// See [`Widget::wants_ticks`].
     fn wants_ticks(&self) -> bool {
         self.inner().wants_ticks()
@@ -237,6 +241,9 @@ impl<D: Decorator> Widget for D {
     fn paints_own_background(&self) -> bool {
         Decorator::paints_own_background(self)
     }
+    fn button_label(&self) -> Option<&str> {
+        Decorator::button_label(self)
+    }
     fn wants_ticks(&self) -> bool {
         Decorator::wants_ticks(self)
     }
@@ -284,6 +291,7 @@ mod tests {
         };
         assert_eq!(Widget::bounds(&counting), rect);
         assert!(Widget::focusable(&counting));
+        assert_eq!(Widget::button_label(&counting), Some("OK"));
 
         let counting = crate::shared(counting);
         let mut root = Container::new(100, 50).add(counting.clone());

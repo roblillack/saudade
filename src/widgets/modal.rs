@@ -231,6 +231,24 @@ impl Modal {
         self.open_with(title, size, content);
     }
 
+    /// Find the bounds of the button labeled `label` inside this modal's
+    /// content, if any.
+    pub(crate) fn find_button_rect(&mut self, label: &str) -> Option<Rect> {
+        fn search(widget: &mut dyn Widget, label: &str) -> Option<Rect> {
+            if widget.button_label() == Some(label) {
+                return Some(widget.bounds());
+            }
+            let mut found = None;
+            widget.for_each_child(&mut |child| {
+                if found.is_none() {
+                    found = search(child, label);
+                }
+            });
+            found
+        }
+        search(self.content.as_mut()?.as_mut(), label)
+    }
+
     /// Cancel the dialog as Escape would: the content's
     /// [`on_cancel`](Widget::on_cancel), then the dialog's own, then
     /// [`on_dismiss`](Self::on_dismiss), and it is closed. Nothing happens if

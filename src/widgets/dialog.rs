@@ -323,6 +323,11 @@ impl Dialog {
         self.modal.rect()
     }
 
+    /// Bounds of the button labeled `label` inside the box, if any.
+    pub(crate) fn find_button_rect(&mut self, label: &str) -> Option<Rect> {
+        self.modal.find_button_rect(label)
+    }
+
     /// Cancel the box as Escape would — see [`Modal`].
     pub(crate) fn cancel(&mut self, ctx: &mut EventCtx) {
         self.modal.cancel(ctx);

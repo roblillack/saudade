@@ -352,6 +352,13 @@ pub trait Widget {
     /// dispatch and, while any widget in the tree wants ticks, fires
     /// `Tick` at roughly 60 Hz. Container widgets propagate from
     /// children. Default: no animation.
+    /// Text label if this widget is a push button, used by
+    /// [`MockBackend::click_dialog_button`](crate::mock::MockBackend::click_dialog_button).
+    /// Default: `None`.
+    fn button_label(&self) -> Option<&str> {
+        None
+    }
+
     fn wants_ticks(&self) -> bool {
         false
     }

@@ -102,6 +102,13 @@ impl Window {
         }
     }
 
+    fn find_button_rect(&mut self, label: &str) -> Option<Rect> {
+        match self {
+            Window::Message(d) => d.find_button_rect(label),
+            Window::Modal(m) => m.find_button_rect(label),
+        }
+    }
+
     fn dismiss(&mut self) {
         match self {
             Window::Message(d) => d.dismiss(),
@@ -264,6 +271,25 @@ impl Dialogs {
             });
         });
         out
+    }
+
+    /// Bounds of the button labeled `label` inside the topmost open dialog,
+    /// in root widget coordinates.
+    pub(crate) fn top_button_rect(&mut self, label: &str) -> Option<Rect> {
+        self.top_mut()?.0.window.find_button_rect(label)
+    }
+
+    /// Close the topmost open dialog programmatically (without running its
+    /// handlers), along with any waiting update bookkeeping. Returns `true` if
+    /// a dialog was open.
+    pub(crate) fn close_top(&mut self) -> bool {
+        let Some((top, _)) = self.top_mut() else {
+            return false;
+        };
+        top.window.dismiss();
+        self.prune(&mut None);
+        self.publish_state();
+        true
     }
 
     /// The dialog on top — the last one opened over the root's last.
@@ -1482,5 +1508,41 @@ mod tests {
         backend.dispatch(&mut root, &key(NamedKey::Escape));
         assert!(!crate::dialogs::any_open());
         assert_eq!(crate::dialogs::top_title(), None);
+    }
+
+    #[test]
+    fn mock_backend_can_click_cancel_and_close_dialogs() {
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let cancelled = Rc::new(Cell::new(0));
+        let backend = MockBackend::new(400, 300);
+        let mut root = Container::new(400, 300);
+
+        let (save, discard, cancel) = (chosen.clone(), chosen.clone(), cancelled.clone());
+        crate::dialogs::show_confirm("Close", "Save changes?", "Save", move |_| {
+            save.borrow_mut().push("save");
+        })
+        .with_button("Discard", move |_| discard.borrow_mut().push("discard"))
+        .on_cancel(move |_| cancel.set(cancel.get() + 1));
+        backend.render(&mut root);
+        assert!(backend.click_dialog_button(&mut root, "Discard"));
+        assert_eq!(*chosen.borrow(), ["discard"]);
+        assert!(backend.dialogs().is_empty());
+
+        let cancel2 = cancelled.clone();
+        crate::dialogs::show_confirm("Delete", "Delete it?", "Delete", |_| {})
+            .on_cancel(move |_| cancel2.set(cancel2.get() + 1));
+        backend.render(&mut root);
+        backend.cancel_dialog(&mut root);
+        assert_eq!(cancelled.get(), 1);
+        assert!(backend.dialogs().is_empty());
+
+        let cancel3 = cancelled.clone();
+        crate::dialogs::show_info("Note", "Close me.")
+            .on_cancel(move |_| cancel3.set(cancel3.get() + 1));
+        backend.render(&mut root);
+        assert!(backend.close_dialog());
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(cancelled.get(), 1, "close_dialog runs no handlers");
+        assert!(!backend.close_dialog());
     }
 }

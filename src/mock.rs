@@ -41,7 +41,7 @@ use std::rc::Rc;
 use crate::background::{BackgroundPattern, BackgroundState};
 use crate::chrome::{self, WindowChrome};
 use crate::damage::Damage;
-use crate::event::{DropAction, Event, EventCtx, Modifiers};
+use crate::event::{DropAction, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::font::{Font, FontSet};
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::ime::ImeTracker;
@@ -252,6 +252,55 @@ impl MockBackend {
     /// ```
     pub fn dialogs(&self) -> Vec<ShownDialog> {
         self.dialogs.borrow().shown()
+    }
+
+    /// Click the button labeled `label` inside the topmost open dialog.
+    /// Returns `true` if the button was found and clicked.
+    ///
+    /// Dispatches a left press and release at the button's center, going
+    /// through the normal dialog event path (so handlers, validation, and
+    /// closing all behave as they do for a real user click).
+    pub fn click_dialog_button(&self, root: &mut dyn Widget, label: &str) -> bool {
+        let Some(rect) = self.dialogs.borrow_mut().top_button_rect(label) else {
+            return false;
+        };
+        let pos = Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        let button = MouseButton::Left;
+        let modifiers = self.modifiers.get();
+        self.dispatch(
+            root,
+            &Event::PointerDown {
+                pos,
+                button,
+                modifiers,
+            },
+        );
+        self.dispatch(
+            root,
+            &Event::PointerUp {
+                pos,
+                button,
+                modifiers,
+            },
+        );
+        true
+    }
+
+    /// Cancel the topmost open dialog by dispatching Escape.
+    pub fn cancel_dialog(&self, root: &mut dyn Widget) {
+        self.dispatch(
+            root,
+            &Event::KeyDown {
+                key: Key::Named(NamedKey::Escape),
+                modifiers: self.modifiers.get(),
+            },
+        );
+    }
+
+    /// Close the topmost open dialog programmatically without running its
+    /// handlers. Returns `true` if a dialog was open.
+    pub fn close_dialog(&self) -> bool {
+        self.dialogs.borrow_mut().close_top()
     }
 
     /// Pretend the window sits on a display whose usable area is `area`, in the
