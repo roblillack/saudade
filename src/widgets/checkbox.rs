@@ -168,6 +168,10 @@ impl Widget for Checkbox {
         Checkbox::set_enabled(self, enabled);
     }
 
+    fn button_label(&self) -> Option<&str> {
+        Some(self.label())
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

@@ -237,24 +237,7 @@ impl Modal {
     /// Find the bounds of the button labeled `label` inside this modal's
     /// content, if any.
     pub(crate) fn find_button_rect(&mut self, label: &str) -> Option<Rect> {
-        // A label matches with or without its `&` mnemonic marker.
-        let wanted = crate::widgets::mnemonic::parse_label(label).display;
-        fn search(widget: &mut dyn Widget, label: &str) -> Option<Rect> {
-            if widget
-                .button_label()
-                .is_some_and(|l| crate::widgets::mnemonic::parse_label(l).display == label)
-            {
-                return Some(widget.bounds());
-            }
-            let mut found = None;
-            widget.for_each_child(&mut |child| {
-                if found.is_none() {
-                    found = search(child, label);
-                }
-            });
-            found
-        }
-        search(self.content.as_mut()?.as_mut(), &wanted)
+        crate::mock::find_button_rect(self.content.as_mut()?.as_mut(), label)
     }
 
     /// Cancel the dialog as Escape would: the content's

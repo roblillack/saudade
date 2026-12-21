@@ -12,6 +12,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Tests without coordinates: `MockBackend::click(root, label)` clicks a
+  button or a checkbox by its label, in the topmost dialog if one is open;
+  `MockBackend::focus(root, caption)` presses the Alt and the letter a
+  caption's `&` marks; `MockBackend::type_text` types a keystroke at a time;
+  and `click_on(root, &widget)` and `click_at(root, pos)` click a widget a
+  test holds, or a point. A `Checkbox` reports its label through
+  `Widget::button_label`, as a `Button` does. (#176)
 - `task(&state, flow)`, a handler that spawns the task `flow` makes of a
   clone of `state` each time it runs — a menu item starting a flow of
   dialogs without a `clone!` for the closure and another for the task — and

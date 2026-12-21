@@ -357,20 +357,7 @@ mod tests {
     }
 
     fn click(backend: &MockBackend, root: &mut impl Widget, pos: Point) {
-        for event in [
-            Event::PointerDown {
-                pos,
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-            },
-            Event::PointerUp {
-                pos,
-                button: MouseButton::Left,
-                modifiers: Modifiers::default(),
-            },
-        ] {
-            backend.dispatch(root, &event);
-        }
+        backend.click_at(root, pos);
     }
 
     fn inside(rect: Rect) -> Point {
