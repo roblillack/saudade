@@ -120,9 +120,9 @@ pub struct DialogFrame<T = ()> {
     error_mounted: bool,
     padding: i32,
     result: Rc<RefCell<Option<T>>>,
-    /// Takes back what the dialog previewed, once it is cancelled — if it
-    /// applied anything: see [`DialogFrameBuilder::with_preview`].
-    revert: Option<Revert>,
+    /// Takes back what the dialog previewed, once it is cancelled: see
+    /// [`DialogFrameBuilder::with_preview`].
+    revert: Option<Box<dyn FnOnce()>>,
 }
 
 impl DialogFrame<()> {
@@ -226,11 +226,9 @@ impl<T> DialogFrame<T> {
         self.result.clone()
     }
 
-    /// Take back what the dialog previewed, if it previewed anything.
+    /// Take back what the dialog previewed, if it previews.
     fn revert_preview(&mut self) {
-        if let Some((revert, applied)) = self.revert.take()
-            && applied.get()
-        {
+        if let Some(revert) = self.revert.take() {
             revert();
         }
     }
@@ -435,13 +433,11 @@ impl<T: 'static> DialogFrameBuilder<T> {
     }
 
     /// Preview what the dialog edits while it is open: `apply` shows
-    /// `model` — on the page, the slide, the document — each time the
-    /// dialog's controls change it; and if the dialog is cancelled (Cancel,
-    /// Escape or the window's close box), `revert` takes back what was
-    /// shown. Accepted, it stays as it was last applied. As the dialog
-    /// opens, the model is what is shown already, so nothing is applied —
-    /// and a dialog cancelled before anything was applied has nothing to
-    /// take back, so `revert` doesn't run.
+    /// `model` — on the page, the slide, the document — as the dialog opens,
+    /// and again each time the dialog's controls change it; and if the
+    /// dialog is cancelled (Cancel, Escape or the window's close box),
+    /// `revert` takes back what was shown. Accepted, it stays as it was last
+    /// applied.
     ///
     /// ```
     /// # use saudade::*;
@@ -568,18 +564,14 @@ impl<T: 'static> DialogFrameBuilder<T> {
         let mut revert = None;
         let content = match self.preview {
             Some(preview) => {
-                let applied = Rc::new(std::cell::Cell::new(false));
-                revert = Some((preview.revert, applied.clone()));
+                revert = Some(preview.revert);
                 let mut inner = Column::new();
                 inner.push_fill_boxed(self.content);
-                // As it opens, the model is what is shown already.
-                let shown = (preview.version)();
                 Box::new(Previewing {
                     content: inner,
                     apply: preview.apply,
                     version: preview.version,
-                    shown,
-                    applied,
+                    shown: None,
                     redraw: Redraw::polling(),
                 }) as Box<dyn Widget>
             }
@@ -604,9 +596,6 @@ impl<T: 'static> DialogFrameBuilder<T> {
     }
 }
 
-/// What takes back a preview, and whether there is anything to take back.
-type Revert = (Box<dyn FnOnce()>, Rc<std::cell::Cell<bool>>);
-
 /// What [`DialogFrameBuilder::with_preview`] was handed.
 struct Preview {
     apply: Box<dyn FnMut()>,
@@ -619,11 +608,8 @@ struct Previewing {
     content: Column,
     apply: Box<dyn FnMut()>,
     version: Box<dyn Fn() -> u64>,
-    /// The model's version as it was last applied, or as it was when the
-    /// dialog opened.
-    shown: u64,
-    /// Whether anything was applied, for Cancel to take back.
-    applied: Rc<std::cell::Cell<bool>>,
+    /// The model's version as it was last applied; `None` before it was.
+    shown: Option<u64>,
     redraw: Redraw,
 }
 
@@ -640,9 +626,8 @@ impl Decorator for Previewing {
     }
     fn on_update(&mut self, _ctx: &mut EventCtx) {
         let version = (self.version)();
-        if self.shown != version {
-            self.shown = version;
-            self.applied.set(true);
+        if self.shown != Some(version) {
+            self.shown = Some(version);
             (self.apply)();
         }
     }
@@ -807,13 +792,13 @@ mod tests {
         let backend = MockBackend::new(320, 200);
         let mut root = Container::new(320, 200);
 
-        // Shown as the model changes; as it opens, it is shown already.
+        // Shown as it opens, and again as the model changes.
         open(&blur);
         backend.render(&mut root);
-        assert!(shown.borrow().is_empty());
+        assert_eq!(*shown.borrow(), [4.0]);
         blur.set(6.0);
         backend.dispatch(&mut root, &Event::Tick);
-        assert_eq!(*shown.borrow(), [6.0]);
+        assert_eq!(*shown.borrow(), [4.0, 6.0]);
 
         // Cancel takes it back.
         assert!(backend.click_dialog_button(&mut root, "Cancel"));
@@ -823,22 +808,12 @@ mod tests {
         // So does Escape…
         open(&blur);
         backend.render(&mut root);
-        blur.set(7.0);
-        backend.dispatch(&mut root, &Event::Tick);
         backend.cancel_dialog(&mut root);
         assert_eq!(reverted.get(), 2);
 
-        // …but with nothing applied, there is nothing to take back…
+        // …but OK keeps it.
         open(&blur);
         backend.render(&mut root);
-        backend.cancel_dialog(&mut root);
-        assert_eq!(reverted.get(), 2);
-
-        // …and OK keeps it.
-        open(&blur);
-        backend.render(&mut root);
-        blur.set(8.0);
-        backend.dispatch(&mut root, &Event::Tick);
         assert!(backend.click_dialog_button(&mut root, "OK"));
         assert!(backend.dialogs().is_empty());
         assert_eq!(reverted.get(), 2);

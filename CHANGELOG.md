@@ -469,9 +469,6 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
-- A dialog's `with_preview` applies the model as it changes rather than also
-  as the dialog opens, when it is shown already, and Cancel takes back a
-  preview only if something was applied. (#189)
 - **Breaking:** `Form`'s `push_*` methods are gone. `enabled_group` and
   `visible_group` take a closure that gets the form and hands it back with
   the group's rows added (`|form| form.row(…).unlabeled(…)`), and a form
