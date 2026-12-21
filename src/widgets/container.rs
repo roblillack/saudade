@@ -254,6 +254,10 @@ impl Container {
 }
 
 impl Widget for Container {
+    fn focus_rect(&self) -> Option<Rect> {
+        focus::rect(&self.children, self.focused)
+    }
+
     fn bounds(&self) -> Rect {
         Rect::new(self.origin.x, self.origin.y, self.size.w, self.size.h)
     }

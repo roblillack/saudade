@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::event::{Event, EventCtx, Key, Modifiers, NamedKey};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
@@ -245,6 +245,36 @@ pub trait Widget {
     /// if the cursor leaves the widget's bounds.
     fn captures_pointer(&self) -> bool {
         false
+    }
+
+    /// The size the widget would take if it had the room — for a row or a
+    /// column, what its children need — even once it has been laid out at
+    /// another: what a [`ScrollView`](crate::ScrollView) scrolls. `None`
+    /// by default, for a widget whose bounds as it was built are its size.
+    #[doc(hidden)]
+    fn natural_size(&self) -> Option<Size> {
+        None
+    }
+
+    /// Where the widget holding the keyboard focus is, inside this one: a
+    /// container answers for the child it routes the keyboard to, and a
+    /// focused widget with no children is its bounds. `None` for a widget
+    /// with nothing focused in it — and by default, which leaves it to the
+    /// container around. A [`ScrollView`](crate::ScrollView) scrolls it into
+    /// view.
+    #[doc(hidden)]
+    fn focus_rect(&self) -> Option<Rect> {
+        None
+    }
+
+    /// Whether the widget shows and takes up room: a [`Row`](crate::Row), a
+    /// [`Column`](crate::Column) or a [`Form`](crate::Form) lays out only
+    /// the children that are, as if the others weren't there. A widget
+    /// [shown while a model says so](crate::WidgetExt::visible_when) answers
+    /// it, and paints, takes events and the focus only while it is visible.
+    /// `true` by default.
+    fn is_visible(&self) -> bool {
+        true
     }
 
     /// `true` if this widget accepts keyboard focus. The parent container
@@ -554,6 +584,15 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn captures_pointer(&self) -> bool {
         self.borrow().captures_pointer()
     }
+    fn is_visible(&self) -> bool {
+        self.borrow().is_visible()
+    }
+    fn focus_rect(&self) -> Option<Rect> {
+        self.borrow().focus_rect()
+    }
+    fn natural_size(&self) -> Option<Size> {
+        self.borrow().natural_size()
+    }
     fn focusable(&self) -> bool {
         self.borrow().focusable()
     }
@@ -604,6 +643,115 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     }
     fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
         self.borrow_mut().paint_pane(id, painter, theme);
+    }
+}
+
+/// A boxed widget is a widget: every hook is the one of the widget inside.
+impl Widget for Box<dyn Widget> {
+    fn bounds(&self) -> Rect {
+        (**self).bounds()
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        (**self).paint(painter, theme);
+    }
+    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
+        (**self).paint_overlay(painter, theme);
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        (**self).event(event, ctx);
+    }
+    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        (**self).for_each_child(f);
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        (**self).redraw_handle()
+    }
+    fn paint_bounds(&self) -> Rect {
+        (**self).paint_bounds()
+    }
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        (**self).on_update(ctx);
+    }
+    fn after_update(&mut self, ctx: &mut EventCtx) {
+        (**self).after_update(ctx);
+    }
+    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        (**self).on_cancel(ctx);
+    }
+    fn captures_pointer(&self) -> bool {
+        (**self).captures_pointer()
+    }
+    fn is_visible(&self) -> bool {
+        (**self).is_visible()
+    }
+    fn focus_rect(&self) -> Option<Rect> {
+        (**self).focus_rect()
+    }
+    fn natural_size(&self) -> Option<Size> {
+        (**self).natural_size()
+    }
+    fn focusable(&self) -> bool {
+        (**self).focusable()
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        (**self).set_enabled(enabled);
+    }
+    fn set_focused(&mut self, focused: bool) {
+        (**self).set_focused(focused);
+    }
+    fn accepts_accelerators(&self) -> bool {
+        (**self).accepts_accelerators()
+    }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        (**self).takes_key(key, modifiers)
+    }
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        (**self).fit(painter, theme);
+    }
+    fn layout(&mut self, bounds: Rect) {
+        (**self).layout(bounds);
+    }
+    fn popup_request(&self) -> Option<PopupRequest> {
+        (**self).popup_request()
+    }
+    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
+        (**self).collect_popups(out);
+    }
+    fn collect_panes(&self, out: &mut Vec<Pane>) {
+        (**self).collect_panes(out);
+    }
+    fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
+        (**self).paint_pane(id, painter, theme);
+    }
+    fn focus_first(&mut self) -> bool {
+        (**self).focus_first()
+    }
+    fn focus_last(&mut self) -> bool {
+        (**self).focus_last()
+    }
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        (**self).focus_next(dir, ctx)
+    }
+    fn focus_count(&self) -> usize {
+        (**self).focus_count()
+    }
+    fn paints_own_background(&self) -> bool {
+        (**self).paints_own_background()
+    }
+    fn button_label(&self) -> Option<&str> {
+        (**self).button_label()
+    }
+    fn wants_ticks(&self) -> bool {
+        (**self).wants_ticks()
+    }
+    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        (**self).on_dialog_key(key, modifiers, ctx)
+    }
+    fn has_default_button(&mut self) -> bool {
+        (**self).has_default_button()
+    }
+    fn show_default(&mut self, shown: DefaultShown) {
+        (**self).show_default(shown);
     }
 }
 

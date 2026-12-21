@@ -12,6 +12,20 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Windows that change shape with the model: `WidgetExt::visible_when`
+  hides a widget while a predicate says so, its row or column closing up
+  around it (`Widget::is_visible`), and `Form::visible_group` does it for
+  rows, captions and all; `ScrollView::vertical` scrolls a widget taller than
+  its room — with a scroll bar only then, the wheel left to a list or an
+  editor under the pointer until it can't scroll further — and brings the
+  focused control into view; `Rebuild::new(key, build)` builds a part of the
+  window anew whenever `key` changes, ending an edit in the widget going
+  away; `Form::section` heads a group of rows, `Form::row_fill` gives a row
+  the height the others leave, and `Form::with_label_width` sets the
+  caption column's width; and `EventCtx::request_layout` lays the window
+  out again. `Row` and `Column` tell a child when the pointer moves off it,
+  a scroll bar takes a wheel turn only when it scrolls, and a boxed widget
+  is a widget. (#173)
 - Lists as models: `List::bind_selection(&selected)` keeps a list's
   selection in a `Shared<Option<K>>` — the user picking a row writes its key,
   a handler setting it selects the row, and a row that goes takes its key

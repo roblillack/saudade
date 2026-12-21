@@ -548,6 +548,8 @@ pub struct EventCtx {
     pub(crate) handler_ran: bool,
     /// How many edits of bound controls ended — see [`Self::note_commit`].
     pub(crate) commits: u64,
+    /// Set by [`Self::request_layout`].
+    pub(crate) layout_requested: bool,
     pub(crate) close_requested: bool,
     pub(crate) focus_requested: bool,
     pub(crate) focus_released: bool,
@@ -643,6 +645,7 @@ impl EventCtx {
             damage: Damage::NONE,
             handler_ran: false,
             commits: 0,
+            layout_requested: false,
             close_requested: false,
             focus_requested: false,
             focus_released: false,
@@ -757,6 +760,13 @@ impl EventCtx {
     /// call it too.
     pub fn note_handler_ran(&mut self) {
         self.handler_ran = true;
+    }
+
+    /// Lay the window out again after this event, and repaint it: for a
+    /// widget whose size changed, or that was shown or hidden, so its
+    /// container gives the others the room it takes or leaves.
+    pub fn request_layout(&mut self) {
+        self.layout_requested = true;
     }
 
     /// Note that the user finished an edit of a bound control, which an

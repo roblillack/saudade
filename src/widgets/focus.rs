@@ -11,6 +11,7 @@
 //! container on the way up switches to its branch.
 
 use crate::event::EventCtx;
+use crate::geometry::Rect;
 use crate::widget::Widget;
 
 /// A container's child, however the container keeps it.
@@ -26,6 +27,15 @@ impl Slot for Box<dyn Widget> {
     fn widget_mut(&mut self) -> &mut dyn Widget {
         self.as_mut()
     }
+}
+
+/// Where the focus is among `children`, of which `focused` holds it: see
+/// [`Widget::focus_rect`].
+pub(crate) fn rect<S: Slot>(children: &[S], focused: Option<usize>) -> Option<Rect> {
+    let child = children.get(focused?)?.widget();
+    child
+        .focus_rect()
+        .or_else(|| child.focusable().then(|| child.bounds()))
 }
 
 /// Focus the first focusable widget among `children` — or, for a negative

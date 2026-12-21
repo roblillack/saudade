@@ -1,6 +1,9 @@
 //! Two-column form layout: aligned mnemonic captions on the left, controls on
 //! the right.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::decorator::Decorator;
 use crate::event::EventCtx;
 use crate::geometry::Rect;
@@ -65,6 +68,8 @@ pub struct Form {
     inner: Column,
     column_gap: i32,
     field_width: Option<i32>,
+    /// The width of the caption column, if set rather than worked out.
+    label_width: Option<i32>,
     rows: Vec<FormRow>,
     labels: Vec<Shared<FocusLabel>>,
     spacers: Vec<Shared<Spacer>>,
@@ -83,6 +88,7 @@ impl Form {
             inner: Column::new().with_spacing(DEFAULT_ROW_SPACING),
             column_gap: DEFAULT_COLUMN_GAP,
             field_width: None,
+            label_width: None,
             rows: Vec::new(),
             labels: Vec::new(),
             spacers: Vec::new(),
@@ -115,6 +121,15 @@ impl Form {
         self
     }
 
+    /// Make the caption column `width` logical pixels wide, rather than as
+    /// wide as the widest caption: so that forms one above another line up,
+    /// as an inspector's sections do. Make it as wide as the widest
+    /// caption among them.
+    pub fn with_label_width(mut self, width: i32) -> Self {
+        self.label_width = Some(width.max(0));
+        self
+    }
+
     /// Set outer padding around the form. Defaults to `0` so a `Form` placed
     /// inside a [`DialogFrame`](crate::DialogFrame) doesn't double up padding.
     pub fn with_padding(mut self, padding: i32) -> Self {
@@ -132,6 +147,33 @@ impl Form {
     /// Append a labeled row — convenient when adding rows conditionally.
     pub fn push_row(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
         self.push_row_aligned(label, control, Align::Center);
+    }
+
+    /// Add a labeled row whose `control` — a notes field, a list — takes the
+    /// height the other rows leave, its caption at the top: for a form that
+    /// fills its window or panel.
+    pub fn row_fill(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
+        self.push_row_fill(label, control);
+        self
+    }
+
+    /// Append a labeled row that takes the height the others leave — see
+    /// [`row_fill`](Self::row_fill).
+    pub fn push_row_fill(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+        let caption = FocusLabel::fit(label).shared();
+        // The control stretches down the row; the caption stays at its top.
+        let row = Row::new()
+            .with_spacing(self.column_gap)
+            .add(Column::new().add(caption.clone()))
+            .add_fill(control)
+            .shared();
+        self.labels.push(caption.clone());
+        self.rows.push(FormRow {
+            row: row.clone(),
+            label: Some(caption),
+            is_note: false,
+        });
+        self.inner.push_fill(row);
     }
 
     /// Add a labeled row whose caption is top-aligned beside a tall `control`
@@ -269,6 +311,34 @@ impl Form {
         self.inner.push(widget);
     }
 
+    /// Add a heading across both columns — `title` beside an etched line —
+    /// to start a section of the form's rows under.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let form = Form::new()
+    ///     .section("Start point")
+    ///     .row("&X:", NumberInput::fit(5))
+    ///     .section("End point")
+    ///     .row("X&:", NumberInput::fit(5));
+    /// # let _ = form;
+    /// ```
+    pub fn section(mut self, title: impl Into<String>) -> Self {
+        self.push_section(title);
+        self
+    }
+
+    /// Append a section heading — see [`section`](Self::section).
+    pub fn push_section(&mut self, title: impl Into<String>) {
+        self.push_full_width(
+            Row::new()
+                .with_spacing(6)
+                .with_align(Align::Center)
+                .add(Label::fit(title))
+                .add_fill(crate::widgets::Bevel::horizontal()),
+        );
+    }
+
     /// Add the rows `build` adds as a group that is enabled while
     /// `predicate` says so, and disabled — captions greyed with their
     /// controls — otherwise. `build` adds the rows to the form itself, with
@@ -323,6 +393,55 @@ impl Form {
         });
         self.redraw.get_or_insert_with(Redraw::polling);
     }
+
+    /// Add the rows `build` adds as a group that is shown while `predicate`
+    /// says so, and hidden — captions and all, the rows below closing up —
+    /// otherwise. `build` adds the rows to the form itself, with any of its
+    /// `push_*` methods.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Copy, PartialEq)]
+    /// enum Repeat { Never, Weekly }
+    /// let repeat = shared(Repeat::Never);
+    /// let form = Form::new()
+    ///     .row_natural(
+    ///         "&Repeat:",
+    ///         Dropdown::fit()
+    ///             .with_choices([(Repeat::Never, "Never"), (Repeat::Weekly, "Every week")])
+    ///             .bind(&repeat, |r| r),
+    ///     )
+    ///     .visible_group(clone!(repeat, move || repeat.get() == Repeat::Weekly), |form| {
+    ///         form.push_row_natural("&Until:", TextInput::fit(10));
+    ///     });
+    /// # let _ = form;
+    /// ```
+    pub fn visible_group(
+        mut self,
+        predicate: impl FnMut() -> bool + 'static,
+        build: impl FnOnce(&mut Form),
+    ) -> Self {
+        self.push_visible_group(predicate, build);
+        self
+    }
+
+    /// Append a group of rows that is shown while `predicate` says so — see
+    /// [`visible_group`](Self::visible_group).
+    pub fn push_visible_group(
+        &mut self,
+        predicate: impl FnMut() -> bool + 'static,
+        build: impl FnOnce(&mut Form),
+    ) {
+        let start = self.inner.len();
+        build(self);
+        let predicate = Rc::new(RefCell::new(predicate));
+        for i in start..self.inner.len() {
+            let predicate = predicate.clone();
+            self.inner.wrap_child(i, move |row| {
+                Box::new(row.visible_when(move || (predicate.borrow_mut())()))
+            });
+        }
+    }
 }
 
 /// Rows of a [`Form`] enabled together: see [`Form::enabled_group`].
@@ -372,7 +491,9 @@ impl Decorator for Form {
     }
 
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
-        let max_w = self.labels.iter().map(|l| l.bounds().w).max().unwrap_or(0);
+        let max_w = self
+            .label_width
+            .unwrap_or_else(|| self.labels.iter().map(|l| l.bounds().w).max().unwrap_or(0));
         let max_control_w = self
             .rows
             .iter()
@@ -426,6 +547,24 @@ mod tests {
         Button, ButtonGroup, Checkbox, Container, DialogFrame, Dropdown, NumberInput, Slider,
         TextInput,
     };
+
+    #[test]
+    fn a_fill_row_takes_what_the_others_leave_and_captions_can_be_set_wide() {
+        use crate::mock::MockBackend;
+        use crate::{Column, TextEditor, TextInput};
+        let notes = TextEditor::new(Rect::sized(100, 40)).shared();
+        let name = TextInput::new(Rect::sized(100, 20)).shared();
+        let mut root = Column::new().add_fill(
+            Form::new()
+                .with_label_width(80)
+                .row("&Name:", name.clone())
+                .row_fill("N&otes:", notes.clone()),
+        );
+        let mock = MockBackend::new(300, 200);
+        mock.render(&mut root);
+        assert_eq!(notes.bounds().bottom(), 200);
+        assert_eq!(name.bounds().x, 80 + DEFAULT_COLUMN_GAP);
+    }
 
     #[test]
     fn form_aligns_controls_and_unlabeled_rows_to_widest_label() {

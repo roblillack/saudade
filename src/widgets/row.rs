@@ -1,5 +1,5 @@
 use crate::event::{Event, EventCtx};
-use crate::geometry::{Color, Rect};
+use crate::geometry::{Color, Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
@@ -25,6 +25,8 @@ pub struct Row {
     children: Vec<Child>,
     redraw: Redraw,
     captured: Option<usize>,
+    /// The child the pointer was last over, which is told when it leaves.
+    hovered: Option<usize>,
     focused: Option<usize>,
     /// Logical pixels between neighbouring children.
     spacing: i32,
@@ -44,6 +46,7 @@ impl Row {
             children: Vec::new(),
             redraw: Redraw::new(),
             captured: None,
+            hovered: None,
             focused: None,
             spacing: 0,
             padding: 0,
@@ -197,9 +200,10 @@ impl Row {
             return Some(idx);
         }
         let pos = event.position()?;
-        (0..self.children.len())
-            .rev()
-            .find(|&i| self.children[i].widget.bounds().contains(pos))
+        (0..self.children.len()).rev().find(|&i| {
+            let child = &self.children[i].widget;
+            child.is_visible() && child.bounds().contains(pos)
+        })
     }
 
     /// Whether the focused child takes `event`'s key itself — see
@@ -259,6 +263,16 @@ impl Default for Row {
 }
 
 impl Widget for Row {
+    fn natural_size(&self) -> Option<Size> {
+        let w = flex::natural_length(&self.children, |s| s.w, self.spacing, self.padding);
+        let h = flex::natural_breadth(&self.children, |s| s.h, self.padding);
+        Some(Size::new(w, h))
+    }
+
+    fn focus_rect(&self) -> Option<Rect> {
+        focus::rect(&self.children, self.focused)
+    }
+
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -290,16 +304,18 @@ impl Widget for Row {
         self.laid_out = true;
 
         let inner = bounds.inset(self.padding);
-        let modes: Vec<SizeMode> = self
-            .children
-            .iter()
-            .map(|c| c.mode.resolve(c.natural.w))
-            .collect();
-        let spans = flex::spans(&modes, inner.x, inner.w, self.spacing);
-        for (child, (x, w)) in self.children.iter_mut().zip(spans) {
-            let (y, h) = flex::across(self.align, inner.y, inner.h, child.natural.h);
-            child.widget.layout(Rect::new(x, y, w, h));
-        }
+        let align = self.align;
+        flex::lay_out(
+            &mut self.children,
+            |s| s.w,
+            inner.x,
+            inner.w,
+            self.spacing,
+            |child, x, w| {
+                let (y, h) = flex::across(align, inner.y, inner.h, child.natural.h);
+                child.widget.layout(Rect::new(x, y, w, h));
+            },
+        );
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -393,6 +409,18 @@ impl Widget for Row {
                 }
                 Some(TabAction::Swallow) if focus::count(&self.children) >= 2 => return,
                 _ => {}
+            }
+        }
+
+        if matches!(event, Event::PointerMove { .. }) {
+            // A child the pointer moved off hears so, as the window tells
+            // the whole tree when the pointer leaves it.
+            let over = self.choose_target(event);
+            if over != self.hovered {
+                if let Some(child) = self.hovered.and_then(|i| self.children.get_mut(i)) {
+                    child.widget.event(&Event::PointerLeave, ctx);
+                }
+                self.hovered = over;
             }
         }
 

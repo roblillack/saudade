@@ -127,6 +127,30 @@ pub(crate) fn spans(modes: &[SizeMode], start: i32, length: i32, gap: i32) -> Ve
         .collect()
 }
 
+/// Lay out the visible ones of `children` along an axis `length` long from
+/// `start`, with `gap` between neighbours: `place` gets each child with where
+/// it starts along the axis and how long it is there. A child that isn't
+/// [visible](crate::Widget::is_visible) takes no room, and no gap.
+pub(crate) fn lay_out(
+    children: &mut [Child],
+    main: impl Fn(Size) -> i32,
+    start: i32,
+    length: i32,
+    gap: i32,
+    mut place: impl FnMut(&mut Child, i32, i32),
+) {
+    let shown: Vec<usize> = (0..children.len())
+        .filter(|&i| children[i].widget.is_visible())
+        .collect();
+    let modes: Vec<SizeMode> = shown
+        .iter()
+        .map(|&i| children[i].mode.resolve(main(children[i].natural)))
+        .collect();
+    for (i, (at, n)) in shown.into_iter().zip(spans(&modes, start, length, gap)) {
+        place(&mut children[i], at, n);
+    }
+}
+
 /// Where a child `natural` long goes across an axis `length` long from
 /// `start`, and how long it is there.
 pub(crate) fn across(align: Align, start: i32, length: i32, natural: i32) -> (i32, i32) {
@@ -148,9 +172,9 @@ pub(crate) fn natural_length(
     gap: i32,
     padding: i32,
 ) -> i32 {
-    let gaps = gap * (children.len() as i32 - 1).max(0);
-    let sum: i32 = children
-        .iter()
+    let shown = children.iter().filter(|c| c.widget.is_visible());
+    let gaps = gap * (shown.clone().count() as i32 - 1).max(0);
+    let sum: i32 = shown
         .map(|c| match c.mode {
             SizeMode::Fixed(n) => n,
             SizeMode::Natural | SizeMode::Fill => main(c.natural),
@@ -166,7 +190,13 @@ pub(crate) fn natural_breadth(
     cross: impl Fn(Size) -> i32,
     padding: i32,
 ) -> i32 {
-    children.iter().map(|c| cross(c.natural)).max().unwrap_or(0) + 2 * padding
+    children
+        .iter()
+        .filter(|c| c.widget.is_visible())
+        .map(|c| cross(c.natural))
+        .max()
+        .unwrap_or(0)
+        + 2 * padding
 }
 
 #[cfg(test)]

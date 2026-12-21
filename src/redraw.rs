@@ -367,6 +367,11 @@ impl WindowRedraw {
         if self.root.poll_child.get() {
             poll(root, ctx);
         }
+        if std::mem::take(&mut ctx.layout_requested) {
+            let bounds = root.bounds();
+            root.layout(bounds);
+            ctx.request_paint();
+        }
         let flags = self.root.flags.replace(0);
         if flags & CHILD != 0 {
             collect(root, &mut out);
@@ -557,7 +562,7 @@ fn take(widget: &dyn Widget, node: &Node, out: &mut Collected) {
     node.painted.set(Some(now));
 }
 
-fn poll(widget: &mut dyn Widget, ctx: &mut EventCtx) {
+pub(crate) fn poll(widget: &mut dyn Widget, ctx: &mut EventCtx) {
     let wants = widget
         .redraw_handle()
         .map(|redraw| (redraw.0.polls, redraw.0.poll_child.get()));
