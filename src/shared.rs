@@ -199,6 +199,101 @@ impl<T: fmt::Debug> fmt::Debug for Shared<T> {
     }
 }
 
+/// A mark that state kept outside a [`Shared`] — in the app's own `RefCell`s,
+/// a model with an undo history, a cache — has changed, which
+/// [`update_with`](crate::WidgetExt::update_with),
+/// [`Label::from`](crate::Label::from),
+/// [`enabled_when`](crate::WidgetExt::enabled_when),
+/// [`repaint_on_change`](crate::WidgetExt::repaint_on_change) and the other
+/// closures that follow a model see like a change to a `Shared` value.
+///
+/// The model [`track`](Self::track)s it where it is read and
+/// [`touch`](Self::touch)es it where it changes, so the closures reading
+/// the model through its own methods run again, and the widgets painting
+/// from it repaint, after whatever changed it — a handler, a menu item, a
+/// [task](crate::spawn) — with no repaint asked for by hand:
+///
+/// ```
+/// # use saudade::*;
+/// use std::cell::RefCell;
+/// use std::rc::Rc;
+///
+/// /// The app's own model, kept in a `RefCell`.
+/// #[derive(Default)]
+/// struct Model {
+///     notes: RefCell<Vec<String>>,
+///     changed: Revision,
+/// }
+///
+/// impl Model {
+///     fn count(&self) -> usize {
+///         self.changed.track();
+///         self.notes.borrow().len()
+///     }
+///
+///     fn add(&self, note: &str) {
+///         self.notes.borrow_mut().push(note.to_string());
+///         self.changed.touch();
+///     }
+/// }
+///
+/// let model = Rc::new(Model::default());
+/// let count = Label::from(clone!(model, move || format!("{} notes", model.count())));
+/// let add = Button::fit("&Add").on_click(clone!(model, move |_, _| model.add("Hello")));
+/// # let _ = (count, add);
+/// ```
+///
+/// A closure reading state that has no `Revision` doesn't know when it
+/// changes. If it reads no `Shared` value either, it runs after every event;
+/// but if it reads one, it runs again only when that one changes, and misses
+/// the rest — so give such state a `Revision`.
+#[derive(Clone, Default)]
+pub struct Revision(Rc<Slot<()>>);
+
+impl Revision {
+    /// A new mark, for state that hasn't changed yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Say that the state has changed: every closure that
+    /// [tracked](Self::track) this mark runs again after the event — or the
+    /// task — that changed it.
+    pub fn touch(&self) {
+        self.0.changed();
+    }
+
+    /// Say that the state is being read: the closure running now (an
+    /// [`update_with`](crate::WidgetExt::update_with), a widget's paint
+    /// under [`repaint_on_change`](crate::WidgetExt::repaint_on_change), …)
+    /// runs again once the mark is [touch](Self::touch)ed. Outside such a
+    /// closure it does nothing.
+    pub fn track(&self) {
+        note_read(&self.0);
+    }
+}
+
+impl<T> Default for Slot<T>
+where
+    T: Default,
+{
+    fn default() -> Self {
+        Self {
+            value: RefCell::new(T::default()),
+            pending: RefCell::new(Vec::new()),
+            version: cell::Cell::new(0),
+        }
+    }
+}
+
+impl fmt::Debug for Revision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Revision")
+            .field(&self.0.version.get())
+            .finish()
+    }
+}
+
 /// What a [`Shared`] value says about how often it changed, for [`Reads`].
 trait Versioned {
     fn version(&self) -> u64;
@@ -482,5 +577,41 @@ mod tests {
         value.update(clone!(value, move |_| {
             value.get();
         }));
+    }
+
+    #[test]
+    fn a_touched_revision_runs_what_tracked_it_again() {
+        use crate::WidgetExt;
+        use std::cell::Cell;
+
+        let revision = Revision::new();
+        let state = Rc::new(Cell::new(1));
+        let unrelated = shared(0);
+        let runs = Rc::new(Cell::new(0));
+        let label = Label::new(Rect::new(0, 0, 80, 16), "")
+            .update_with(clone!(revision, state, unrelated, runs, move |label, _| {
+                runs.set(runs.get() + 1);
+                unrelated.get();
+                revision.track();
+                label.set_text(state.get().to_string());
+            }))
+            .shared();
+        let mut root = Container::new(100, 40).add(label.clone());
+        let mock = MockBackend::new(100, 40);
+        mock.render(&mut root);
+        mock.dispatch(&mut root, &Event::Tick);
+        let after_first = runs.get();
+
+        // Nothing it tracked changed: it doesn't run.
+        state.set(2);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(runs.get(), after_first);
+        assert_eq!(label.with(|l| l.widget().text().to_string()), "1");
+
+        // Touched, it runs and shows the state.
+        revision.touch();
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(runs.get(), after_first + 1);
+        assert_eq!(label.with(|l| l.widget().text().to_string()), "2");
     }
 }
