@@ -154,7 +154,7 @@ impl<T: 'static> Shared<T> {
     /// Hand the value to the runtime, then make the changes that waited for
     /// it. `changes` says whether what the runtime does with it counts as a
     /// change: an event does, a paint doesn't.
-    fn with_mut<R>(&self, changes: bool, f: impl FnOnce(&mut T) -> R) -> R {
+    pub(crate) fn with_mut<R>(&self, changes: bool, f: impl FnOnce(&mut T) -> R) -> R {
         if changes {
             self.0.changed();
         }

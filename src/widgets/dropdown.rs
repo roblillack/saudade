@@ -3,12 +3,14 @@ use crate::geometry::{Point, Rect};
 use crate::include_svg;
 use crate::painter::Painter;
 use crate::redraw::Redraw;
+use crate::shared::{Reads, track};
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::{PopupId, PopupRequest, Widget};
 use crate::widgets::scrollbar::{SCROLLBAR_THICKNESS, ScrollBar};
 
 type ChangeHandler = Box<dyn FnMut(&mut Dropdown, &mut EventCtx, usize)>;
+type ItemSource = Box<dyn FnMut() -> Vec<String>>;
 
 /// Height of one row inside the open popup list.
 const ITEM_HEIGHT: i32 = 18;
@@ -64,6 +66,9 @@ pub struct Dropdown {
     scrollbar: ScrollBar,
     /// Sized to its items when [fit](Widget::fit), until it is first laid out.
     fit: bool,
+    /// What lists the items from a model, and what it read the last time it
+    /// did: see [`Dropdown::with_items_from`].
+    source: Option<(ItemSource, Option<Reads>)>,
     redraw: Redraw,
 }
 
@@ -91,6 +96,7 @@ impl Dropdown {
             on_change: None,
             scrollbar: ScrollBar::vertical(Rect::new(0, 0, 0, 0)),
             fit: false,
+            source: None,
             redraw: Redraw::new(),
         }
     }
@@ -120,6 +126,32 @@ impl Dropdown {
         S: Into<String>,
     {
         self.set_items(items.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// List the items `items` makes from a model, and list them anew once a
+    /// [`Shared`](crate::Shared) value (or a [`Revision`](crate::Revision))
+    /// `items` read has changed. The selection stays at its index, or goes to
+    /// the first item if there are fewer now. A [fit](Self::fit) dropdown is
+    /// as wide as the items it lists as the window opens.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let calendars = shared(vec!["Home".to_string(), "Work".to_string()]);
+    /// let calendar = Dropdown::fit().with_items_from(clone!(calendars, move || calendars.get()));
+    /// # let _ = calendar;
+    /// ```
+    pub fn with_items_from<I, S>(mut self, mut items: impl FnMut() -> I + 'static) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut items: ItemSource = Box::new(move || items().into_iter().map(Into::into).collect());
+        let (listed, reads) = track(&mut items);
+        self.set_items(listed);
+        self.source = Some((items, Some(reads)));
+        // Brought up to date after every event: see `on_update`.
+        self.redraw = Redraw::polling();
         self
     }
 
@@ -545,6 +577,24 @@ impl Widget for Dropdown {
         Some(&self.redraw)
     }
 
+    /// A dropdown listing its items from a model lists them anew once what
+    /// it read from the model changed.
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        let Some((mut items, reads)) = self.source.take() else {
+            return;
+        };
+        let reads = if reads.as_ref().is_some_and(|r| !r.changed()) {
+            reads
+        } else {
+            let (listed, read) = track(&mut items);
+            if listed != self.items {
+                self.set_items(listed);
+            }
+            Some(read)
+        };
+        self.source = Some((items, reads));
+    }
+
     /// The popup's scrollbar, which shows only while the list is open.
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         f(&mut self.scrollbar);
@@ -804,6 +854,28 @@ mod tests {
     use super::*;
     use crate::event::Modifiers;
     use crate::mock::MockBackend;
+
+    #[test]
+    fn items_from_a_model_follow_it() {
+        use crate::{Column, WidgetExt, shared};
+        let calendars = shared(vec!["Home".to_string(), "Work".to_string()]);
+        let dropdown = Dropdown::fit()
+            .with_items_from({
+                let calendars = calendars.clone();
+                move || calendars.get()
+            })
+            .with_selected(1)
+            .shared();
+        let mut root = Column::new().add(dropdown.clone());
+        let mock = MockBackend::new(200, 100);
+        mock.render(&mut root);
+        assert_eq!(dropdown.with(|d| d.items().to_vec()), ["Home", "Work"]);
+
+        calendars.update(|c| c.push("Birthdays".into()));
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(dropdown.with(|d| d.items().len()), 3);
+        assert_eq!(dropdown.with(Dropdown::selected_index), Some(1));
+    }
 
     fn dropdown_with(n: usize) -> Dropdown {
         let items: Vec<String> = (0..n).map(|i| format!("item {i}")).collect();

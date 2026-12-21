@@ -12,6 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Lists as models: `List::bind_selection(&selected)` keeps a list's
+  selection in a `Shared<Option<K>>` — the user picking a row writes its key,
+  a handler setting it selects the row, and a row that goes takes its key
+  with it — `List::fit(chars, rows)` sizes a list in characters and rows,
+  `List::navigate` and `TextInput::drives(&list)` let a search field move
+  through a list with the arrows, and `Dropdown::with_items_from` lists a
+  dropdown's items from a model. Moving through a list with the arrows from
+  outside it tells its `on_select` handler, as the list's own keys do. (#172)
 - Controls take the model's types: `ValueWidget::bind_num` binds a
   `NumberInput` or a `Slider` to a field of any `Number` type — every integer
   and float — `NumberInput::with_scale` shows a value multiplied, a fraction
