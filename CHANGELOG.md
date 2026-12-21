@@ -12,6 +12,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `WidgetExt::on_commit`, which hears the user finish an edit of a bound
+  control anywhere in the widget — the focus leaving the field, the slider
+  let go, the list closed, a checkbox clicked — to close an undo step there;
+  and `DialogFrameBuilder::with_preview(model, apply, revert)`, which applies
+  a dialog's model as it opens and changes, and takes it back if the dialog
+  is cancelled. (#170)
 - `Revision`, a mark that state kept outside a `Shared` has changed: a model
   of the app's own tracks it where it is read and touches it where it
   changes, and the closures following it (`update_with`, `Label::from`,

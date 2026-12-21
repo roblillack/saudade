@@ -546,6 +546,8 @@ pub struct EventCtx {
     pub(crate) damage: Damage,
     /// Set when a widget ran an app's handler — see [`Self::note_handler_ran`].
     pub(crate) handler_ran: bool,
+    /// How many edits of bound controls ended — see [`Self::note_commit`].
+    pub(crate) commits: u64,
     pub(crate) close_requested: bool,
     pub(crate) focus_requested: bool,
     pub(crate) focus_released: bool,
@@ -640,6 +642,7 @@ impl EventCtx {
             paint_requested: false,
             damage: Damage::NONE,
             handler_ran: false,
+            commits: 0,
             close_requested: false,
             focus_requested: false,
             focus_released: false,
@@ -754,6 +757,12 @@ impl EventCtx {
     /// call it too.
     pub fn note_handler_ran(&mut self) {
         self.handler_ran = true;
+    }
+
+    /// Note that the user finished an edit of a bound control, which an
+    /// [`on_commit`](crate::WidgetExt::on_commit) around it hears.
+    pub(crate) fn note_commit(&mut self) {
+        self.commits += 1;
     }
 
     /// What this dispatch asked to have repainted: everything after

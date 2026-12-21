@@ -219,6 +219,13 @@ pub trait Widget {
     /// `event`. Default: nothing.
     fn on_update(&mut self, _ctx: &mut EventCtx) {}
 
+    /// Called after [`on_update`](Self::on_update) has been called on the
+    /// widget and on every one under it that polls, on a widget whose
+    /// [`redraw_handle`](Self::redraw_handle) polls: for a wrapper that
+    /// hears what its children did in their `on_update`.
+    #[doc(hidden)]
+    fn after_update(&mut self, _ctx: &mut EventCtx) {}
+
     /// Called when the widget is *cancelled* — closed by Escape or a window's
     /// close button (which the runtime maps to Escape), with no child consuming
     /// that Escape first — rather than dismissed by its own request. A hosting

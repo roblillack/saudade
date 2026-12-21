@@ -101,6 +101,8 @@ pub trait Decorator {
     /// [`redraw_handle`](Self::redraw_handle) is [`Redraw::polling`]; the
     /// runtime reaches an inner widget that polls by itself.
     fn on_update(&mut self, _ctx: &mut EventCtx) {}
+    #[doc(hidden)]
+    fn after_update(&mut self, _ctx: &mut EventCtx) {}
     /// See [`Widget::on_cancel`].
     fn on_cancel(&mut self, ctx: &mut EventCtx) {
         self.inner_mut().on_cancel(ctx);
@@ -210,6 +212,9 @@ impl<D: Decorator> Widget for D {
     }
     fn on_update(&mut self, ctx: &mut EventCtx) {
         Decorator::on_update(self, ctx);
+    }
+    fn after_update(&mut self, ctx: &mut EventCtx) {
+        Decorator::after_update(self, ctx);
     }
     fn on_cancel(&mut self, ctx: &mut EventCtx) {
         Decorator::on_cancel(self, ctx);
