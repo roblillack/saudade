@@ -125,7 +125,7 @@ pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use tasks::{close_window, next_frame, spawn};
 pub use theme::Theme;
 pub use waker::Waker;
-pub use widget::{Pane, PopupKind, PopupRequest, Widget};
+pub use widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, Watching, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, ColorButton, ColorDialog, Column,

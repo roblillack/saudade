@@ -99,7 +99,7 @@ use crate::painter::Painter;
 use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::waker::Waker;
-use crate::widget::{Pane, PopupKind, PopupRequest, Widget};
+use crate::widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
 use crate::widgets::DialogsHandle;
 
 /// Icon sizes handed to the compositor before it has said which it wants —
@@ -889,6 +889,9 @@ struct PopupState {
     viewport: Option<WpViewport>,
     pool: SlotPool,
     anchor: Rect,
+    /// Which popup the surface is for: what keeps it open from one event to
+    /// the next, and what its painter tells the widgets — see [`PopupId`].
+    id: PopupId,
     /// Popup surface dimensions, in the compositor's units — the popup's
     /// `anchor` is the same rectangle in saudade pixels. Buffer is
     /// `surface_w * scale` × `surface_h * scale` physical pixels.
@@ -2002,7 +2005,7 @@ impl State {
         };
         let pixels = bytes_as_u32_mut(canvas);
         {
-            let mut painter = Painter::with_popup_anchor(
+            let mut painter = Painter::new(
                 pixels,
                 buf_w,
                 buf_h,
@@ -2014,7 +2017,6 @@ impl State {
                     serif: self.serif_font.as_deref(),
                     mono: self.mono_font.as_deref(),
                 },
-                None,
             );
             painter.set_system_scale(self.os_scale());
             let theme = self.themes.current();
@@ -2402,18 +2404,10 @@ impl State {
         let subsurfaces = self.subcompositor.is_some();
         let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], rects: &[PhysRect]| {
-            let mut painter = Painter::with_popup_anchor(
-                pixels,
-                buf_w,
-                buf_h,
-                paint_scale,
-                origin_x,
-                origin_y,
-                fonts,
-                None,
-            )
-            .with_display_dpi(display_dpi)
-            .with_redraw_root(redraw_root.clone());
+            let mut painter =
+                Painter::new(pixels, buf_w, buf_h, paint_scale, origin_x, origin_y, fonts)
+                    .with_display_dpi(display_dpi)
+                    .with_redraw_root(redraw_root.clone());
             // Report the scale the display is presented at (e.g. 1.25), which
             // is neither the integer scale the buffer is rasterized at nor the
             // scale the UI is drawn at: widgets asking what the *display* is
@@ -2839,6 +2833,7 @@ impl State {
         // The anchor is in the root widget's saudade pixels, so it reaches
         // buffer pixels through the same `paint_scale` the painter draws with.
         let anchor = p.anchor;
+        let popup_id = p.id;
         let origin_x = content_x - (anchor.x as f32 * paint_scale).round() as i32;
         let origin_y = content_y - (anchor.y as f32 * paint_scale).round() as i32;
         let clip_w = (anchor.w as f32 * paint_scale).round() as i32;
@@ -2862,17 +2857,10 @@ impl State {
             mono: self.mono_font.as_deref(),
         };
         {
-            let mut painter = Painter::with_popup_anchor(
-                pixels,
-                buf_w,
-                buf_h,
-                paint_scale,
-                origin_x,
-                origin_y,
-                fonts,
-                Some(anchor),
-            )
-            .with_display_dpi(display_dpi);
+            let mut painter =
+                Painter::new(pixels, buf_w, buf_h, paint_scale, origin_x, origin_y, fonts)
+                    .with_popup(popup_id)
+                    .with_display_dpi(display_dpi);
             painter.set_system_scale(system_scale);
             let theme = self.themes.current();
             if transparent {
@@ -2929,7 +2917,9 @@ impl State {
             .popups
             .iter()
             .zip(requests.iter())
-            .take_while(|(p, req)| p.anchor == req.rect && p.surface.kind() == req.kind)
+            .take_while(|(p, req)| {
+                p.id == req.id && p.anchor == req.rect && p.surface.kind() == req.kind
+            })
             .count();
         self.popups.truncate(keep);
 
@@ -3088,6 +3078,7 @@ impl State {
             viewport,
             pool,
             anchor,
+            id: request.id,
             surface_w: surf_w,
             surface_h: surf_h,
             configured: false,

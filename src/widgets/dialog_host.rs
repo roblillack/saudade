@@ -16,18 +16,6 @@ use crate::theme::Theme;
 use crate::widget::{Pane, PopupRequest, Widget};
 use crate::widgets::{Dialog, DialogIcon, Modal};
 
-/// How far a dialog is moved from where it would be centered, right and
-/// down, in logical pixels, for each dialog open when it opened. A dialog's
-/// window is placed by the window manager, so this doesn't show; it keeps two
-/// dialogs of the same size apart in the popup pass, which tells a dialog's
-/// window by its rectangle.
-const CASCADE: i32 = 1;
-
-/// `rect` moved `by` pixels right and down.
-fn shifted(rect: Rect, by: i32) -> Rect {
-    Rect::new(rect.x + by, rect.y + by, rect.w, rect.h)
-}
-
 /// The dialogs a [`DialogHost`] keeps over its content: a tree, as the
 /// dialogs are open over each other. A dialog asked for while an event is
 /// handled in another one is that one's own — opened over it, centered on it,
@@ -44,10 +32,6 @@ pub(crate) struct Dialogs {
     bounds: Rect,
     /// Whether the content's focus is suspended for the dialogs.
     suspended: bool,
-    /// Monotonic counter for [`CASCADE`] offsets while dialogs are open;
-    /// resets to 0 once all dialogs have closed so offsets never collide
-    /// after out-of-order closes.
-    next_offset: i32,
 }
 
 /// One open dialog, and the dialogs it opened.
@@ -59,8 +43,6 @@ struct Entry {
     /// The dialogs opened from it, bottom to top: they are over it, and go
     /// when it goes.
     children: Vec<Entry>,
-    /// How far it is moved off center: see [`CASCADE`].
-    offset: i32,
 }
 
 /// What an open dialog is.
@@ -148,10 +130,7 @@ impl Entry {
     fn layout_children(&mut self) {
         let over = self.window.rect();
         for child in &mut self.children {
-            child
-                .window
-                .widget_mut()
-                .layout(shifted(over, child.offset));
+            child.window.widget_mut().layout(over);
             child.layout_children();
         }
     }
@@ -260,7 +239,6 @@ impl Dialogs {
             waiting: VecDeque::new(),
             bounds: Rect::new(0, 0, 0, 0),
             suspended: false,
-            next_offset: 0,
         }))
     }
 
@@ -383,11 +361,6 @@ impl Dialogs {
         let Some(request) = handle.take_request() else {
             return;
         };
-        if self.open.is_empty() {
-            self.next_offset = 0;
-        }
-        self.next_offset += 1;
-        let offset = CASCADE * self.next_offset;
         let opener = openers
             .iter()
             .rev()
@@ -400,7 +373,6 @@ impl Dialogs {
             }
             None => (&mut self.open, self.bounds),
         };
-        let over = shifted(over, offset);
         let (window, shown) = match request {
             Request::Message(request) => {
                 let shown = ShownDialog {
@@ -457,7 +429,6 @@ impl Dialogs {
             handle,
             shown,
             children: Vec::new(),
-            offset,
         });
     }
 
@@ -654,10 +625,7 @@ where
         let mut dialogs = self.dialogs.borrow_mut();
         dialogs.bounds = bounds;
         for entry in &mut dialogs.open {
-            entry
-                .window
-                .widget_mut()
-                .layout(shifted(bounds, entry.offset));
+            entry.window.widget_mut().layout(bounds);
             entry.layout_children();
         }
     }
@@ -1232,51 +1200,38 @@ mod tests {
 
     #[test]
     fn stacked_dialogs_of_one_size_get_windows_of_their_own() {
-        // Bigger than the window, so centering clamps them both.
         let (backend, mut host, _) = window(|cx| {
             let again = Column::new().with_padding(16).add(
                 Button::fit("Again").with_default(true).on_click(|_, cx| {
                     cx.show_modal("Same", Container::new(10, 10))
-                        .with_size(500, 400);
+                        .with_size(200, 100);
                 }),
             );
-            cx.show_modal("Same", again).with_size(500, 400);
+            cx.show_modal("Same", again).with_size(200, 100);
         });
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
         let shown = windows(&host);
         assert_eq!(shown.len(), 2);
-        assert_eq!(
-            (shown[0].rect.w, shown[0].rect.h),
-            (shown[1].rect.w, shown[1].rect.h)
-        );
-        assert_ne!(
-            shown[0].rect, shown[1].rect,
-            "the popup pass tells them apart"
-        );
+        assert_eq!(shown[0].rect, shown[1].rect, "one size, one place");
+        assert_ne!(shown[0].id, shown[1].id, "but two windows");
     }
 
     #[test]
-    fn cascade_offsets_do_not_collide_after_out_of_order_close() {
-        let (_backend, host, _) = window(|_| {});
-        let a = crate::dialogs::show_modal("A", Container::new(10, 10)).with_size(500, 400);
-        let _b = crate::dialogs::show_modal("B", Container::new(10, 10)).with_size(500, 400);
-        host.dialogs.borrow_mut().update(None);
-        assert_eq!(titles(&host), ["A", "B"]);
-
-        // Closing the earlier dialog leaves B open at offset 2.
-        a.close();
-        host.dialogs.borrow_mut().update(None);
-        assert_eq!(titles(&host), ["B"]);
-
-        // Opening C while only B is open must not reuse B's offset.
-        let _c = crate::dialogs::show_modal("C", Container::new(10, 10)).with_size(500, 400);
-        host.dialogs.borrow_mut().update(None);
-        let shown = windows(&host);
-        assert_eq!(shown.len(), 2);
+    fn a_box_taking_the_place_of_another_gets_a_window_of_its_own() {
+        let (backend, mut host, _) = window(|cx| {
+            cx.show_info("First", "Same size.");
+            cx.show_info("Second", "Same size.");
+        });
+        click(&backend, &mut host, center(SHOW));
+        let first = windows(&host)[0].clone();
+        backend.dispatch(&mut host, &key(NamedKey::Escape));
+        let second = windows(&host)[0].clone();
+        assert_eq!(second.title.as_deref(), Some("Second"));
+        assert_eq!(first.rect, second.rect);
         assert_ne!(
-            shown[0].rect, shown[1].rect,
-            "B and C keep distinct rects for the popup pass"
+            first.id, second.id,
+            "the runtime opens a new window, titled anew"
         );
     }
 

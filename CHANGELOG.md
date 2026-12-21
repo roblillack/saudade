@@ -361,15 +361,21 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - A `Dialog` measures its message as it is shown, and asks for its window at
   once, rather than at the next paint; until then it took no keys. (#151)
 - A `Modal` bigger than the window it opens over is put at that window's
-  corner rather than at the root's, so two dialogs of one size stacked over
-  each other keep windows of their own. Stacked dialog cascade offsets now
-  increase monotonically while dialogs are open so out-of-order closes can't
-  cause rect collisions. (#151)
+  corner rather than at the root's. (#151)
 - `FileDialog` remembers the directory of the last accepted file for owned
   instances and cloned presets. (#151)
 - `Row::accepts_accelerators` now reports whether any child accepts
   accelerators, so default buttons inside a `Row` receive Enter from sibling
   inputs. (#151)
+- **Breaking:** popups are told apart by a `PopupId` rather than by their
+  rectangle. `PopupRequest` has an `id`, is `#[non_exhaustive]`, and is made
+  with `PopupRequest::popup(id, rect)` or `PopupRequest::dialog(id, rect,
+  title)`. The runtime keeps a popup's window for as long as it is asked for
+  with the same id, and paints it with a painter whose `popup_id()` is that
+  id: a widget paints its popup's body only in the pass whose id is its own.
+  `Painter::with_popup_anchor` and `Painter::popup_anchor` are gone;
+  `Painter::new(…).with_popup(id)` paints a popup's window. A widget takes an
+  id with `PopupId::new()`; a `Modal` takes a fresh one each time it opens.
 - **Breaking:** `WindowConfig::new` takes only the title and opens the
   window as big as its root widget; `with_size(w, h)` gives it a size of its
   own, and `WindowConfig::size` is an `Option`. The other settings are named
@@ -460,6 +466,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Fixed
 
+- A dialog opened over one of its own size, at the same place, no longer
+  paints both bodies into both windows; and a message box taking the place of
+  one of its size, such as the next one waiting, gets a window and a title of
+  its own rather than keeping the last one's. The one-pixel offset that kept
+  stacked dialogs apart is gone.
 - Enter in a multi-line editor in a dialog starts a new line, rather than
   pressing the dialog's OK.
 - A button's or a checkbox's mnemonic swallows the rest of its keystroke, as
