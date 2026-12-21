@@ -119,7 +119,7 @@ pub use shared::{Revision, Shared, shared};
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these
 // re-exports are also the names its output references.
-pub use bindings::{Choice, Number, ValueWidget};
+pub use bindings::{Choice, Handlers, Number, ValueWidget};
 pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use tasks::{close_window, next_frame, spawn};
@@ -130,10 +130,10 @@ pub use widget::DefaultShown;
 pub use widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Committing, Repainting, Shown, Updating, Watching, WidgetExt};
 pub use widgets::{
-    Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, ColorButton, ColorDialog, Column,
-    Container, ContextMenu, Dialog, DialogFrame, DialogFrameBuilder, DialogIcon, Drawing, Dropdown,
-    FileDialog, FileFilter, FocusLabel, Form, GroupButton, Image, Label, List, ListIcon, ListItem,
-    Menu, MenuBar, MenuItem, MenuRole, Modal, NumberInput, Orientation, ProgressBar, Rebuild, Row,
-    SCROLLBAR_THICKNESS, ScrollBar, ScrollView, Slider, SpinButton, TextEditor, TextInput, Timer,
-    WithContextMenu,
+    Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, ColorButton, ColorDialog, ColorSwatches,
+    Column, Container, ContextMenu, Dialog, DialogFrame, DialogFrameBuilder, DialogIcon, Drawing,
+    Dropdown, FileDialog, FileFilter, FocusLabel, Form, GroupButton, Image, Label, List, ListIcon,
+    ListItem, Menu, MenuBar, MenuItem, MenuRole, Modal, NumberInput, Orientation, ProgressBar,
+    Rebuild, Row, SCROLLBAR_THICKNESS, ScrollBar, ScrollView, Slider, SpinButton, TextEditor,
+    TextInput, Timer, WithContextMenu,
 };

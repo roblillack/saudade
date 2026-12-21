@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::bindings::ValueWidget;
+use crate::bindings::{Handlers, ValueWidget};
 use crate::dialogs::DialogContent;
 use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
 use crate::geometry::{Color, Rect};
@@ -127,7 +127,11 @@ impl ColorDialog {
             Column::new()
                 .with_spacing(4)
                 .add(FocusLabel::fit(caption))
-                .add(Swatches::new(colors).bind(&color, |c| c))
+                .add(
+                    ColorSwatches::new(colors)
+                        .keeping_alpha()
+                        .bind(&color, |c| c),
+                )
         };
         let mut grids = Column::new()
             .with_spacing(10)
@@ -203,12 +207,37 @@ impl DialogContent<Color> for ColorDialog {
     }
 }
 
-type PickHandler = Box<dyn FnMut(&mut EventCtx, &Color)>;
-
-/// A grid of colors to pick one from: a click or the arrow keys pick, and the
-/// one picked has a ring around it. Bound to the color the dialog edits.
-struct Swatches {
+/// A grid of colors to pick one from — a palette, the basic colors — which
+/// [binds](ValueWidget::bind) to a color like any other control: a click or
+/// the arrow keys pick, and the color picked has a ring around it.
+///
+/// ```
+/// # use saudade::*;
+/// #[derive(Clone)]
+/// struct Note { color: Color }
+///
+/// let note = shared(Note { color: Color::rgb(0xff, 0xff, 0x80) });
+/// let palette = [
+///     Color::rgb(0xff, 0xff, 0x80),
+///     Color::rgb(0x80, 0xff, 0x80),
+///     Color::rgb(0x80, 0xc0, 0xff),
+/// ];
+/// // A row of the palette, and of any other color the note has.
+/// let colors = ColorSwatches::new(palette)
+///     .with_columns(palette.len() + 1)
+///     .with_other_cell(true)
+///     .bind(&note, |n| &mut n.color);
+/// # let _ = colors;
+/// ```
+pub struct ColorSwatches {
     colors: Vec<Color>,
+    columns: usize,
+    /// Whether a color that isn't among `colors` shows in a cell of its own
+    /// after them.
+    other_cell: bool,
+    /// Whether picking a cell keeps the alpha of the color picked before,
+    /// for a grid that picks only the hue, as the Color dialog's do.
+    keep_alpha: bool,
     /// The color shown as picked — none of the grid's, maybe.
     picked: Color,
     /// The cell the keyboard is on.
@@ -216,29 +245,102 @@ struct Swatches {
     focused: bool,
     enabled: bool,
     rect: Rect,
-    on_pick: Vec<PickHandler>,
+    on_pick: Handlers<Color>,
     redraw: Redraw,
 }
 
-impl Swatches {
-    fn new(colors: Vec<Color>) -> Self {
-        let rows = colors.len().div_ceil(COLUMNS) as i32;
-        let w = COLUMNS as i32 * (CELL_W + CELL_GAP) - CELL_GAP + 2 * MARGIN;
-        let h = rows * (CELL_H + CELL_GAP) - CELL_GAP + 2 * MARGIN;
-        Self {
-            colors,
+impl ColorSwatches {
+    /// A grid of `colors`, eight to a row; none is picked yet.
+    pub fn new(colors: impl IntoIterator<Item = Color>) -> Self {
+        let mut swatches = Self {
+            colors: colors.into_iter().collect(),
+            columns: COLUMNS,
+            other_cell: false,
+            keep_alpha: false,
             picked: Color::TRANSPARENT,
             cursor: 0,
             focused: false,
             enabled: true,
-            rect: Rect::sized(w, h),
-            on_pick: Vec::new(),
+            rect: Rect::sized(0, 0),
+            on_pick: Handlers::new(),
             redraw: Redraw::new(),
+        };
+        swatches.resize();
+        swatches
+    }
+
+    /// Lay the cells out `columns` to a row — the colors, and the
+    /// [other cell](Self::with_other_cell) after them: as many as there are
+    /// cells for a single row.
+    pub fn with_columns(mut self, columns: usize) -> Self {
+        self.columns = columns.max(1);
+        self.resize();
+        self
+    }
+
+    /// Show a color that isn't among the grid's — one picked elsewhere, in
+    /// the Color dialog, say — in a cell of its own after them, picked.
+    pub fn with_other_cell(mut self, other: bool) -> Self {
+        self.other_cell = other;
+        self.resize();
+        self
+    }
+
+    pub(crate) fn keeping_alpha(mut self) -> Self {
+        self.keep_alpha = true;
+        self
+    }
+
+    /// The colors to pick from.
+    pub fn colors(&self) -> &[Color] {
+        &self.colors
+    }
+
+    /// The color picked.
+    pub fn color(&self) -> Color {
+        self.picked
+    }
+
+    /// Show `color` as picked, ringed if it is among the grid's — or in the
+    /// [other cell](Self::with_other_cell) if it isn't.
+    pub fn set_color(&mut self, color: Color) {
+        ValueWidget::set_value(self, color);
+    }
+
+    /// How many cells there are: the colors, and the other cell.
+    fn cells(&self) -> usize {
+        self.colors.len() + usize::from(self.other_cell)
+    }
+
+    /// Size the grid to its cells.
+    fn resize(&mut self) {
+        let columns = self.columns.min(self.cells()).max(1) as i32;
+        let rows = self.cells().div_ceil(self.columns.max(1)).max(1) as i32;
+        let w = columns * (CELL_W + CELL_GAP) - CELL_GAP + 2 * MARGIN;
+        let h = rows * (CELL_H + CELL_GAP) - CELL_GAP + 2 * MARGIN;
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
+    }
+
+    /// The color picked, if it is none of the grid's: what the other cell
+    /// shows.
+    fn other(&self) -> Option<Color> {
+        let picked = solid(self.picked);
+        (self.other_cell
+            && self.picked.alpha() > 0
+            && !self.colors.iter().any(|c| solid(*c) == picked))
+        .then_some(self.picked)
+    }
+
+    /// The color of cell `i`, if it shows one.
+    fn color_of(&self, i: usize) -> Option<Color> {
+        match self.colors.get(i) {
+            Some(c) => Some(*c),
+            None => self.other(),
         }
     }
 
     fn cell(&self, i: usize) -> Rect {
-        let (col, row) = ((i % COLUMNS) as i32, (i / COLUMNS) as i32);
+        let (col, row) = ((i % self.columns) as i32, (i / self.columns) as i32);
         Rect::new(
             self.rect.x + MARGIN + col * (CELL_W + CELL_GAP),
             self.rect.y + MARGIN + row * (CELL_H + CELL_GAP),
@@ -253,27 +355,31 @@ impl Swatches {
 
     /// The user picked cell `i`.
     fn pick(&mut self, i: usize, ctx: &mut EventCtx) {
-        let Some(&color) = self.colors.get(i) else {
+        let Some(color) = self.color_of(i) else {
             return;
         };
         self.cursor = i;
-        // The alpha stays as it was: the grid picks the hue.
-        let color = Color::argb(
-            self.picked.alpha(),
-            color.red(),
-            color.green(),
-            color.blue(),
-        );
+        let color = if self.keep_alpha {
+            // The alpha stays as it was: the grid picks the hue.
+            Color::argb(
+                self.picked.alpha(),
+                color.red(),
+                color.green(),
+                color.blue(),
+            )
+        } else {
+            color
+        };
+        if color == self.picked {
+            return;
+        }
         self.set_value(color);
         self.repaint();
-        for handler in &mut self.on_pick {
-            handler(ctx, &color);
-        }
-        ctx.note_handler_ran();
+        self.on_pick.emit(ctx, &color);
     }
 }
 
-impl ValueWidget for Swatches {
+impl ValueWidget for ColorSwatches {
     type Value = Color;
 
     fn value(&self) -> Color {
@@ -285,18 +391,20 @@ impl ValueWidget for Swatches {
             self.picked = color;
             if let Some(i) = self.colors.iter().position(|c| solid(*c) == solid(color)) {
                 self.cursor = i;
+            } else if self.other().is_some() {
+                self.cursor = self.colors.len();
             }
             self.repaint();
         }
     }
 
     fn on_edit(mut self, handler: impl FnMut(&mut EventCtx, &Color) + 'static) -> Self {
-        self.on_pick.push(Box::new(handler));
+        self.on_pick.push(handler);
         self
     }
 }
 
-impl Widget for Swatches {
+impl Widget for ColorSwatches {
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -310,16 +418,21 @@ impl Widget for Swatches {
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        for (i, color) in self.colors.iter().enumerate() {
+        for i in 0..self.cells() {
             let r = self.cell(i);
+            let Some(color) = self.color_of(i) else {
+                // The other cell, with no other color to show.
+                painter.stroke_rect(r, theme.disabled_text);
+                continue;
+            };
             let fill = if self.enabled {
-                solid(*color)
+                solid(color)
             } else {
                 theme.disabled_text
             };
             painter.fill_rect(r, fill);
             painter.stroke_rect(r, theme.border);
-            if solid(*color) == solid(self.picked) {
+            if solid(color) == solid(self.picked) {
                 painter.stroke_rect(r.inset(-2), theme.text);
             }
         }
@@ -339,7 +452,7 @@ impl Widget for Swatches {
                 ..
             } if self.rect.contains(*pos) => {
                 ctx.request_focus();
-                if let Some(i) = (0..self.colors.len()).find(|&i| self.cell(i).contains(*pos)) {
+                if let Some(i) = (0..self.cells()).find(|&i| self.cell(i).contains(*pos)) {
                     self.pick(i, ctx);
                 }
             }
@@ -347,13 +460,17 @@ impl Widget for Swatches {
                 key: Key::Named(key),
                 modifiers,
             } if self.focused && !modifiers.has_command() => {
-                let n = self.colors.len();
+                let n = if self.other().is_some() {
+                    self.cells()
+                } else {
+                    self.colors.len()
+                };
                 let i = self.cursor;
                 let to = match key {
                     NamedKey::Left => i.checked_sub(1),
                     NamedKey::Right => Some(i + 1).filter(|&j| j < n),
-                    NamedKey::Up => i.checked_sub(COLUMNS),
-                    NamedKey::Down => Some(i + COLUMNS).filter(|&j| j < n),
+                    NamedKey::Up => i.checked_sub(self.columns),
+                    NamedKey::Down => Some(i + self.columns).filter(|&j| j < n),
                     NamedKey::Home => Some(0),
                     NamedKey::End => n.checked_sub(1),
                     _ => return,
@@ -419,7 +536,7 @@ pub struct ColorButton {
 
 struct ButtonState {
     color: std::cell::Cell<Color>,
-    on_pick: RefCell<Vec<PickHandler>>,
+    on_pick: RefCell<Handlers<Color>>,
 }
 
 /// The size of a [`ColorButton`].
@@ -433,7 +550,7 @@ impl ColorButton {
         Self {
             state: Rc::new(ButtonState {
                 color: std::cell::Cell::new(Color::WHITE),
-                on_pick: RefCell::new(Vec::new()),
+                on_pick: RefCell::new(Handlers::new()),
             }),
             title: title.into(),
             custom: Vec::new(),
@@ -498,10 +615,7 @@ impl ColorButton {
                 if color != state.color.replace(color) {
                     redraw.request();
                 }
-                for handler in state.on_pick.borrow_mut().iter_mut() {
-                    handler(ctx, &color);
-                }
-                ctx.note_handler_ran();
+                state.on_pick.borrow_mut().emit(ctx, &color);
             });
     }
 }
@@ -518,7 +632,7 @@ impl ValueWidget for ColorButton {
     }
 
     fn on_edit(self, handler: impl FnMut(&mut EventCtx, &Color) + 'static) -> Self {
-        self.state.on_pick.borrow_mut().push(Box::new(handler));
+        self.state.on_pick.borrow_mut().push(handler);
         self
     }
 }
@@ -629,6 +743,52 @@ mod tests {
     use crate::event::Modifiers;
     use crate::mock::MockBackend;
     use crate::widgets::Container;
+
+    #[test]
+    fn swatches_pick_a_palette_color_and_show_another_in_a_cell_of_its_own() {
+        use crate::geometry::Point;
+        let palette = [
+            Color::rgb(0xff, 0, 0),
+            Color::rgb(0, 0xff, 0),
+            Color::rgb(0, 0, 0xff),
+        ];
+        let color = shared(Color::rgb(0x12, 0x34, 0x56));
+        let swatches = ColorSwatches::new(palette)
+            .with_columns(4)
+            .with_other_cell(true)
+            .bind(&color, |c| c)
+            .shared();
+        let mut root = Container::new(200, 100).add(swatches.clone());
+        let backend = MockBackend::new(200, 100);
+        backend.render(&mut root);
+
+        // One row of four: the palette and the other cell, which shows the
+        // color that is none of the palette's.
+        let b = swatches.bounds();
+        assert_eq!(b.w, 4 * (CELL_W + CELL_GAP) - CELL_GAP + 2 * MARGIN);
+        assert_eq!(b.h, CELL_H + 2 * MARGIN);
+        assert_eq!(swatches.with(|s| s.widget().other()), Some(color.get()));
+
+        // A click on the second cell picks its color, which the model takes.
+        let cell = swatches.with(|s| s.widget().cell(1));
+        let pos = Point::new(cell.x + 2, cell.y + 2);
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            backend.dispatch(&mut root, &event);
+        }
+        assert_eq!(color.get(), palette[1]);
+        assert_eq!(swatches.with(|s| s.widget().other()), None);
+    }
 
     fn key(backend: &MockBackend, root: &mut Container, key: NamedKey) {
         let (key, modifiers) = (Key::Named(key), Modifiers::default());

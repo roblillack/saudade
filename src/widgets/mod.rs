@@ -85,7 +85,7 @@ pub use button::Button;
 pub use button_group::{ButtonGroup, GroupButton};
 pub use canvas::{Canvas, Drawing};
 pub use checkbox::Checkbox;
-pub use color_dialog::{ColorButton, ColorDialog};
+pub use color_dialog::{ColorButton, ColorDialog, ColorSwatches};
 pub use column::Column;
 pub use container::Container;
 pub use context_menu::{ContextMenu, WithContextMenu};
