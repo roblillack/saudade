@@ -386,7 +386,13 @@ impl MockBackend {
         }
         // The window, and the dialogs open over it.
         let mut root = self.hosted(root);
-        search(&mut root, &wanted, &mut after_caption, &mut read, &mut result);
+        search(
+            &mut root,
+            &wanted,
+            &mut after_caption,
+            &mut read,
+            &mut result,
+        );
         result
     }
 
