@@ -12,6 +12,15 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Edit menus that follow the focus: `MenuItem::edit(EditCommand::Cut)` is
+  an Edit menu's item with its standard label and accelerator, handed to
+  the widget with the keyboard focus (`EventCtx::request_edit`,
+  `Widget::edit`, which containers pass on) and enabled while that one can
+  carry it out (`Widget::edit_commands`). `focused_edits()` says what the
+  focused widget can do, and whether it takes text. `TextInput`,
+  `NumberInput` and `TextEditor` carry out the commands as their shortcuts
+  would; `ModifierScheme::primary_modifiers` gives the modifiers those are
+  pressed with. The notepad example's Edit menu uses them. (#186)
 - `ColorButton::optional(title)` binds an `Option<Color>`, showing an unset
   color as white struck through; `ColorButton` is generic over a
   `ColorValue`. A `Choice` made by `Dropdown::with_choices` or
