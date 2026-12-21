@@ -287,13 +287,16 @@ mod tests {
         use crate::widgets::{Column, Menu, TextEditor, TextInput};
         let editor = TextEditor::new(Rect::sized(200, 80)).shared();
         let content = Column::new().add(TextInput::fit(10)).add(editor.clone());
-        let menus = MenuBar::new(Rect::new(0, 0, 0, 20)).add_menu(Menu::new(
-            "&Edit",
-            vec![
-                MenuItem::edit(EditCommand::Undo),
-                MenuItem::edit(EditCommand::SelectAll),
-            ],
-        ));
+        // The bar on the PC scheme, so Ctrl+Z is its Undo on a Mac too.
+        let menus = MenuBar::new(Rect::new(0, 0, 0, 20))
+            .with_scheme(ModifierScheme::Pc)
+            .add_menu(Menu::new(
+                "&Edit",
+                vec![
+                    MenuItem::edit(EditCommand::Undo),
+                    MenuItem::edit(EditCommand::SelectAll),
+                ],
+            ));
         let mut host = MenuBarHost::new(menus, Box::new(content));
         let backend = MockBackend::new(300, 200);
         backend.render(&mut host);
