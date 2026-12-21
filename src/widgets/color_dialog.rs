@@ -518,10 +518,25 @@ impl Widget for ColorSwatches {
 /// );
 /// # let _ = form;
 /// ```
-pub struct ColorButton {
+///
+/// A color that may be unset — a shape without a stroke, a style that
+/// inherits it — is an `Option<Color>`, which an
+/// [`optional`](ColorButton::optional) button binds to. It shows `None` as
+/// white, struck through:
+///
+/// ```
+/// # use saudade::*;
+/// #[derive(Clone)]
+/// struct Shape { stroke: Option<Color> }
+///
+/// let shape = shared(Shape { stroke: None });
+/// let stroke = ColorButton::optional("Stroke Color").bind(&shape, |s| &mut s.stroke);
+/// # let _ = stroke;
+/// ```
+pub struct ColorButton<V = Color> {
     /// The color, and who hears of it changing: shared with the Color
     /// dialog's accept handler, which sets it as the dialog closes.
-    state: Rc<ButtonState>,
+    state: Rc<ButtonState<V>>,
     /// The Color dialog's title.
     title: String,
     custom: Vec<Color>,
@@ -533,9 +548,36 @@ pub struct ColorButton {
     redraw: Redraw,
 }
 
-struct ButtonState {
-    color: std::cell::Cell<Color>,
-    on_pick: RefCell<Handlers<Color>>,
+struct ButtonState<V> {
+    color: std::cell::Cell<Option<Color>>,
+    on_pick: RefCell<Handlers<V>>,
+}
+
+/// What a [`ColorButton`] edits: a [`Color`], or an `Option<Color>` that may
+/// be unset.
+pub trait ColorValue: Clone + PartialEq + 'static {
+    /// The color, if there is one.
+    fn color(&self) -> Option<Color>;
+    /// `color`, as this.
+    fn from_color(color: Option<Color>) -> Self;
+}
+
+impl ColorValue for Color {
+    fn color(&self) -> Option<Color> {
+        Some(*self)
+    }
+    fn from_color(color: Option<Color>) -> Self {
+        color.unwrap_or(Color::WHITE)
+    }
+}
+
+impl ColorValue for Option<Color> {
+    fn color(&self) -> Option<Color> {
+        *self
+    }
+    fn from_color(color: Option<Color>) -> Self {
+        color
+    }
 }
 
 /// The size of a [`ColorButton`].
@@ -546,9 +588,24 @@ impl ColorButton {
     /// A color button whose Color dialog is titled `title`; white until set
     /// otherwise.
     pub fn new(title: impl Into<String>) -> Self {
+        Self::with_initial(title, Some(Color::WHITE))
+    }
+}
+
+impl ColorButton<Option<Color>> {
+    /// A color button for a color that may be unset, whose Color dialog is
+    /// titled `title`; unset until set otherwise. Unset, it shows white,
+    /// struck through, and its Color dialog starts out at white.
+    pub fn optional(title: impl Into<String>) -> Self {
+        Self::with_initial(title, None)
+    }
+}
+
+impl<V: ColorValue> ColorButton<V> {
+    fn with_initial(title: impl Into<String>, color: Option<Color>) -> Self {
         Self {
             state: Rc::new(ButtonState {
-                color: std::cell::Cell::new(Color::WHITE),
+                color: std::cell::Cell::new(color),
                 on_pick: RefCell::new(Handlers::new()),
             }),
             title: title.into(),
@@ -562,8 +619,8 @@ impl ColorButton {
     }
 
     /// Start out showing `color`.
-    pub fn with_color(self, color: Color) -> Self {
-        self.state.color.set(color);
+    pub fn with_color(self, color: V) -> Self {
+        self.state.color.set(color.color());
         self
     }
 
@@ -580,13 +637,14 @@ impl ColorButton {
     }
 
     /// The color the button shows.
-    pub fn color(&self) -> Color {
-        self.state.color.get()
+    pub fn color(&self) -> V {
+        V::from_color(self.state.color.get())
     }
 
     /// Show `color`, without telling the [`on_edit`](ValueWidget::on_edit)
     /// handlers.
-    pub fn set_color(&mut self, color: Color) {
+    pub fn set_color(&mut self, color: V) {
+        let color = color.color();
         if color != self.state.color.replace(color) {
             self.redraw.request();
         }
@@ -607,36 +665,40 @@ impl ColorButton {
     /// picked there is the button's, and its handlers hear of it, as the
     /// dialog closes.
     fn open(&self, ctx: &mut EventCtx) {
-        let picker = ColorDialog::new(self.color()).with_custom_colors(self.custom.clone());
+        let initial = self.state.color.get().unwrap_or(Color::WHITE);
+        let picker = ColorDialog::new(initial).with_custom_colors(self.custom.clone());
         let (state, redraw) = (self.state.clone(), self.redraw.clone());
         ctx.show_dialog(self.title.clone(), picker)
             .on_accept(move |ctx, color| {
-                if color != state.color.replace(color) {
+                if Some(color) != state.color.replace(Some(color)) {
                     redraw.request();
                 }
-                state.on_pick.borrow_mut().emit(ctx, &color);
+                state
+                    .on_pick
+                    .borrow_mut()
+                    .emit(ctx, &V::from_color(Some(color)));
             });
     }
 }
 
-impl ValueWidget for ColorButton {
-    type Value = Color;
+impl<V: ColorValue> ValueWidget for ColorButton<V> {
+    type Value = V;
 
-    fn value(&self) -> Color {
+    fn value(&self) -> V {
         self.color()
     }
 
-    fn set_value(&mut self, color: Color) {
+    fn set_value(&mut self, color: V) {
         self.set_color(color);
     }
 
-    fn on_edit(self, handler: impl FnMut(&mut EventCtx, &Color) + 'static) -> Self {
+    fn on_edit(self, handler: impl FnMut(&mut EventCtx, &V) + 'static) -> Self {
         self.state.on_pick.borrow_mut().push(handler);
         self
     }
 }
 
-impl Widget for ColorButton {
+impl<V: ColorValue> Widget for ColorButton<V> {
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -661,12 +723,19 @@ impl Widget for ColorButton {
             face.x += 1;
             face.y += 1;
         }
-        let fill = if self.enabled {
-            solid(self.color())
-        } else {
-            theme.disabled_text
+        let color = self.state.color.get();
+        let fill = match color {
+            _ if !self.enabled => theme.disabled_text,
+            Some(c) => solid(c),
+            None => Color::WHITE,
         };
         painter.fill_rect(face, fill);
+        if color.is_none() && self.enabled {
+            // Unset: struck through, bottom left to top right.
+            let (x0, y0) = (face.x as f32 + 1.0, face.bottom() as f32 - 1.0);
+            let (x1, y1) = (face.right() as f32 - 1.0, face.y as f32 + 1.0);
+            painter.line(x0, y0, x1, y1, 1.5, Color::RED);
+        }
         painter.stroke_rect(face, theme.border);
         if self.focused && self.enabled {
             painter.focus_rect(self.rect.inset(3), theme.text);
@@ -732,7 +801,7 @@ impl Widget for ColorButton {
     }
 
     fn set_enabled(&mut self, enabled: bool) {
-        ColorButton::set_enabled(self, enabled);
+        ColorButton::<V>::set_enabled(self, enabled);
     }
 }
 
@@ -846,6 +915,36 @@ mod tests {
         key(&backend, &mut root, NamedKey::End);
         assert!(backend.click_dialog_button(&mut root, "OK"));
         assert_eq!(*got.borrow(), Some(Color::argb(0x80, 0xFF, 0xFF, 0xFF)));
+    }
+
+    /// An optional color button shows `None` unset, and the dialog's color
+    /// as `Some`.
+    #[test]
+    fn an_optional_color_button_binds_a_color_that_may_be_unset() {
+        let stroke = crate::shared(None::<Color>);
+        let button = ColorButton::optional("Stroke")
+            .bind(&stroke, |c| c)
+            .shared();
+        let mut root = Container::new(500, 420).add(button.clone());
+        let backend = MockBackend::new(500, 420);
+        backend.render(&mut root);
+        assert_eq!(button.with(|b| b.color()), None);
+
+        stroke.set(Some(Color::RED));
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(button.with(|b| b.color()), Some(Color::RED));
+
+        // Picked in the dialog, the color is set.
+        stroke.set(None);
+        backend.dispatch(&mut root, &Event::Tick);
+        root.focus_first();
+        key(&backend, &mut root, NamedKey::Space);
+        key(&backend, &mut root, NamedKey::Enter);
+        assert_eq!(
+            stroke.get(),
+            Some(Color::WHITE),
+            "the dialog starts at white"
+        );
     }
 
     /// A color button opens the dialog, and takes and reports the color

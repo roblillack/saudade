@@ -558,11 +558,16 @@ where
 /// # let _ = every;
 /// ```
 ///
-/// A value that isn't among the choices leaves the control showing what it
-/// did.
+/// A value that isn't among the choices — a custom one, set elsewhere —
+/// shows no choice: no button of the group pressed, nothing in the
+/// dropdown. (A control of the app's own says how with
+/// [`with_none`](Choice::with_none); without it, the control goes on
+/// showing what it did.)
 pub struct Choice<W, T> {
     widget: W,
     values: Rc<[T]>,
+    /// Shows no choice, for a value that isn't among them.
+    none: Option<fn(&mut W)>,
 }
 
 impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> Choice<W, T> {
@@ -575,7 +580,19 @@ impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> Choice<W, T>
     pub fn new(widget: W, values: impl IntoIterator<Item = T>) -> Self {
         let values: Rc<[T]> = values.into_iter().collect();
         assert!(!values.is_empty(), "a Choice needs a value to choose");
-        Self { widget, values }
+        Self {
+            widget,
+            values,
+            none: None,
+        }
+    }
+
+    /// Show no choice with `none` for a value that isn't among the choices:
+    /// for a control of the app's own, as a [`Dropdown`] and a
+    /// [`ButtonGroup`] do by themselves.
+    pub fn with_none(mut self, none: fn(&mut W)) -> Self {
+        self.none = Some(none);
+        self
     }
 
     /// The control inside, choosing by index.
@@ -626,8 +643,13 @@ impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> ValueWidget 
     }
 
     fn set_value(&mut self, value: T) {
-        if let Some(index) = self.values.iter().position(|v| *v == value) {
-            self.widget.set_value(index);
+        match self.values.iter().position(|v| *v == value) {
+            Some(index) => self.widget.set_value(index),
+            None => {
+                if let Some(none) = self.none {
+                    none(&mut self.widget);
+                }
+            }
         }
     }
 
@@ -640,6 +662,7 @@ impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> ValueWidget 
                 }
             }),
             values: self.values,
+            none: self.none,
         }
     }
 
@@ -661,25 +684,25 @@ impl Dropdown {
     ) -> Choice<Dropdown, T> {
         let (values, labels): (Vec<T>, Vec<String>) =
             choices.into_iter().map(|(v, l)| (v, l.into())).unzip();
-        Choice::new(self.with_items(labels), values)
+        Choice::new(self.with_items(labels), values).with_none(|d| d.set_selected(None))
     }
 }
 
 impl ButtonGroup {
     /// A button for each of `choices` — each a value of the app's own and the
-    /// button's label — to choose a value from rather than an index: see
-    /// [`Choice`].
+    /// button: its label, or a [`GroupButton`](crate::GroupButton) with an
+    /// icon — to choose a value from rather than an index: see [`Choice`].
     ///
     /// # Panics
     ///
     /// If there are no choices.
-    pub fn with_choices<T: Clone + PartialEq + 'static, S: Into<String>>(
+    pub fn with_choices<T: Clone + PartialEq + 'static, B: Into<crate::GroupButton>>(
         self,
-        choices: impl IntoIterator<Item = (T, S)>,
+        choices: impl IntoIterator<Item = (T, B)>,
     ) -> Choice<ButtonGroup, T> {
-        let (values, labels): (Vec<T>, Vec<String>) =
-            choices.into_iter().map(|(v, l)| (v, l.into())).unzip();
-        Choice::new(self.with_buttons(labels), values)
+        let (values, buttons): (Vec<T>, Vec<crate::GroupButton>) =
+            choices.into_iter().map(|(v, b)| (v, b.into())).unzip();
+        Choice::new(self.with_buttons(buttons), values).with_none(|g| g.set_selected(None))
     }
 }
 
@@ -1170,6 +1193,27 @@ mod tests {
             dropdown.with(|d| d.widget().widget().selected_text().map(str::to_owned)),
             Some("Outside".into())
         );
+    }
+
+    #[test]
+    fn a_value_none_of_the_choices_shows_no_choice() {
+        let blur = shared(4_u32);
+        let presets = ButtonGroup::fit_horizontal()
+            .with_choices([(0_u32, "None"), (4, "Soft"), (12, "Hard")])
+            .bind(&blur, |b| b)
+            .shared();
+        let mut root = Column::new().add(presets.clone());
+        let backend = MockBackend::new(300, 100);
+        backend.render(&mut root);
+        assert_eq!(presets.with(|p| p.selected()), Some(1));
+
+        // Set to a blur of its own: no preset is pressed.
+        blur.set(7);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(presets.with(|p| p.selected()), None);
+        blur.set(12);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(presets.with(|p| p.selected()), Some(2));
     }
 
     #[test]
