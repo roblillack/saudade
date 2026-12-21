@@ -33,9 +33,9 @@
 //! own.
 
 use saudade::{
-    Align, App, Button, Canvas, Color, Column, Drawing, Event, EventCtx, Label, MenuItem,
-    MouseButton, Painter, Point, Rect, Row, Shared, Slider, Theme, Widget, WidgetExt, WindowConfig,
-    clone, shared,
+    Align, App, Button, Canvas, Color, Column, DialogFrame, Drawing, Event, EventCtx, Label,
+    MenuItem, MouseButton, Painter, Point, Rect, Row, Shared, Slider, Theme, ValueWidget, Widget,
+    WidgetExt, WindowConfig, clone, shared,
 };
 
 const W: i32 = 480;
@@ -287,11 +287,11 @@ impl Circles {
 }
 
 /// Open the diameter dialog for `target`, seeding the working diameter from
-/// the circle's current size. The dialog body is a column of standard widgets
-/// — a label, the diameter slider (which writes the working diameter live),
-/// and a default OK button that dismisses — and the dialog is as big as the
-/// column. However it closes, that commits the working diameter as one undo
-/// step: every drag made while it was open is one change.
+/// the circle's current size. The dialog body is a label and the diameter
+/// slider, bound to the working diameter, which it changes live, in a frame
+/// with a single OK button. However the dialog closes, that commits the
+/// working diameter as one undo step: every drag made while it was open is one
+/// change.
 fn open_dialog(cx: &mut EventCtx, doc: &SharedDoc, adjust: &SharedAdjust, target: usize) {
     let current = doc
         .with(|d| d.circles().get(target).map(|c| c.d))
@@ -301,37 +301,34 @@ fn open_dialog(cx: &mut EventCtx, doc: &SharedDoc, adjust: &SharedAdjust, target
         diameter: current,
     }));
 
-    let slider = Slider::fit(MIN_DIAMETER, MAX_DIAMETER)
-        .with_value(current)
-        .on_change(clone!(adjust, move |_, _, value| {
-            adjust.update(move |a| {
-                if let Some(a) = a {
-                    a.diameter = value;
-                }
-            });
-        }));
-    let ok = Button::fit("OK")
-        .with_default(true)
-        .on_click(|_, cx| cx.request_dismiss());
-    // Each as big as it fits, in the middle of the column.
+    let slider = Slider::fit(MIN_DIAMETER, MAX_DIAMETER).bind_with(
+        adjust,
+        move |a| a.map_or(current, |a| a.diameter),
+        |a, diameter| {
+            if let Some(a) = a {
+                a.diameter = diameter;
+            }
+        },
+    );
     let body = Column::new()
-        .with_padding(16)
         .with_spacing(12)
         .with_align(Align::Center)
         .add(Label::fit("Adjust diameter:"))
-        .add(slider)
-        .add(ok);
+        .add(slider);
 
-    cx.show_modal("Adjust diameter", body)
-        .on_dismiss(clone!(doc, adjust, move |_| {
-            if let Some(a) = adjust.get() {
-                adjust.set(None);
-                let current = doc.with(|d| d.circles().get(a.target).map(|c| c.d));
-                if current != Some(a.diameter) {
-                    doc.update(move |d| d.set_diameter(a.target, a.diameter));
-                }
+    cx.show_dialog(
+        "Adjust diameter",
+        DialogFrame::close(body).with_ok_label("OK"),
+    )
+    .on_close(clone!(doc, adjust, move |_, _| {
+        if let Some(a) = adjust.get() {
+            adjust.set(None);
+            let current = doc.with(|d| d.circles().get(a.target).map(|c| c.d));
+            if current != Some(a.diameter) {
+                doc.update(move |d| d.set_diameter(a.target, a.diameter));
             }
-        }));
+        }
+    }));
 }
 
 impl Drawing for Circles {

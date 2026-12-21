@@ -510,6 +510,10 @@ impl TextEditor {
         self
     }
 
+    pub(crate) fn take_on_change(&mut self) -> Option<ChangeHandler> {
+        self.on_change.take()
+    }
+
     /// Install (or replace) the change handler after construction. See
     /// [`on_change`](Self::on_change).
     pub fn set_on_change<F>(&mut self, handler: F)
@@ -1749,6 +1753,16 @@ impl TextEditor {
 }
 
 impl Widget for TextEditor {
+    /// Enter starts a new line, rather than pressing a dialog's default
+    /// button — unless the editor is read-only.
+    fn takes_key(&self, key: crate::event::Key, _modifiers: crate::event::Modifiers) -> bool {
+        self.focused && self.enabled && !self.read_only && key == Key::Named(NamedKey::Enter)
+    }
+
+    fn set_enabled(&mut self, enabled: bool) {
+        TextEditor::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

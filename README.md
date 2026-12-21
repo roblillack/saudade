@@ -40,21 +40,22 @@ Reference apps live under `examples/`. Run any of them with
 
 | Example         | Screenshot                                                                                 | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | --------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notepad`       | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300">             | Editor window with menu bar (`MenuBar`, `TextEditor`); File → Open / Save As open a `FileDialog` with `EventCtx::show_open` / `show_save`, and About and the unfinished items show message boxes. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::with_icon`, so it shows the desktop's own icon slot filled.                                                                                                                                                                                                                         |
+| `notepad`     | <img src="docs/screenshots/notepad.png" alt="The notepad example" width="300"> | Editor window with menu bar (`MenuBar`, `TextEditor`). New, Open and Exit first ask whether to save the changes — Save, Don't Save or Cancel (`show_choice`) — and Save As asks where to (`show_save`), each written as one `async` task (`spawn`) that awaits the dialogs' answers in turn. The bar goes to `App::with_menu_bar`, which makes it the system menu bar on macOS — Exit and About moving to the application menu by their `MenuRole` — and puts it in the window elsewhere. Also the one example that names a `WindowConfig::with_icon`, so it shows the desktop's own icon slot filled. |
 | `filer`         | <img src="docs/screenshots/filer.png" alt="The filer example" width="300">                 | Filesystem browser using `List` with folder/file icons. Drag an entry out of the window to drop it onto another app (drag _source_ via `EventCtx::start_drag`; Wayland only).                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `dnd`           | <img src="docs/screenshots/dnd.png" alt="The dnd example" width="300">                     | A drop zone that highlights while a drag hovers and shows what is dropped onto it, form by form: files by path, links, and files by their contents, with a thumbnail of a PNG image. Demonstrates OS drag-and-drop (`DragEnter` / `DragMove` / `DragLeave` / `Drop`) across macOS, Windows, X11, and Wayland.                                                                                                                                                                                                                                                                                                                                            |
 | `overlay`       | | Three cards on the desktop, dragged about on a see-through, click-through layer over the whole display (`WindowConfig::with_overlay`, `Stacking`) that stacks like a window. Run with `-- --below` or `-- --above` to keep them under or over the other windows. |
 | `fullscreen`    | <img src="docs/screenshots/fullscreen.png" alt="The fullscreen example" width="300">       | Toggles the window in and out of fullscreen with a button, F, and Escape (`EventCtx::toggle_fullscreen` / `set_fullscreen`), showing the state `EventCtx::is_fullscreen` reports and the size the layout receives. Run it with `-- --fullscreen` to open fullscreen (`WindowConfig::with_fullscreen`).                                                                                                                                                                                                                                                                                                                                                   |
 | `picker`        | <img src="docs/screenshots/picker.png" alt="The picker example" width="300">               | Pick-an-item dialog: `List` + buttons + `Dialog`, with Tab/Shift+Tab focus cycling.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `dialogs`       | <img src="docs/screenshots/dialogs.png" alt="The dialogs example" width="300">             | A launcher with one button per kind of dialog: message boxes (`EventCtx::show_info` / `show_warning` / `show_error` / `show_message`), a confirmation box (`EventCtx::show_confirm` with `on_cancel`), and a custom modal (`EventCtx::show_modal`) around an ordinary `Container` whose `Slider` previews its value in the launcher while open, commits via `on_accept`, and reverts via `on_cancel` on Cancel, Escape or the close button.                                                                                                                                                                                                                          |
+| `dialogs`     | <img src="docs/screenshots/dialogs.png" alt="The dialogs example" width="300"> | A launcher with one button per kind of dialog: message boxes (`EventCtx::show_info` / `show_warning` / `show_error` / `show_message`), one with a `Form` of details under its message (`with_details`, shown), a confirmation (`show_confirm`), a choice of Save / Don't Save / Cancel handed to one handler (`show_choice`), a prompt (`show_prompt`), a `DialogFrame` around a slider bound to the value it previews live and reverts on Cancel, a `Form` of controls bound to a draft that `DialogFrame::submit` checks and hands back, and a flow of dialogs written as one `async` task. |
+| `preferences` | <img src="docs/screenshots/preferences.png" alt="The preferences example" width="300"> | A Preferences dialog: a list of accounts with Add… / Edit… / Remove buttons enabled from the selection, a form for an account opened over the dialog, sync settings greyed out until a checkbox enables them (`Form::enabled_group`), and a row of color swatches — a control of the app's own that binds to the model like the built-in ones, as a `ValueWidget`. |
 | `focus_form`    | <img src="docs/screenshots/focus_form.png" alt="The focus_form example" width="300">       | `FocusLabel` buddy labels: Alt+letter mnemonics jump focus to the next field.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `page_layout`   | <img src="docs/screenshots/page_layout.png" alt="The page_layout example" width="300">     | A page layout dialog with a live preview of the page: a `Dropdown` for the paper size, a `ButtonGroup` of two buttons with an icon and a label each for the orientation, and `NumberInput`s for the margins (millimetres to one decimal, in half-millimetre steps), the scale and the number of copies, each limited to a range of its own.                                                                                                                                                                                                                                                                                                              |
 | `counter`       | <img src="docs/screenshots/counter.png" alt="The counter example" width="300">             | [7GUIs](https://eugenkiss.github.io/7guis/) task 1 — a `Label` field and a `Button`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `temperature`   | <img src="docs/screenshots/temperature.png" alt="The temperature example" width="300">     | 7GUIs task 2 — two `TextInput`s converting Celsius ↔ Fahrenheit live.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `flight_booker` | <img src="docs/screenshots/flight_booker.png" alt="The flight_booker example" width="300"> | 7GUIs task 3 — a `Dropdown` picks the flight type and reactively enables / disables the return-date field and the Book `Button`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `timer`         | <img src="docs/screenshots/timer.png" alt="The timer example" width="300">                 | 7GUIs task 4 — a `ProgressBar` gauge, a duration `Slider`, and a reset `Button`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `crud`          | <img src="docs/screenshots/crud.png" alt="The crud example" width="300">                   | 7GUIs task 5 — a `List` as a live, prefix-filtered database view with Create / Update / Delete `Button`s that enable themselves reactively.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `circle_drawer` | <img src="docs/screenshots/circle_drawer.png" alt="The circle_drawer example" width="300"> | 7GUIs task 6 — a custom canvas (`Painter::stroke_ellipse` / `fill_ellipse`) with hover selection, a `ContextMenu` right-click menu, a real modal dialog (`EventCtx::show_modal`) hosting the diameter `Slider`, and snapshot undo/redo.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `crud`        | <img src="docs/screenshots/crud.png" alt="The crud example" width="300"> | 7GUIs task 5 — a `List` as a live, prefix-filtered database view; name fields bound to a draft person in a `Form`, and Create / Update / Delete `Button`s enabled while the model says so (`enabled_when`). |
+| `circle_drawer`| <img src="docs/screenshots/circle_drawer.png" alt="The circle_drawer example" width="300"> | 7GUIs task 6 — a custom canvas (`Painter::stroke_ellipse` / `fill_ellipse`) with hover selection, a right-click menu (`with_context_menu`), a dialog (`EventCtx::show_dialog` with `DialogFrame::close`) around a diameter `Slider` bound to the circle being adjusted, and snapshot undo/redo. |
 | `cells`         | <img src="docs/screenshots/cells.png" alt="The cells example" width="300">                 | 7GUIs task 7 — a scrollable A–Z / 0–99 spreadsheet `Grid` (built on `ScrollBar` + `TextInput`) with a formula engine: cell refs, `+ - * /`, ranges, `SUM`/`AVG`/…, reactive recompute and cycle detection.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `patterns`      | <img src="docs/screenshots/patterns.png" alt="The patterns example" width="300">           | Previews the window background patterns (`none`, `solid`, `dots`, `lines`, `diagonal`, `cross-stitch`): press `p` to cycle the pattern and `c` to cycle the color. Every app draws one behind its widgets — default `diagonal`, in `superlight` on the light theme and a shade just off the background on the dark one, overridable with `SAUDADE_WINDOW_PATTERN` / `SAUDADE_WINDOW_PATTERN_COLOR` (e.g. `SAUDADE_WINDOW_PATTERN=dots SAUDADE_WINDOW_PATTERN_COLOR=light`).                                                                                                                                                                              |
 | `fonts`         | <img src="docs/screenshots/fonts.png" alt="The fonts example" width="300">                 | A type specimen: all twelve faces — sans / serif / monospace, each in regular, bold, italic and bold-italic — drawn at nine sizes in one large scrolling table (`Painter::text_styled`, columns sized from `measure_text_styled`, size header and style column frozen). The column matching `Theme::font_size` is highlighted; a family the host has no font for says so in place of its four rows.                                                                                                                                                                                                                                                      |
@@ -64,7 +65,7 @@ Reference apps live under `examples/`. Run any of them with
 | `chrome`        | <img src="docs/screenshots/chrome.png" alt="The chrome example" width="300">               | Renders an "about box" offscreen and wraps it in Canoe-style window chrome (title bar, frame, drop shadow on a teal desktop) via `MockBackend::render_framed`, writing one PNG per frame style (`Resizable` / `Fixed` / `Dialog`). Opens no window — it generates screenshots.                                                                                                                                                                                                                                                                                                                                                                           |
 
 ```console
-$ cargo run --example notepad        # or: filer, dnd, fullscreen, picker, dialogs,
+$ cargo run --example notepad        # or: filer, dnd, fullscreen, picker, dialogs, preferences,
                                      #     focus_form, page_layout, counter,
                                      #     temperature, flight_booker, timer, crud,
                                      #     circle_drawer, cells, patterns, fonts,
@@ -1074,7 +1075,14 @@ releasing inside fires `on_click`, releasing outside cancels.
 
 Buttons are focusable: Tab/Shift+Tab cycle through them and the focused
 button draws a dotted focus rectangle inside its bevel. Enter or Space
-fires the button while it holds focus.
+fires the button while it holds focus. An `&` in the label marks its
+mnemonic, shown underlined: Alt with that letter presses `Button::fit("&Delete")`
+wherever the focus is (`&&` is a literal ampersand).
+
+A button whose label changes — `Button::from(closure)` shows what the
+closure returns, anew whenever a `Shared` value it read changed — can leave
+room for its longest label with `with_room_for("Attached: 99…")`, so a fitted
+button isn't cut off later.
 
 A button created with `.with_default(true)` is also the **container's Enter
 accelerator**: pressing Enter anywhere inside the same `Container` or
@@ -1153,8 +1161,10 @@ Checkbox::new(Rect::new(16, 200, 200, 16), "Add to favorites")
     });
 ```
 
-A click or Space toggles it. A press behaves like a `Button`'s: dragging
-off the checkbox un-arms it, and releasing outside leaves the state alone.
+A click or Space toggles it, and so does Alt with the letter an `&` marks
+in the label (`"&Completed"`), wherever the focus is. A press behaves like a
+`Button`'s: dragging off the checkbox un-arms it, and releasing outside
+leaves the state alone.
 The checkbox is focusable and draws a dotted focus rectangle around its
 label. Read the state with `is_checked()`; `set_checked` changes it
 without firing `on_toggle`. In a `Column` or `Row` the checkbox takes its
@@ -2096,22 +2106,57 @@ fn save(path: &Path, text: &str) {
 }
 ```
 
-| Asked for with                                  | Opens                                                      |
-| ----------------------------------------------- | ---------------------------------------------------------- |
-| `show_info` / `show_warning` / `show_error`     | a message box with that icon and OK                        |
-| `show_message(title, message, icon)`            | a message box with any `DialogIcon`, `None` included       |
-| `show_confirm(title, message, affirm, handler)` | a confirmation: `affirm`, then Cancel                      |
-| `show_modal(title, body)`                       | a dialog of the app's own: any widget as its body          |
-| `show_open(file_dialog, handler)`               | a `FileDialog` to pick a file to open                      |
-| `show_save(file_dialog, name, handler)`         | a `FileDialog` to choose where to save, `name` filled in   |
+| Asked for with                                  | Opens                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `show_info` / `show_warning` / `show_error`     | a message box with that icon and OK                            |
+| `show_message(title, message, icon)`            | a message box with any `DialogIcon`, `None` included           |
+| `show_confirm(title, message, affirm, handler)` | a confirmation: `affirm`, then Cancel                          |
+| `show_choice(title, message)`                   | a box with a button for each `with_choice(value, label)`, Cancel |
+| `show_prompt(title, label, initial)`            | a line of text to enter (`show_prompt_parsed` parses it too)   |
+| `show_dialog(title, frame)`                     | a dialog of the app's own: a `DialogFrame` (below)             |
+| `show_modal(title, body)`                       | a dialog of the app's own: any widget as its body              |
+| `show_open(file_dialog)`                        | a `FileDialog` to pick a file to open                          |
+| `show_save(file_dialog, name)`                  | a `FileDialog` to choose where to save, `name` filled in       |
 
-Each hands back a `DialogHandle`, to chain what the dialog needs beyond
-that: `on_dismiss` (runs however it closes), `on_cancel` (Escape, the close
-button, a confirmation's Cancel), `with_size(w, h)`, and, on a confirmation,
-`with_button(label, handler)` for more actions before Cancel — "Save",
-"Don't Save", "Cancel". Kept, the handle tells whether the dialog is still
-`is_open()`, and `close()`s it from outside: a "Working…" dialog when the
-work is done.
+Each hands back a handle, to chain what the dialog needs beyond that:
+`on_close` (runs however it closes, and says how: `Accepted`, `Cancelled` or
+`Dismissed`), `on_cancel` (Escape, the close button, Cancel) and
+`with_size(w, h)`. A dialog that produces something — the choice made, the
+text entered, the file picked, what a `DialogFrame` hands back — hands it to
+`on_accept(cx, value)`, typed:
+
+```rust
+#[derive(Clone, Copy)]
+enum Close { Save, Discard }
+
+cx.show_choice("Close", "Save the changes to “Letter”?")
+    .with_choice(Close::Save, "&Save")
+    .with_choice(Close::Discard, "Do&n't Save")
+    .with_default_button(0)
+    .on_accept(|cx, choice| match choice {
+        Close::Save => { /* save, then close */ }
+        Close::Discard => cx.close(),
+    });
+
+cx.show_prompt("Rename", "&Name:", "Letter")
+    .non_empty("Please enter a name.")
+    .on_accept(|_, name| { /* rename */ });
+```
+
+A message box — or a box to choose in — can show more than text:
+`with_details(widget)` puts any widget under the message, across the room
+right of the icon, and the box grows to fit it. Its controls take the focus
+with Tab, as the buttons do.
+
+```rust
+let card = Form::new()
+    .row_natural("Phone:", Label::fit("+44 20 7946 0018"))
+    .row_natural("E-mail:", Label::fit("ada@analytical-engine.example"));
+cx.show_info("Address", "Ada Lovelace").with_details(card);
+```
+
+Kept, the handle tells whether the dialog is still `is_open()`, and
+`close()`s it from outside: a "Working…" dialog when the work is done.
 
 How the stack behaves:
 
@@ -2130,8 +2175,10 @@ How the stack behaves:
 - Closing the app's window cancels the dialogs top-down before the root's
   `on_cancel`, so a dialog previewing its edits live takes them back.
 - The widget that opened a dialog doesn't see the event that closes it —
-  the dialog takes it. It learns of the change in `on_dismiss`, or pulls it
+  the dialog takes it. It learns of the change in `on_close`, or pulls it
   with `update_with`, which runs after whichever event changed it.
+- They're dialogs of the UI thread: asking for one on another thread while
+  the app runs panics in debug builds.
 
 `MockBackend` keeps the same stack over the tree it is handed: the top
 dialog takes the events a test dispatches, and `MockBackend::dialogs` lists
@@ -2141,6 +2188,113 @@ message, icon and buttons.
 Dialogs an app owns as overlays (below) still work, but shouldn't be opened
 while a dialog of the stack is up: the stack's dialog takes the input, and
 the overlay's would sit beneath it out of reach.
+
+### `DialogFrame` and `Form`
+
+A dialog of the app's own is its content in a `DialogFrame`: the content, an
+error line, and a bar of buttons — OK and Cancel (`DialogFrame::ok_cancel`),
+a single Close (`DialogFrame::close`), or OK producing a value
+(`DialogFrame::submit`). OK and Cancel are as wide as each other, Enter
+presses OK, Escape cancels. A check that returns `Err(msg)` shows `msg` in
+the error line and keeps the dialog open until the user edits the content;
+`Ok(value)` closes it and hands `value` to `on_accept`. Buttons at the left
+of the bar — `with_left_button`, `with_left_action` for a "Delete" that does
+something and closes, `with_left_widget` — and `with_ok_label`,
+`with_cancel_label` and `with_ok_enabled` fill in the rest. A handler in the
+content can decide too, with `cx.request_accept_with(value)` and
+`cx.set_dialog_error(msg)`.
+
+`Form` lays the content out: rows of an `&`-marked caption beside its
+control, the captions as wide as the widest so the controls line up —
+`row`, `row_natural` for a control that keeps its size, `row_with` for one
+with something beside it, `row_top`, `unlabeled`, `note` and `full_width`,
+each with a `push_` twin for rows added conditionally. Alt with a caption's
+letter goes to its field from anywhere in the dialog.
+
+```rust
+#[derive(Clone, Default)]
+struct Account { server: String, user: String, tls: bool }
+
+let draft = shared(Account::default());
+let form = Form::new()
+    .row("&Server:", TextInput::fit(24).bind(&draft, |a| &mut a.server))
+    .row("&User name:", TextInput::fit(24).bind(&draft, |a| &mut a.user))
+    .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls));
+let frame = DialogFrame::submit(form, move |_| {
+    let account = draft.get();
+    if account.server.trim().is_empty() {
+        return Err("Please enter the server's address.".into());
+    }
+    Ok(account)
+});
+cx.show_dialog("Add Account", frame).on_accept(|_, account| { /* add it */ });
+```
+
+### Binding controls to a model
+
+A control bound to a field of a `Shared` model shows it, writes what the
+user changes back, and shows the model anew when something else changes it
+— but not while the user is busy with the control: typing in it, dragging
+it, choosing from its open list. `bind(&model, |m| &mut m.field)` binds a
+field of the control's own type (`String` for `TextInput` and `TextEditor`,
+`bool` for `Checkbox`, `i32` for `Slider`, `f64` for `NumberInput`, the
+index of the choice for `Dropdown` and `ButtonGroup`), and `bind(&value, |v|
+v)` a model that is the value itself. `bind_with(&model, get, set)` binds
+anything else — an `f32`, an enum, text that has to parse:
+
+```rust
+let blur = NumberInput::fit(4).bind_with(&shadow, |s| s.blur.into(), |s, v| s.blur = v as f32);
+let hex = TextInput::fit(7).bind_with(&shadow, |s| s.color.to_hex(), |s, text| {
+    if let Some(c) = Rgb::parse(&text) {
+        s.color = c;
+    }
+});
+```
+
+These come from the `ValueWidget` trait, which a control of the app's own
+implements to bind the same way: `value`, `set_value`, `on_edit` (chaining a
+handler for the user's changes) and `is_editing`. The `preferences` example
+binds a row of color swatches of its own.
+
+`watch(&model, |m, cx| …)` runs a side effect whenever the model changes —
+a dialog that previews its draft on the page live.
+
+### A flow of dialogs: tasks
+
+`spawn` runs an `async` block on the UI thread, in between events, and every
+dialog handle is a future: a message box resolves to how it closed; a
+choice, a prompt, a file dialog or a `DialogFrame<T>` to `Some` of what was
+accepted, and `None` otherwise. A flow of several dialogs then reads top to
+bottom instead of as a chain of handlers:
+
+```rust
+let quit = Button::fit("&Quit").on_click(|_, _| {
+    spawn(async {
+        let choice = dialogs::show_choice("Quit", "Save the changes before quitting?")
+            .with_choice(Close::Save, "&Save")
+            .with_choice(Close::Discard, "Do&n't Save")
+            .await;
+        let saved = match choice {
+            Some(Close::Save) => match dialogs::show_save(FileDialog::new(), "Untitled.txt").await {
+                Some(path) => std::fs::write(&path, "…").is_ok(),
+                None => false,
+            },
+            Some(Close::Discard) => true,
+            None => false,
+        };
+        if saved {
+            close_window();
+        }
+    });
+});
+```
+
+There is no nested event loop: the task waits, the app goes on, and the
+answer wakes the task. A task has no `EventCtx` across an `.await`; it works
+through what needs none — the `dialogs` functions, `Shared` values,
+`close_window()` — and `next_frame().await` lets a closed dialog disappear
+from the screen before work that takes a while. The `notepad` example asks
+whether to save the changes before New, Open and Exit this way.
 
 ### `Modal`
 
@@ -2162,7 +2316,7 @@ let open = Button::fit("Set value…").on_click(|_, cx| {
         .add(Slider::fit(0, 100))
         .add(Button::fit("OK").with_default(true).on_click(|_, cx| cx.request_dismiss()));
     cx.show_modal("Set value", body)
-        .on_dismiss(|_| { /* runs however the dialog closes: commit what it edited */ })
+        .on_close(|_, _| { /* runs however the dialog closes: commit what it edited */ })
         .on_cancel(|_| { /* Escape or the close button: take it back */ });
     // .with_size(w, h) for a body with no size of its own
 });
@@ -2171,7 +2325,8 @@ let open = Button::fit("Set value…").on_click(|_, cx| {
 The body is any widget, so a dialog used in several places is a function
 that builds its body (or a widget type of the app's own) and a `show_modal`
 where it is opened; what the body changes reaches the app through the
-`Shared` values its handlers captured.
+`Shared` values its handlers captured. A body with the usual OK and Cancel is
+a `DialogFrame` (above), opened with `show_dialog`.
 
 A `Modal` can also be owned and kept, as an overlay of the root `Column`,
 painting nothing until it is shown. Whatever
@@ -2223,7 +2378,7 @@ A body can open popups of its own: a `Dropdown` in it drops its list in a
 window nested inside the dialog's. `examples/dialogs.rs` has a custom
 dialog that previews a slider's value live, keeps it on OK, and reverts it
 on Cancel, Escape, or the close button; the `circle_drawer` example opens
-its diameter slider with `show_modal`.
+its diameter slider in a `DialogFrame::close` with `show_dialog`.
 
 ### `Dialog`
 
@@ -2280,9 +2435,10 @@ dialog.update(|d| {
 Cancel is the default button and starts out with the focus, so Enter — like
 Escape and the close button — backs out without running the handler; only
 the affirmative button confirms. Asked for through the stack, the box's
-`ConfirmHandle` takes an `on_cancel` for the way out, and more actions with
-`with_button`; an owned `Dialog` runs only its `on_dismiss` on every close,
-so to tell the two apart there, have the handler note that it ran.
+`ConfirmHandle` takes an `on_cancel` for the way out, and `show_choice`
+offers more actions than one; an owned `Dialog` runs only its `on_dismiss`
+on every close, so to tell the two apart there, have the handler note that
+it ran.
 
 ### `FileDialog`
 
@@ -2296,9 +2452,9 @@ focuses its control: **Alt+L** ("Location") the list, **Alt+N** the File name
 field, **Alt+T** the File types filter.
 
 Build one with the filters and starting directory you want and hand it to
-`show_open` or `show_save` (see "Dialogs from anywhere"), with a callback
-that receives the chosen `Path` on confirm. Cancel / Escape / the window's
-close button just close it.
+`show_open` or `show_save` (see "Dialogs from anywhere"); its handle's
+`on_accept` hears the chosen path on confirm — or `.await` it in a task.
+Cancel / Escape / the window's close button just close it.
 
 ```rust
 // From a menu / button handler:
@@ -2306,7 +2462,7 @@ let dialog = FileDialog::new().with_filters(vec![
     FileFilter::new("Text Files (*.txt)", ["*.txt"]),
     FileFilter::all_files(),
 ]);
-cx.show_open(dialog, |cx, path| { /* load `path` … */ });
+cx.show_open(dialog).on_accept(|_, path| { /* load `path` … */ });
 ```
 
 It can also be owned as an overlay (`Shared<FileDialog>` added with
@@ -2343,7 +2499,11 @@ A `FileFilter` pairs a label with one or more glob patterns (`*` / `?`, matched
 case-insensitively); the list shows folders plus only the files matching the
 selected filter, and switching the "File types" dropdown re-filters in place.
 `FileFilter::all_files()` is the catch-all `*.*`. `with_directory` /
-`set_directory` choose where the next open starts.
+`set_directory` choose where the next open starts, `with_remembered_directory(key)`
+has every dialog with that key start where a file was last picked (falling
+back to `with_directory`), and `with_default_extension(ext)` adds `.ext` to a
+name saved without one. A `FileDialog` is cheap to clone: keep presets and
+hand out clones.
 
 Interaction:
 
@@ -2375,6 +2535,21 @@ The flight booker uses this to grey out the return-date field for one-way
 flights and to block the Book button until the dates are valid; it surfaces an
 _ill-formatted_ date not by recoloring the field but with a small red `Label`
 beside it.
+
+`set_enabled` is a `Widget` hook too, whose default passes it on to the
+children: a `Row`, a `Column` or a `Form` is disabled with everything in it,
+labels greyed along. `enabled_when(predicate)` keeps any widget's enabled
+state in step with a model, and `Form::enabled_group(predicate, |form| …)`
+does it for the rows the closure adds:
+
+```rust
+let remove = Button::fit("&Remove").enabled_when(clone!(list, move || has_selection(&list)));
+let form = Form::new()
+    .unlabeled(Checkbox::fit("&Sync automatically").bind(&prefs, |p| &mut p.sync))
+    .enabled_group(clone!(prefs, move || prefs.with(|p| p.sync)), |form| {
+        form.push_row_natural("E&very:", interval);
+    });
+```
 
 ## The `Widget` trait
 

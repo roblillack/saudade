@@ -246,6 +246,9 @@ pub struct ShownDialog {
     /// The title of the dialog it was opened from, which it is over and goes
     /// with — `None` for one of the root's.
     pub opener: Option<String>,
+    /// Where its window is, in the root widget's coordinates: its size is the
+    /// window's, without the frame the window manager puts around it.
+    pub rect: Rect,
 }
 
 pub(crate) type DialogsHandle = Rc<RefCell<Dialogs>>;
@@ -267,6 +270,7 @@ impl Dialogs {
         walk(&self.open, &mut |entry, parent| {
             out.push(ShownDialog {
                 opener: parent.map(|p| p.shown.title.clone()),
+                rect: entry.window.rect(),
                 ..entry.shown.clone()
             });
         });
@@ -405,6 +409,7 @@ impl Dialogs {
                     icon: Some(request.icon()),
                     buttons: request.button_labels(),
                     opener: None,
+                    rect: Rect::sized(0, 0),
                 };
                 let mut dialog = Dialog::new();
                 dialog.layout(over);
@@ -418,6 +423,7 @@ impl Dialogs {
                     icon: None,
                     buttons: Vec::new(),
                     opener: None,
+                    rect: Rect::sized(0, 0),
                 };
                 let mut modal = Modal::new();
                 modal.layout(over);
@@ -432,6 +438,7 @@ impl Dialogs {
                     icon: None,
                     buttons: Vec::new(),
                     opener: None,
+                    rect: Rect::sized(0, 0),
                 };
                 let mut modal = Modal::new();
                 modal.layout(over);
@@ -439,6 +446,11 @@ impl Dialogs {
                 (Window::Modal(modal), shown)
             }
         };
+        let mut window = window;
+        match &mut window {
+            Window::Message(d) => d.set_outcome_slot(handle.outcome_slot()),
+            Window::Modal(m) => m.set_outcome_slot(handle.outcome_slot()),
+        }
         handle.set_open();
         siblings.push(Entry {
             window,
@@ -527,8 +539,14 @@ where
         let mut dialogs = self.dialogs.borrow_mut();
         dialogs.sync_focus(&mut *self.content);
         self.content.paint(painter, theme);
+        // A dialog draws its body in the overlay pass of its own window. An
+        // opaque window — a dialog on Wayland, or on a surface without alpha —
+        // is painted with `paint` alone, so pass it on here, as a `Column`
+        // does for its overlays; outside a dialog's pass it draws nothing.
         walk_mut(&mut dialogs.open, &mut Vec::new(), &mut |entry, _| {
-            entry.window.widget_mut().paint(painter, theme)
+            let window = entry.window.widget_mut();
+            window.paint(painter, theme);
+            window.paint_overlay(painter, theme);
         });
     }
 
@@ -625,6 +643,10 @@ where
 
     fn accepts_accelerators(&self) -> bool {
         !self.dialogs.borrow().open.is_empty() || self.content.accepts_accelerators()
+    }
+
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.content.takes_key(key, modifiers)
     }
 
     fn layout(&mut self, bounds: Rect) {
@@ -1011,19 +1033,24 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmation_box_can_offer_more_than_one_action() {
+    fn a_choice_box_offers_several_choices_and_hands_on_the_one_chosen() {
+        #[derive(Debug, PartialEq)]
+        enum Close {
+            Save,
+            Discard,
+        }
         let chosen = Rc::new(RefCell::new(Vec::new()));
         let seen = chosen.clone();
         let (backend, mut host, _) = window(move |cx| {
-            let (save, discard) = (seen.clone(), seen.clone());
-            cx.show_confirm("Close", "Save the changes?", "Save", move |_| {
-                save.borrow_mut().push("save")
-            })
-            .with_button("Discard", move |_| discard.borrow_mut().push("discard"));
+            let seen = seen.clone();
+            cx.show_choice("Close", "Save the changes?")
+                .with_choice(Close::Save, "&Save")
+                .with_choice(Close::Discard, "&Discard")
+                .on_accept(move |_, choice| seen.borrow_mut().push(choice));
         });
         click(&backend, &mut host, center(SHOW));
         let shown = host.dialogs.borrow().shown();
-        assert_eq!(shown[0].buttons, ["Save", "Discard", "Cancel"]);
+        assert_eq!(shown[0].buttons, ["&Save", "&Discard", "Cancel"]);
 
         let rect = host
             .dialogs
@@ -1031,7 +1058,7 @@ mod tests {
             .top_button_rect("Discard")
             .unwrap();
         click(&backend, &mut host, center(rect));
-        assert_eq!(*chosen.borrow(), ["discard"]);
+        assert_eq!(*chosen.borrow(), [Close::Discard]);
         assert!(titles(&host).is_empty());
     }
 
@@ -1060,7 +1087,7 @@ mod tests {
         let (backend, mut host, clicks) = window(move |cx| {
             let (d, c) = (d.clone(), c.clone());
             cx.show_modal("Settings", body("Nothing to set."))
-                .on_dismiss(move |_| d.set(d.get() + 1))
+                .on_close(move |_, _| d.set(d.get() + 1))
                 .on_cancel(move |_| c.set(c.get() + 1));
         });
         click(&backend, &mut host, center(SHOW));
@@ -1116,8 +1143,10 @@ mod tests {
             cx.show_modal("Edit", body)
                 .on_accept(move |_, _| a.set(a.get() + 1))
                 .on_cancel(move |_| c.set(c.get() + 1))
-                .on_dismiss(move |_| d.set(d.get() + 1))
-                .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+                .on_close(move |_, outcome| {
+                    d.set(d.get() + 1);
+                    o.borrow_mut().push(outcome);
+                });
         });
         click(&backend, &mut host, center(SHOW));
         press(&backend, &mut host, NamedKey::Enter);
@@ -1273,7 +1302,7 @@ mod tests {
         let seen = dismissed.clone();
         let (_backend, host, _) = window(|_| {});
         let working = crate::dialogs::show_modal("Working", body("Please wait."))
-            .on_dismiss(move |_| seen.set(seen.get() + 1));
+            .on_close(move |_, _| seen.set(seen.get() + 1));
         host.dialogs.borrow_mut().update(None);
         assert_eq!(titles(&host), ["Working"]);
 
@@ -1430,12 +1459,12 @@ mod tests {
                         let (ic, id) = (ic.clone(), id.clone());
                         cx.show_modal("Inner", body("Child"))
                             .on_cancel(move |_| ic.set(ic.get() + 1))
-                            .on_dismiss(move |_| id.set(id.get() + 1));
+                            .on_close(move |_, _| id.set(id.get() + 1));
                     });
                 let outer = cx
                     .show_modal("Outer", Column::new().with_padding(16).add(more))
                     .on_cancel(move |_| oc.set(oc.get() + 1))
-                    .on_dismiss(move |_| od.set(od.get() + 1));
+                    .on_close(move |_, _| od.set(od.get() + 1));
                 *outer_slot.borrow_mut() = Some(outer.into());
             }))
             .add(
@@ -1543,16 +1572,17 @@ mod tests {
         assert_eq!(backend.dialogs()[0].title, "Hello");
     }
 
+    /// A test that asks for a dialog before it makes its backend — building
+    /// the dialog first — finds it open by the first render.
     #[test]
-    fn mock_backend_new_clears_stale_queued_dialogs() {
-        let stale = crate::dialogs::show_error("Stale", "From an earlier test.");
-        assert!(stale.is_open());
-
+    fn a_dialog_asked_for_before_the_mock_backend_opens_with_it() {
+        let early = crate::dialogs::show_error("Early", "Asked for first.");
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
         backend.render(&mut root);
-        assert!(backend.dialogs().is_empty());
-        assert!(!stale.is_open());
+        assert_eq!(backend.dialogs().len(), 1);
+        assert_eq!(backend.dialogs()[0].title, "Early");
+        assert!(early.is_open());
     }
 
     #[test]
@@ -1614,12 +1644,12 @@ mod tests {
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
 
-        let (save, discard, cancel) = (chosen.clone(), chosen.clone(), cancelled.clone());
-        crate::dialogs::show_confirm("Close", "Save changes?", "Save", move |_| {
-            save.borrow_mut().push("save");
-        })
-        .with_button("Discard", move |_| discard.borrow_mut().push("discard"))
-        .on_cancel(move |_| cancel.set(cancel.get() + 1));
+        let (seen, cancel) = (chosen.clone(), cancelled.clone());
+        crate::dialogs::show_choice("Close", "Save changes?")
+            .with_choice("save", "Save")
+            .with_choice("discard", "Discard")
+            .on_accept(move |_, choice| seen.borrow_mut().push(choice))
+            .on_cancel(move |_| cancel.set(cancel.get() + 1));
         backend.render(&mut root);
         assert!(backend.click_dialog_button(&mut root, "Discard"));
         assert_eq!(*chosen.borrow(), ["discard"]);
@@ -1716,19 +1746,20 @@ mod tests {
 
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
-        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Old", move |_, text| {
-            *r.borrow_mut() = Some(text);
-        })
-        .with_ok_label("Rename")
-        .validate(|s| {
-            if s.trim().is_empty() {
-                Err("Name cannot be empty.".into())
-            } else {
-                Ok(())
-            }
-        })
-        .on_cancel(move |_| c.set(c.get() + 1))
-        .on_close(move |_, outcome| o.borrow_mut().push(outcome));
+        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Old")
+            .on_accept(move |_, text| {
+                *r.borrow_mut() = Some(text);
+            })
+            .with_ok_label("Rename")
+            .validate(|s| {
+                if s.trim().is_empty() {
+                    Err("Name cannot be empty.".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .on_cancel(move |_| c.set(c.get() + 1))
+            .on_close(move |_, outcome| o.borrow_mut().push(outcome));
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Rename Slide");
 
@@ -1756,10 +1787,11 @@ mod tests {
 
         // Escape cancels without invoking on_ok.
         let (r2, c2) = (renamed.clone(), cancelled.clone());
-        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Intro", move |_, text| {
-            *r2.borrow_mut() = Some(text);
-        })
-        .on_cancel(move |_| c2.set(c2.get() + 1));
+        crate::dialogs::show_prompt("Rename Slide", "&Name:", "Intro")
+            .on_accept(move |_, text| {
+                *r2.borrow_mut() = Some(text);
+            })
+            .on_cancel(move |_| c2.set(c2.get() + 1));
         backend.render(&mut root);
         backend.cancel_dialog(&mut root);
         assert!(backend.dialogs().is_empty());
@@ -1774,10 +1806,11 @@ mod tests {
         let backend = MockBackend::new(400, 300);
         let mut root = Container::new(400, 300);
 
-        crate::dialogs::show_prompt("Page Title", "&Title:", "   ", move |_, s| {
-            *t.borrow_mut() = Some(s);
-        })
-        .non_empty("Please give the page a title.");
+        crate::dialogs::show_prompt("Page Title", "&Title:", "   ")
+            .on_accept(move |_, s| {
+                *t.borrow_mut() = Some(s);
+            })
+            .non_empty("Please give the page a title.");
         backend.render(&mut root);
 
         // Whitespace-only is rejected by non_empty.

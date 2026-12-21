@@ -1372,6 +1372,14 @@ impl State {
             self.window_focused = focused;
             self.dispatch(Event::WindowFocus { focused });
         }
+        // The tasks woken since — see `crate::spawn` — and what they changed,
+        // seen by the widgets as after an event.
+        if crate::tasks::run_ready() {
+            self.dispatch(Event::Tick);
+        }
+        if crate::tasks::take_close_request() {
+            self.exit = true;
+        }
         // The dialogs asked for since the last event — from an `on_update`,
         // the startup, code that isn't a handler — and those closed from
         // outside: what a dispatch through the root does at its end.
@@ -2296,6 +2304,7 @@ impl State {
     /// adds its own damage to. Only this frame's damage is reported to the
     /// compositor.
     fn draw_main(&mut self, damage: &Damage) {
+        crate::tasks::frame_painted();
         let scale = self.scale.max(1);
         // Read off `self` before the pool hands out the canvas, which borrows
         // it for as long as the painter lives.

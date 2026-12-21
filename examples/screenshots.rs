@@ -88,6 +88,9 @@ mod patterns;
 #[path = "picker.rs"]
 mod picker;
 #[allow(dead_code)]
+#[path = "preferences.rs"]
+mod preferences;
+#[allow(dead_code)]
 #[path = "scaling.rs"]
 mod scaling;
 #[allow(dead_code)]
@@ -174,7 +177,12 @@ fn main() {
     shoot(&out, "scaling", scaling::window(), |_| {});
     shoot(&out, "credit_card", credit_card::window(), |_| {});
     shoot(&out, "svg", svg::window(), |_| {});
-    shoot(&out, "dialogs", dialogs::window(), |_| {});
+    shoot_dialog(&out, "dialogs", dialogs::window(), |w| {
+        w.alt_key('d'); // Message with details
+    });
+    shoot_dialog(&out, "preferences", preferences::window(), |w| {
+        w.click(80, 52); // Preferences…
+    });
     shoot(&out, "page_layout", page_layout::window(), |w| {
         // Into the top margin, and ten half-millimetre steps up.
         w.click(100, 132);
@@ -310,6 +318,29 @@ fn shoot<W: Widget>(
     write_png(&out.join(format!("{name}.png")), &snap);
 }
 
+/// Like [`shoot`], with the dialog that `stage` opens in front of the window,
+/// down and to the right of it, the window inactive behind.
+fn shoot_dialog<W: Widget>(
+    out: &Path,
+    name: &str,
+    window: (WindowConfig, W),
+    stage: impl FnOnce(&mut Driver),
+) {
+    const GAP: i32 = 24;
+    let mut shot = Shot::open(window);
+    shot.stage(stage);
+    let (main, dialog) = (shot.frame(), shot.dialog_frame().expect("a dialog"));
+    let at = Point::new(GAP * 3, GAP * 3);
+    let mut desktop = Desktop::new(
+        (GAP + main.w).max(at.x + dialog.w) + GAP,
+        (GAP + main.h).max(at.y + dialog.h) + GAP,
+        SCALE,
+    );
+    shot.place_inactive(&mut desktop, Point::new(GAP, GAP));
+    shot.backend.place_dialog(&mut desktop, at, &mut shot.root);
+    write_png(&out.join(format!("{name}.png")), desktop.snapshot());
+}
+
 /// An example's window, started up offscreen.
 struct Shot<W> {
     config: WindowConfig,
@@ -376,6 +407,11 @@ impl<W: Widget> Shot<W> {
 
     /// Logical size of the dialog the window has open, in its frame.
     fn dialog_frame(&self) -> Option<Size> {
+        // One of the dialogs the app keeps over the window, or an overlay of
+        // the tree's own.
+        if let Some(dialog) = self.backend.dialogs().last() {
+            return Some(framed(Size::new(dialog.rect.w, dialog.rect.h), 4));
+        }
         let mut popups = Vec::new();
         self.root.collect_popups(&mut popups);
         let dialog = popups.iter().rfind(|p| p.kind == PopupKind::Dialog)?;
@@ -478,6 +514,17 @@ impl Driver<'_> {
         self.send(Event::KeyDown {
             key: Key::Char(ch),
             modifiers: Modifiers::default(),
+        });
+    }
+
+    /// Alt and `ch`: a mnemonic.
+    fn alt_key(&mut self, ch: char) {
+        self.send(Event::KeyDown {
+            key: Key::Char(ch),
+            modifiers: Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
         });
     }
 

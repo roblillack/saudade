@@ -28,27 +28,72 @@ const CONFIRM_BTN_GAP: i32 = 10;
 /// The cancel button's fixed label.
 const CANCEL_LABEL: &str = "Cancel";
 
+/// Gap between the message and the details under it.
+const DETAILS_GAP: i32 = 10;
+
+/// How big a box's message and details are, for a box `width` wide: the
+/// height the message wraps to (0 for none), and the details' natural size.
+struct Content {
+    text_h: i32,
+    details: Option<Size>,
+}
+
+impl Content {
+    /// Their height together, the gap between them included.
+    fn height(&self) -> i32 {
+        match self.details {
+            None => self.text_h,
+            Some(d) if self.text_h == 0 => d.h,
+            Some(d) => self.text_h + DETAILS_GAP + d.h,
+        }
+    }
+}
+
+/// The text's height when it is wrapped to the room a box `width` wide
+/// leaves it — none, for an empty message.
+fn text_height(
+    painter: &Painter,
+    theme: &Theme,
+    message: &Label,
+    icon: DialogIcon,
+    width: i32,
+) -> i32 {
+    if message.text().is_empty() {
+        0
+    } else {
+        message.text_height(painter, theme, width - message_x(icon) - PADDING)
+    }
+}
+
 /// Size a box to its content: the classic width — or wider, if that is what it
-/// takes to seat a button row `buttons_w` wide — and a height that stacks the
-/// icon / wrapped message, a gap, and the buttons, each framed by `PADDING`.
-/// Because the message is top-anchored and the buttons bottom-anchored,
-/// fitting the content here is what keeps the two from colliding.
+/// takes to seat a button row `buttons_w` wide, or the details — and a height
+/// that stacks the icon / wrapped message and details, a gap, and the buttons,
+/// each framed by `PADDING`. Because the message is top-anchored and the
+/// buttons bottom-anchored, fitting the content here is what keeps the two
+/// from colliding.
 fn fit(
     painter: &Painter,
     theme: &Theme,
     message: &Label,
     icon: DialogIcon,
+    details: Option<Size>,
     buttons_w: i32,
-) -> Size {
-    let width = DEFAULT_WIDTH.max(PADDING + buttons_w + PADDING);
-    let text_h = message.text_height(painter, theme, width - message_x(icon) - PADDING);
+) -> (Size, Content) {
+    let details_w = details.map_or(0, |d| message_x(icon) + d.w + PADDING);
+    let width = DEFAULT_WIDTH
+        .max(PADDING + buttons_w + PADDING)
+        .max(details_w);
+    let content = Content {
+        text_h: text_height(painter, theme, message, icon, width),
+        details,
+    };
     let icon_h = if icon == DialogIcon::None {
         0
     } else {
         ICON_SIZE
     };
-    let height = PADDING + text_h.max(icon_h) + BUTTON_GAP + BUTTON_H + PADDING;
-    Size::new(width, height)
+    let height = PADDING + content.height().max(icon_h) + BUTTON_GAP + BUTTON_H + PADDING;
+    (Size::new(width, height), content)
 }
 
 /// Width of a confirm button sized to hold `label` in the face buttons are set
@@ -139,8 +184,11 @@ pub(crate) struct MessageRequest {
     title: String,
     icon: DialogIcon,
     message: String,
-    /// The buttons of a confirmation box but Cancel, which comes last — each
-    /// label with what it runs. Empty for a message box, which has just OK.
+    /// Whether this is a box to choose in — a confirmation — rather than a
+    /// message box, which has just OK.
+    choice: bool,
+    /// The buttons of a box to choose in but Cancel, which comes last — each
+    /// label with what it runs before the box closes as accepted.
     buttons: Vec<(String, Handler)>,
     /// Label for the trailing cancel button on a confirmation box (`None`
     /// omits it). Defaults to `"Cancel"`.
@@ -148,8 +196,11 @@ pub(crate) struct MessageRequest {
     /// Index of the default / initially-focused button on a confirmation box.
     /// `None` means the trailing cancel button (or button 0 if omitted).
     default_button: Option<usize>,
+    /// A widget under the message, laid out across the room right of the
+    /// icon.
+    details: Option<Box<dyn Widget>>,
     size: Option<Size>,
-    on_dismiss: Option<Handler>,
+    on_accept: Option<Handler>,
     on_cancel: Option<Handler>,
     on_close: Option<CloseHandler>,
 }
@@ -165,27 +216,37 @@ impl MessageRequest {
             title: title.into(),
             icon,
             message: message.into(),
+            choice: false,
             buttons: Vec::new(),
             cancel_label: Some(CANCEL_LABEL.to_string()),
             default_button: None,
+            details: None,
             size: None,
-            on_dismiss: None,
+            on_accept: None,
             on_cancel: None,
             on_close: None,
         }
     }
 
+    /// A box to choose in, with a warning icon: the buttons
+    /// [`add_button`](Self::add_button) adds, and Cancel.
+    pub(crate) fn choice(title: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            choice: true,
+            ..Self::message(title, message, DialogIcon::Warning)
+        }
+    }
+
     /// A confirmation box: `affirm`, which runs `on_confirm`, and Cancel.
-    pub(crate) fn confirm(
+    fn confirm(
         title: impl Into<String>,
         message: impl Into<String>,
         affirm: impl Into<String>,
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) -> Self {
-        Self {
-            buttons: vec![(affirm.into(), Box::new(on_confirm))],
-            ..Self::message(title, message, DialogIcon::Warning)
-        }
+        let mut request = Self::choice(title, message);
+        request.add_button(affirm.into(), Box::new(on_confirm));
+        request
     }
 
     pub(crate) fn title(&self) -> &str {
@@ -202,7 +263,7 @@ impl MessageRequest {
 
     /// The labels of the buttons the box shows, left to right.
     pub(crate) fn button_labels(&self) -> Vec<String> {
-        if self.buttons.is_empty() {
+        if !self.choice {
             return vec!["OK".to_string()];
         }
         let mut labels: Vec<String> = self.buttons.iter().map(|(l, _)| l.clone()).collect();
@@ -212,12 +273,16 @@ impl MessageRequest {
         labels
     }
 
-    /// Another button for a confirmation box, before Cancel. A message box
+    /// Another button for a box to choose in, before Cancel. A message box
     /// keeps just its OK.
     pub(crate) fn add_button(&mut self, label: String, handler: Handler) {
-        if !self.buttons.is_empty() {
+        if self.choice {
             self.buttons.push((label, handler));
         }
+    }
+
+    pub(crate) fn set_on_accept(&mut self, handler: Handler) {
+        self.on_accept = Some(handler);
     }
 
     pub(crate) fn set_icon(&mut self, icon: DialogIcon) {
@@ -236,8 +301,8 @@ impl MessageRequest {
         self.size = Some(size);
     }
 
-    pub(crate) fn set_on_dismiss(&mut self, handler: Handler) {
-        self.on_dismiss = Some(handler);
+    pub(crate) fn set_details(&mut self, details: Box<dyn Widget>) {
+        self.details = Some(details);
     }
 
     pub(crate) fn set_on_cancel(&mut self, handler: Handler) {
@@ -331,53 +396,71 @@ impl Dialog {
         self.modal.cancel(ctx);
     }
 
+    /// See [`Modal::set_outcome_slot`].
+    pub(crate) fn set_outcome_slot(
+        &mut self,
+        slot: std::rc::Rc<std::cell::Cell<Option<crate::CloseOutcome>>>,
+    ) {
+        self.modal.set_outcome_slot(slot);
+    }
+
     /// Open the box `request` describes, measured with `painter`.
     fn open(&mut self, request: MessageRequest, painter: &Painter, theme: &Theme) {
         let MessageRequest {
             title,
             icon,
             message,
+            choice,
             buttons,
             cancel_label,
             default_button,
+            mut details,
             size,
-            on_dismiss,
+            on_accept,
             on_cancel,
             on_close,
         } = request;
         let message = Label::new(Rect::new(0, 0, 0, 0), message);
-        let size = size.or(self.size);
-        let body: Box<dyn Widget>;
-        let size = if buttons.is_empty() {
-            let size = size.unwrap_or_else(|| fit(painter, theme, &message, icon, BUTTON_W));
-            body = Box::new(MessageBody::new(icon, message));
-            size
-        } else {
-            let mut row: Vec<(String, i32, Option<Handler>)> = buttons
+        // A message box has OK, which dismisses it; a box to choose in its
+        // choices, then Cancel — the default unless the app picked another.
+        let row: Vec<(String, i32, Action)> = if choice {
+            let mut row: Vec<_> = buttons
                 .into_iter()
                 .map(|(label, handler)| {
                     let w = confirm_button_w(painter, theme, &label);
-                    (label, w, Some(handler))
+                    (label, w, Action::Accept(handler))
                 })
                 .collect();
-            let cancel_idx = cancel_label.as_ref().map(|label| {
-                let w = confirm_button_w(painter, theme, label);
-                let idx = row.len();
-                row.push((label.clone(), w, None));
-                idx
-            });
-            let default_index = default_button
-                .filter(|&i| i < row.len())
-                .or(cancel_idx)
-                .unwrap_or(0);
-            let size = size.unwrap_or_else(|| {
-                let total: i32 = row.iter().map(|(_, w, _)| w).sum();
-                let gaps = CONFIRM_BTN_GAP * (row.len() as i32 - 1);
-                fit(painter, theme, &message, icon, total + gaps)
-            });
-            body = Box::new(ConfirmBody::new(icon, message, row, default_index, size));
-            size
+            if let Some(label) = cancel_label {
+                let w = confirm_button_w(painter, theme, &label);
+                row.push((label, w, Action::Cancel));
+            }
+            row
+        } else {
+            vec![("OK".to_string(), BUTTON_W, Action::Dismiss)]
         };
+        let default_index = default_button
+            .filter(|&i| i < row.len())
+            .or_else(|| row.iter().position(|(_, _, a)| matches!(a, Action::Cancel)))
+            .unwrap_or(0);
+        let buttons_w: i32 =
+            row.iter().map(|(_, w, _)| w).sum::<i32>() + CONFIRM_BTN_GAP * (row.len() as i32 - 1);
+        let details_size = details.as_mut().map(|d| {
+            crate::widget::fit_tree(d.as_mut(), painter, theme);
+            let b = d.bounds();
+            Size::new(b.w, b.h)
+        });
+        let (size, content) = match size.or(self.size) {
+            Some(size) => {
+                let content = Content {
+                    text_h: text_height(painter, theme, &message, icon, size.w),
+                    details: details_size,
+                };
+                (size, content)
+            }
+            None => fit(painter, theme, &message, icon, details_size, buttons_w),
+        };
+        let body = MessageBody::new(icon, message, details, &content, row, default_index, size);
         let mut on_cancel = on_cancel;
         self.modal.set_on_cancel(move |ctx| {
             if let Some(handler) = on_cancel.as_mut() {
@@ -385,9 +468,9 @@ impl Dialog {
             }
         });
         let request = ModalRequest {
-            on_dismiss,
+            on_accept,
             on_close,
-            ..ModalRequest::new(title, body)
+            ..ModalRequest::new(title, Box::new(body))
         };
         self.modal.open_request(ModalRequest {
             size: Some(Size::new(size.w.max(120), size.h.max(60))),
@@ -429,6 +512,9 @@ impl Widget for Dialog {
     fn accepts_accelerators(&self) -> bool {
         self.modal.accepts_accelerators()
     }
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.modal.takes_key(key, modifiers)
+    }
     fn popup_request(&self) -> Option<PopupRequest> {
         self.modal.popup_request()
     }
@@ -440,38 +526,91 @@ impl Widget for Dialog {
     }
 }
 
-/// The message box's body: the icon, the message, and the OK button. Hosted
-/// as a [`Modal`]'s content and laid out into the dialog's client rect, so all
-/// positions are taken relative to that rect. The OK button is a real
-/// [`Button`] — it owns the press-then-release behaviour for pointer and
-/// keyboard, and its `on_click` simply asks the modal to dismiss.
+/// What a button of a box does as it is pressed.
+enum Action {
+    /// A message box's OK: it closes the box, dismissed.
+    Dismiss,
+    /// A choice: it runs its handler, and the box closes accepted.
+    Accept(Handler),
+    /// Cancel.
+    Cancel,
+}
+
+/// The body of a box: the icon, the message, the details under it if there
+/// are any, and a centered row of buttons — a message box's OK, or a box's
+/// choices then Cancel. Hosted as a [`Modal`]'s content and laid out into the
+/// dialog's client rect. The details and the buttons are real widgets in a
+/// [`Container`], which owns their focus, Tab and presses; the box opens with
+/// the default button focused (Cancel, on a box to choose in, so that Enter
+/// or a stray Space backs out unless the app chose another).
 struct MessageBody {
     icon: DialogIcon,
     message: Label,
-    ok: Button,
+    /// How tall the message is, when details sit under it; `None` gives the
+    /// message all the room down to the buttons.
+    message_h: Option<i32>,
     rect: Rect,
+    body: Container,
+    /// Which of the container's children is the default / initially focused.
+    default_index: usize,
 }
 
 impl MessageBody {
-    fn new(icon: DialogIcon, message: Label) -> Self {
-        // Default-styled (1-px outer black border) so Enter is the obvious
-        // confirm key; dismissing the modal is all OK needs to do.
-        let ok = Button::new(Rect::new(0, 0, BUTTON_W, BUTTON_H), "OK")
-            .with_default(true)
-            .on_click(|_, ctx| ctx.request_dismiss());
+    /// `row` is the buttons left to right, each with the width measured for
+    /// its label and what it does; `content` how much room the message and
+    /// details take in a box `size` big.
+    fn new(
+        icon: DialogIcon,
+        message: Label,
+        details: Option<Box<dyn Widget>>,
+        content: &Content,
+        row: Vec<(String, i32, Action)>,
+        default_index: usize,
+        size: Size,
+    ) -> Self {
+        let mut body = Container::new(size.w, size.h);
+        let has_details = details.is_some();
+        if let Some(mut details) = details {
+            // Across the room right of the icon, under the message, down to
+            // the gap above the buttons at most.
+            let x = message_x(icon);
+            let y = PADDING
+                + if content.text_h == 0 {
+                    0
+                } else {
+                    content.text_h + DETAILS_GAP
+                };
+            let bottom = size.h - PADDING - BUTTON_H - BUTTON_GAP;
+            let h = content.details.map_or(0, |d| d.h).min(bottom - y).max(0);
+            details.layout(Rect::new(x, y, size.w - PADDING - x, h));
+            body.push_boxed(details);
+        }
+        let offset = usize::from(has_details);
+        let total: i32 =
+            row.iter().map(|(_, w, _)| w).sum::<i32>() + CONFIRM_BTN_GAP * (row.len() as i32 - 1);
+        let mut x = (size.w - total) / 2;
+        let y = size.h - BUTTON_H - PADDING;
+        for (i, (label, w, action)) in row.into_iter().enumerate() {
+            let rect = Rect::new(x, y, w, BUTTON_H);
+            x += w + CONFIRM_BTN_GAP;
+            let button = Button::new(rect, label).with_default(i == default_index);
+            body.push(match action {
+                Action::Dismiss => button.on_click(|_, ctx| ctx.request_dismiss()),
+                Action::Accept(mut handler) => button.on_click(move |_, ctx| {
+                    handler(ctx);
+                    ctx.request_accept();
+                }),
+                Action::Cancel => button.on_click(|_, ctx| ctx.request_cancel()),
+            });
+        }
         Self {
             icon,
             message,
-            ok,
+            message_h: has_details.then_some(content.text_h),
             rect: Rect::new(0, 0, 0, 0),
+            body,
+            default_index: default_index + offset,
         }
-    }
-
-    /// The OK button, centered along the bottom of `rect`.
-    fn button_rect(rect: Rect) -> Rect {
-        let bx = rect.x + (rect.w - BUTTON_W) / 2;
-        let by = rect.bottom() - BUTTON_H - PADDING;
-        Rect::new(bx, by, BUTTON_W, BUTTON_H)
     }
 }
 
@@ -482,108 +621,11 @@ impl Widget for MessageBody {
 
     fn layout(&mut self, bounds: Rect) {
         self.rect = bounds;
-        self.message.layout(message_rect(bounds, self.icon));
-        self.ok.set_rect(Self::button_rect(bounds));
-    }
-
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        draw_icon(painter, self.rect, self.icon);
-        self.message.paint(painter, theme);
-        self.ok.paint(painter, theme);
-    }
-
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.ok.event(event, ctx);
-    }
-
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.message);
-        f(&mut self.ok);
-    }
-
-    fn focusable(&self) -> bool {
-        true
-    }
-
-    fn focus_first(&mut self) -> bool {
-        self.ok.set_focused(true);
-        true
-    }
-
-    fn captures_pointer(&self) -> bool {
-        self.ok.captures_pointer()
-    }
-}
-
-/// The body of a confirmation box: an icon, the message, and a button *row* —
-/// the box's actions, then Cancel. Mirrors [`MessageBody`]'s icon/message
-/// layout, but seats real [`Button`]s in a [`Container`] (which owns their
-/// focus / Tab / press handling) instead of a lone OK. Cancel — the default,
-/// and the initially-focused button — runs the cancel handler and dismisses,
-/// so Enter or a stray Space backs out without confirming.
-struct ConfirmBody {
-    icon: DialogIcon,
-    message: Label,
-    rect: Rect,
-    body: Container,
-    /// Which of the container's children is the default / initially focused.
-    default_index: usize,
-}
-
-impl ConfirmBody {
-    /// `row` is the buttons left to right, each with the width measured for
-    /// its label and what it runs — `None` for Cancel, which requests cancel.
-    fn new(
-        icon: DialogIcon,
-        message: Label,
-        row: Vec<(String, i32, Option<Handler>)>,
-        default_index: usize,
-        size: Size,
-    ) -> Self {
-        // A centered button row along the bottom.
-        let total: i32 =
-            row.iter().map(|(_, w, _)| w).sum::<i32>() + CONFIRM_BTN_GAP * (row.len() as i32 - 1);
-        let mut x = (size.w - total) / 2;
-        let y = size.h - BUTTON_H - PADDING;
-        let mut body = Container::new(size.w, size.h);
-        for (i, (label, w, handler)) in row.into_iter().enumerate() {
-            let rect = Rect::new(x, y, w, BUTTON_H);
-            x += w + CONFIRM_BTN_GAP;
-            let button = match handler {
-                Some(mut handler) => Button::new(rect, label).on_click(move |_, ctx| {
-                    handler(ctx);
-                    ctx.request_accept();
-                }),
-                None => Button::new(rect, label).on_click(|_, ctx| {
-                    ctx.request_cancel();
-                }),
-            };
-            let button = if i == default_index {
-                button.with_default(true)
-            } else {
-                button
-            };
-            body.push(button);
+        let mut text = message_rect(bounds, self.icon);
+        if let Some(h) = self.message_h {
+            text.h = h;
         }
-
-        Self {
-            icon,
-            message,
-            rect: Rect::new(0, 0, 0, 0),
-            body,
-            default_index,
-        }
-    }
-}
-
-impl Widget for ConfirmBody {
-    fn bounds(&self) -> Rect {
-        self.rect
-    }
-
-    fn layout(&mut self, bounds: Rect) {
-        self.rect = bounds;
-        self.message.layout(message_rect(bounds, self.icon));
+        self.message.layout(text);
         self.body.layout(bounds);
     }
 
@@ -602,18 +644,48 @@ impl Widget for ConfirmBody {
         f(&mut self.body);
     }
 
+    fn redraw_handle(&self) -> Option<&crate::redraw::Redraw> {
+        self.body.redraw_handle()
+    }
+
     fn focusable(&self) -> bool {
         self.body.focusable()
     }
 
     fn focus_first(&mut self) -> bool {
-        // Open with the default button focused (Cancel by default, so Enter
-        // and a stray Space back out safely unless the caller chose another).
         self.body.focus_child(self.default_index)
+    }
+
+    fn focus_last(&mut self) -> bool {
+        self.body.focus_last()
+    }
+
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.body.focus_next(dir, ctx)
+    }
+
+    fn focus_count(&self) -> usize {
+        self.body.focus_count()
     }
 
     fn captures_pointer(&self) -> bool {
         self.body.captures_pointer()
+    }
+
+    fn accepts_accelerators(&self) -> bool {
+        self.body.accepts_accelerators()
+    }
+
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.body.takes_key(key, modifiers)
+    }
+
+    fn popup_request(&self) -> Option<PopupRequest> {
+        self.body.popup_request()
+    }
+
+    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
+        self.body.collect_popups(out);
     }
 }
 

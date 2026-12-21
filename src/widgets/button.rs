@@ -7,6 +7,7 @@ use crate::shared::{Reads, track};
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::widget::Widget;
+use crate::widgets::mnemonic::{ParsedLabel, parse_label};
 
 type ClickHandler = Box<dyn FnMut(&mut Button, &mut EventCtx)>;
 type LabelSource = Box<dyn FnMut() -> String>;
@@ -66,14 +67,25 @@ pub struct Button {
     source: Option<(LabelSource, Option<Reads>)>,
     /// Sized to its face when [fit](Widget::fit), until it is first laid out.
     fit: bool,
+    /// Other labels the button will show, which a fitted button leaves room
+    /// for: see [`with_room_for`](Button::with_room_for).
+    room_for: Vec<String>,
+    /// The `&`-marked letter of the label, lowercased: Alt with it presses
+    /// the button.
+    mnemonic: Option<char>,
     redraw: Redraw,
 }
 
 impl Button {
+    /// A button at `rect` showing `label`. An `&` in the label marks the
+    /// letter that, with Alt, presses the button, shown underlined: `"&Save"`.
+    /// `&&` is a literal ampersand.
     pub fn new(rect: Rect, label: impl Into<String>) -> Self {
+        let label = label.into();
         Self {
             rect,
-            label: label.into(),
+            mnemonic: parse_label(&label).mnemonic_char,
+            label,
             icon: None,
             default: false,
             press: Press::None,
@@ -83,6 +95,7 @@ impl Button {
             on_click: None,
             source: None,
             fit: false,
+            room_for: Vec::new(),
             redraw: Redraw::new(),
         }
     }
@@ -105,6 +118,26 @@ impl Button {
             fit: true,
             ..Self::new(Rect::sized(0, 0), label)
         }
+    }
+
+    /// Leave room for `label` too when the button is [fit](Self::fit): for a
+    /// button whose label changes — `"Attach…"` that becomes `"Attached: 3…"`
+    /// — so the longer one isn't cut off. Call it once for each label it may
+    /// show.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let count = shared(0_usize);
+    /// let attach = Button::from(clone!(count, move || match count.get() {
+    ///     0 => "Attach…".into(),
+    ///     n => format!("Attached: {n}…"),
+    /// }))
+    /// .with_room_for("Attached: 99…");
+    /// # let _ = attach;
+    /// ```
+    pub fn with_room_for(mut self, label: impl Into<String>) -> Self {
+        self.room_for.push(label.into());
+        self
     }
 
     pub fn with_default(mut self, default: bool) -> Self {
@@ -131,6 +164,11 @@ impl Button {
         self.enabled
     }
 
+    /// Whether the button holds the keyboard focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -139,6 +177,7 @@ impl Button {
     pub fn set_label(&mut self, label: impl Into<String>) {
         let label = label.into();
         if label != self.label {
+            self.mnemonic = parse_label(&label).mnemonic_char;
             self.label = label;
             self.redraw.request();
         }
@@ -237,50 +276,62 @@ pub(crate) fn paint_face(
     enabled: bool,
     theme: &Theme,
 ) {
+    let label = parse_label(label);
     if enabled {
-        paint_face_in(painter, rect, label, icon, theme.text, theme);
+        paint_face_in(painter, rect, &label, icon, theme.text, theme);
     } else {
         let emboss = Rect::new(rect.x + 1, rect.y + 1, rect.w, rect.h);
-        paint_face_in(painter, emboss, label, icon, theme.highlight, theme);
-        paint_face_in(painter, rect, label, icon, theme.disabled_text, theme);
+        paint_face_in(painter, emboss, &label, icon, theme.highlight, theme);
+        paint_face_in(painter, rect, &label, icon, theme.disabled_text, theme);
     }
 }
 
 /// [`paint_face`] in one `color`. The label is set in the theme's button face
 /// — bold by default, and measured in it, so a wider face still centers on the
-/// button. The icon is tinted the label's color.
+/// button — its mnemonic letter underlined. The icon is tinted the label's
+/// color.
 fn paint_face_in(
     painter: &mut Painter,
     rect: Rect,
-    label: &str,
+    label: &ParsedLabel,
     icon: Option<&SvgImage>,
     color: Color,
     theme: &Theme,
 ) {
     let style = theme.button_style;
-    let Some(icon) = icon else {
-        painter.text_centered_styled(rect, label, theme.font_size, color, FontFamily::Sans, style);
-        return;
+    let size = theme.font_size;
+    let text = label.display.as_str();
+    let measured = painter.measure_text_styled(text, size, FontFamily::Sans, style);
+    let text_rect = match icon {
+        None => rect,
+        Some(icon) => {
+            let text_w = if text.is_empty() { 0 } else { measured.w };
+            let gap = if text_w > 0 { ICON_GAP } else { 0 };
+            let x = rect.x + (rect.w - (ICON_SIZE + gap + text_w)) / 2;
+            let icon_y = rect.y + (rect.h - ICON_SIZE) / 2;
+            icon.draw_tinted(painter, Rect::new(x, icon_y, ICON_SIZE, ICON_SIZE), color);
+            if text_w == 0 {
+                return;
+            }
+            Rect::new(x + ICON_SIZE + gap, rect.y, text_w, rect.h)
+        }
     };
-    let text_w = if label.is_empty() {
-        0
-    } else {
-        painter
-            .measure_text_styled(label, theme.font_size, FontFamily::Sans, style)
-            .w
-    };
-    let gap = if text_w > 0 { ICON_GAP } else { 0 };
-    let x = rect.x + (rect.w - (ICON_SIZE + gap + text_w)) / 2;
-    let icon_y = rect.y + (rect.h - ICON_SIZE) / 2;
-    icon.draw_tinted(painter, Rect::new(x, icon_y, ICON_SIZE, ICON_SIZE), color);
-    if text_w > 0 {
-        painter.text_centered_styled(
-            Rect::new(x + ICON_SIZE + gap, rect.y, text_w, rect.h),
-            label,
-            theme.font_size,
+    painter.text_centered_styled(text_rect, text, size, color, FontFamily::Sans, style);
+    if let Some(idx) = label.mnemonic_index {
+        // Where `text_centered_styled` put the text, to underline the letter.
+        let x = text_rect.x + ((text_rect.w - measured.w) as f32 / 2.0).round() as i32;
+        let y = text_rect.y + ((text_rect.h - measured.h) as f32 / 2.0).round() as i32;
+        let prefix: String = text.chars().take(idx).collect();
+        let letter: String = text.chars().skip(idx).take(1).collect();
+        let measure = |s: &str| {
+            painter
+                .measure_text_styled(s, size, FontFamily::Sans, style)
+                .w
+        };
+        let (prefix_w, letter_w) = (measure(&prefix), measure(&letter));
+        painter.fill_rect(
+            Rect::new(x + prefix_w, y + size as i32 + 1, letter_w, 1),
             color,
-            FontFamily::Sans,
-            style,
         );
     }
 }
@@ -314,6 +365,10 @@ where
 }
 
 impl Widget for Button {
+    fn set_enabled(&mut self, enabled: bool) {
+        Button::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -407,6 +462,24 @@ impl Widget for Button {
                 self.armed = false;
                 ctx.request_paint_rect(self.rect);
             }
+            // Alt with the `&`-marked letter presses the button, wherever the
+            // focus is. Most backends send it as a `KeyDown` carrying the
+            // letter, some as a `Char`.
+            Event::KeyDown {
+                key: Key::Char(ch),
+                modifiers,
+            }
+            | Event::Char { ch, modifiers }
+                if modifiers.mnemonic_alt() && self.mnemonic == Some(ch.to_ascii_lowercase()) =>
+            {
+                ctx.request_focus();
+                ctx.request_paint_rect(self.rect);
+                self.fire(ctx);
+                // The rest of the keystroke — its text, where a backend types
+                // it, and its release — reaches nothing, as for a caption.
+                ctx.swallow_key_until_release();
+                ctx.consume_event();
+            }
             // Keyboard arm: Enter / Space while focused (or Enter anywhere when
             // we're the default-button accelerator) sinks the button; the action
             // waits for the matching KeyUp, so a held key fires once, on release,
@@ -496,17 +569,27 @@ impl Widget for Button {
         if !self.fit {
             return;
         }
-        let text = painter.measure_text_styled(
-            &self.label,
-            theme.font_size,
-            FontFamily::Sans,
-            theme.button_style,
-        );
+        let measure = |label: &str| {
+            let display = parse_label(label).display;
+            painter
+                .measure_text_styled(
+                    &display,
+                    theme.font_size,
+                    FontFamily::Sans,
+                    theme.button_style,
+                )
+                .w
+        };
+        let text_w = std::iter::once(&self.label)
+            .chain(&self.room_for)
+            .map(|l| measure(l))
+            .max()
+            .unwrap_or(0);
         let line = painter.measure_text("", theme.font_size).h;
         let face = match (&self.icon, self.label.is_empty()) {
-            (None, _) => text.w,
+            (None, _) => text_w,
             (Some(_), true) => ICON_SIZE,
-            (Some(_), false) => ICON_SIZE + ICON_GAP + text.w,
+            (Some(_), false) => ICON_SIZE + ICON_GAP + text_w,
         };
         let w = (face + 2 * FIT_PAD_X).max(FIT_MIN_W);
         let h = line.max(ICON_SIZE) + 2 * FIT_PAD_Y;
@@ -519,8 +602,9 @@ impl Widget for Button {
     /// routing so the parent container forwards keyboard events here
     /// even when the focus is parked on a sibling. A disabled default
     /// button gives up the accelerator so Enter falls through.
+    /// A button with an `&` mnemonic takes its Alt+letter the same way.
     fn accepts_accelerators(&self) -> bool {
-        self.default && self.enabled
+        (self.default || self.mnemonic.is_some()) && self.enabled
     }
 }
 

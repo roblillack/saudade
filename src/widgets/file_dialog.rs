@@ -136,10 +136,10 @@ impl FileFilter {
 /// [`EventCtx::show_open`](crate::EventCtx::show_open) /
 /// [`EventCtx::show_save`](crate::EventCtx::show_save) — or
 /// [`dialogs::show_open`](crate::dialogs::show_open) /
-/// [`dialogs::show_save`](crate::dialogs::show_save) outside a handler — with a
-/// callback that receives the chosen [`Path`] when the user confirms.
-/// Cancelling (the Cancel button, Escape, or the window's close button) closes
-/// the dialog without calling back.
+/// [`dialogs::show_save`](crate::dialogs::show_save) outside a handler. Its
+/// handle's `on_accept` hears the chosen path when the user confirms — or
+/// `.await` it in a [task](crate::tasks). Cancelling (the Cancel button,
+/// Escape, or the window's close button) closes the dialog without.
 ///
 /// ```no_run
 /// use saudade::{Button, FileDialog, FileFilter};
@@ -150,9 +150,8 @@ impl FileFilter {
 /// ]);
 ///
 /// let open = Button::fit("Open…").on_click(move |_, cx| {
-///     cx.show_open(files.clone(), |cx, path| {
+///     cx.show_open(files.clone()).on_accept(|_, path| {
 ///         // load `path` …
-///         cx.request_paint();
 ///     });
 /// });
 /// ```
@@ -175,11 +174,6 @@ pub struct FileDialog {
     /// working directory; updated when a file is accepted so a reused dialog
     /// reopens where the user last accepted a file.
     directory: Rc<RefCell<PathBuf>>,
-    /// One-shot explicit directory set via [`with_directory`](Self::with_directory)
-    /// / [`set_directory`](Self::set_directory) *after*
-    /// [`with_remembered_directory`](Self::with_remembered_directory), taking
-    /// precedence over the remembered directory for this open/save call.
-    directory_override: Option<PathBuf>,
     /// File-type filters for the dropdown. Defaults to a lone "All Files".
     filters: Vec<FileFilter>,
     /// Optional custom window title (defaults to `"Open"` / `"Save As"`).
@@ -211,7 +205,6 @@ impl Clone for FileDialog {
         Self {
             modal: Modal::new(),
             directory: self.directory.clone(),
-            directory_override: self.directory_override.clone(),
             filters: self.filters.clone(),
             title: self.title.clone(),
             remember_key: self.remember_key.clone(),
@@ -227,7 +220,6 @@ impl FileDialog {
             directory: Rc::new(RefCell::new(
                 std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             )),
-            directory_override: None,
             filters: vec![FileFilter::all_files()],
             title: None,
             remember_key: None,
@@ -259,49 +251,31 @@ impl FileDialog {
     /// Remember the directory of the last accepted file under `key`, so fresh
     /// `FileDialog` values created for [`EventCtx::show_open`](crate::EventCtx::show_open)
     /// / [`EventCtx::show_save`](crate::EventCtx::show_save) reopen where the
-    /// user last was. A [`with_directory`](Self::with_directory) call *before*
-    /// this acts as the fallback until a file has been accepted under `key`;
-    /// calling [`with_directory`](Self::with_directory) or
-    /// [`set_directory`](Self::set_directory) *after* this overrides the
-    /// starting directory for that invocation while still updating `key` on
-    /// accept.
+    /// user last was. Until a file has been accepted under `key`, the dialog
+    /// opens at its [`with_directory`](Self::with_directory) — in whichever
+    /// order the two are called.
     pub fn with_remembered_directory(mut self, key: impl Into<String>) -> Self {
         self.remember_key = Some(key.into());
-        self.directory_override = None;
         self
     }
 
-    /// Set the directory the dialog opens at.
-    ///
-    /// When called *before* [`with_remembered_directory`](Self::with_remembered_directory),
-    /// acts as the fallback until a file has been accepted under that key;
-    /// when called *after*, overrides the starting directory for this dialog
-    /// without mutating a cloned preset's remembered directory on cancel.
+    /// Open the dialog at `dir` — unless it
+    /// [remembers](Self::with_remembered_directory) a directory of its own,
+    /// for which `dir` is the fallback until a file has been accepted.
     pub fn with_directory(mut self, dir: impl Into<PathBuf>) -> Self {
-        let dir = dir.into();
-        if self.remember_key.is_some() {
-            self.directory_override = Some(dir);
-        } else {
-            *self.directory.borrow_mut() = dir;
-        }
+        self.set_directory(dir);
         self
     }
 
     /// Set the directory the next `show_*` opens at, after construction —
     /// handy for a shared dialog that should reopen near the current document.
+    /// Like [`with_directory`](Self::with_directory), a remembered directory
+    /// comes first.
     pub fn set_directory(&mut self, dir: impl Into<PathBuf>) {
-        let dir = dir.into();
-        if self.remember_key.is_some() {
-            self.directory_override = Some(dir);
-        } else {
-            *self.directory.borrow_mut() = dir;
-        }
+        *self.directory.borrow_mut() = dir.into();
     }
 
     fn start_directory(&self) -> PathBuf {
-        if let Some(dir) = &self.directory_override {
-            return dir.clone();
-        }
         if let Some(key) = self.remember_key.as_deref()
             && let Some(saved) = LAST_DIRS.with_borrow(|m| m.get(key).cloned())
             && saved.is_dir()
@@ -354,7 +328,6 @@ impl FileDialog {
 
     fn show(&mut self, title: &str, suggested_name: Option<String>, on_accept: AcceptHandler) {
         let request = self.request(title, suggested_name, on_accept);
-        self.directory_override = None;
         self.modal.open_request(request);
     }
 
@@ -444,6 +417,9 @@ impl Widget for FileDialog {
     }
     fn accepts_accelerators(&self) -> bool {
         self.modal.accepts_accelerators()
+    }
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.modal.takes_key(key, modifiers)
     }
     fn popup_request(&self) -> Option<PopupRequest> {
         self.modal.popup_request()
@@ -552,7 +528,7 @@ impl FileDialogBody {
             let signals = signals.clone();
             move |_, _cx| signals.accept.set(true)
         });
-        let cancel = Button::new(geo.cancel, "Cancel").on_click(|_, cx| cx.request_dismiss());
+        let cancel = Button::new(geo.cancel, "Cancel").on_click(|_, cx| cx.request_cancel());
 
         // Add order == Tab order: name field, list, filter, OK, Cancel. Must
         // match the IDX_LIST constant above.
@@ -726,7 +702,7 @@ impl FileDialogBody {
             });
         }
         (self.on_accept)(ctx, &candidate);
-        ctx.request_dismiss();
+        ctx.request_accept();
     }
 
     /// Drain the post-dispatch signals and list activations. Returns once any
@@ -899,6 +875,10 @@ impl Widget for FileDialogBody {
 
     fn captures_pointer(&self) -> bool {
         self.container.captures_pointer()
+    }
+
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.container.takes_key(key, modifiers)
     }
 
     fn popup_request(&self) -> Option<PopupRequest> {
@@ -1506,7 +1486,7 @@ mod tests {
         let open_dlg = FileDialog::new()
             .with_directory(&dir)
             .with_title("Insert Image");
-        crate::dialogs::show_open(open_dlg, |_, _| {});
+        crate::dialogs::show_open(open_dlg);
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Insert Image");
         backend.dispatch(&mut root, &key(NamedKey::Escape, true));
@@ -1514,7 +1494,7 @@ mod tests {
         let save_dlg = FileDialog::new()
             .with_directory(&dir)
             .with_title("Export PowerPoint");
-        crate::dialogs::show_save(save_dlg, "deck.pptx", |_, _| {});
+        crate::dialogs::show_save(save_dlg, "deck.pptx");
         backend.render(&mut root);
         assert_eq!(backend.dialogs()[0].title, "Export PowerPoint");
 
@@ -1541,7 +1521,8 @@ mod tests {
             .with_directory(&base)
             .with_remembered_directory(&remember_key);
         let slot = chosen.clone();
-        crate::dialogs::show_open(dlg, move |_, p| *slot.borrow_mut() = Some(p.to_path_buf()));
+        crate::dialogs::show_open(dlg)
+            .on_accept(move |_, p: std::path::PathBuf| *slot.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
 
         // Accepting an absolute path inside `sub` records `sub` under `remember_key`.
@@ -1556,9 +1537,8 @@ mod tests {
             .with_directory(&base)
             .with_remembered_directory(&remember_key);
         let slot2 = chosen2.clone();
-        crate::dialogs::show_open(dlg2, move |_, p| {
-            *slot2.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(dlg2)
+            .on_accept(move |_, p: std::path::PathBuf| *slot2.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, "note.txt");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
@@ -1569,37 +1549,25 @@ mod tests {
             "second dialog resolved relative name inside the remembered directory"
         );
 
-        // Calling `with_directory` *after* `with_remembered_directory` overrides
-        // the starting directory for that invocation without losing the key.
+        // `with_directory` is the fallback for a remembered directory, in
+        // whichever order the two are called: the remembered one comes first.
         let other = base.join("other");
         std::fs::create_dir_all(&other).unwrap();
-        let other_file = other.join("override.txt");
-        std::fs::write(&other_file, b"override").unwrap();
-
-        let chosen3: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
-        let preset = FileDialog::new()
-            .with_directory(&base)
+        let after = FileDialog::new()
+            .with_remembered_directory(&remember_key)
+            .with_directory(&other);
+        assert_eq!(after.start_directory(), sub, "remembered, then fallback");
+        let before = FileDialog::new()
+            .with_directory(&other)
             .with_remembered_directory(&remember_key);
-        let dlg3 = preset.clone().with_directory(&other);
+        assert_eq!(before.start_directory(), sub, "the order doesn't matter");
+        let fresh = FileDialog::new()
+            .with_directory(&other)
+            .with_remembered_directory(format!("{remember_key}-unused"));
         assert_eq!(
-            preset.start_directory(),
-            sub,
-            "preset stays at remembered dir"
-        );
-        assert_eq!(dlg3.start_directory(), other, "override wins for this call");
-        let slot3 = chosen3.clone();
-        crate::dialogs::show_open(dlg3, move |_, p| {
-            *slot3.borrow_mut() = Some(p.to_path_buf())
-        });
-        backend.render(&mut root);
-        type_text(&backend, &mut root, "override.txt");
-        backend.dispatch(&mut root, &key(NamedKey::Enter, true));
-        backend.dispatch(&mut root, &key(NamedKey::Enter, false));
-        assert_eq!(chosen3.borrow().as_deref(), Some(other_file.as_path()));
-        assert_eq!(
-            preset.start_directory(),
+            fresh.start_directory(),
             other,
-            "accepting in the overridden dir updates the remembered key"
+            "nothing remembered: the fallback"
         );
 
         let _ = std::fs::remove_dir_all(&base);
@@ -1619,9 +1587,8 @@ mod tests {
 
         let chosen1: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot1 = chosen1.clone();
-        crate::dialogs::show_open(preset.clone(), move |_, p| {
-            *slot1.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(preset.clone())
+            .on_accept(move |_, p: std::path::PathBuf| *slot1.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, &target.to_string_lossy());
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
@@ -1631,9 +1598,8 @@ mod tests {
 
         let chosen2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot2 = chosen2.clone();
-        crate::dialogs::show_open(preset.clone(), move |_, p| {
-            *slot2.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(preset.clone())
+            .on_accept(move |_, p: std::path::PathBuf| *slot2.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, "note.txt");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
@@ -1680,9 +1646,8 @@ mod tests {
         // Save without extension → gets ".deck".
         let saved1: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot1 = saved1.clone();
-        crate::dialogs::show_save(preset.clone(), "slides", move |_, p| {
-            *slot1.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_save(preset.clone(), "slides")
+            .on_accept(move |_, p: std::path::PathBuf| *slot1.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
         backend.dispatch(&mut root, &key(NamedKey::Enter, false));
@@ -1694,9 +1659,8 @@ mod tests {
         // Save with explicit extension → preserved.
         let saved2: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot2 = saved2.clone();
-        crate::dialogs::show_save(preset.clone(), "export.pptx", move |_, p| {
-            *slot2.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_save(preset.clone(), "export.pptx")
+            .on_accept(move |_, p: std::path::PathBuf| *slot2.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));
         backend.dispatch(&mut root, &key(NamedKey::Enter, false));
@@ -1710,9 +1674,8 @@ mod tests {
         std::fs::write(&bare, b"hi").unwrap();
         let opened: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
         let slot3 = opened.clone();
-        crate::dialogs::show_open(preset, move |_, p| {
-            *slot3.borrow_mut() = Some(p.to_path_buf())
-        });
+        crate::dialogs::show_open(preset)
+            .on_accept(move |_, p: std::path::PathBuf| *slot3.borrow_mut() = Some(p.to_path_buf()));
         backend.render(&mut root);
         type_text(&backend, &mut root, "README");
         backend.dispatch(&mut root, &key(NamedKey::Enter, true));

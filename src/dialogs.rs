@@ -39,8 +39,8 @@
 //! handlers and size on, chained to the call, and what tells later whether it
 //! is still open, or closes it.
 //!
-//! These are dialogs of the UI thread: what is asked for on another thread
-//! goes to that thread's dialogs, which no app shows.
+//! These are dialogs of the UI thread: asking for one on another thread while
+//! the app runs is a mistake that debug builds panic on.
 //!
 //! [`Event::Tick`]: crate::Event::Tick
 
@@ -48,7 +48,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fmt;
 use std::ops::Deref;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::event::{CloseOutcome, EventCtx};
@@ -56,8 +56,8 @@ use crate::geometry::Size;
 use crate::widget::Widget;
 use crate::widget_ext::WidgetExt;
 use crate::widgets::{
-    Column, DialogFrame, DialogIcon, FileDialog, FocusLabel, MessageRequest, ModalRequest,
-    TextInput,
+    Column, DialogFrame, DialogFrameBuilder, DialogIcon, FileDialog, FocusLabel, MessageRequest,
+    ModalRequest, TextInput,
 };
 
 thread_local! {
@@ -76,6 +76,18 @@ thread_local! {
     static OPEN_COUNT: Cell<usize> = const { Cell::new(0) };
     /// Title of the topmost open dialog in the active stack.
     static TOP_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Whether an [`App`](crate::App) runs on this thread.
+    static UI_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether an [`App`](crate::App) runs on any thread: asking for a dialog on
+/// another thread than its own is then a mistake.
+static APP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Note that the app runs on this thread, the one its dialogs are for.
+pub(crate) fn mark_ui_thread() {
+    UI_THREAD.set(true);
+    APP_RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A message box or dialog asked for with one of the `show_*` functions here
@@ -90,7 +102,7 @@ thread_local! {
 /// # use saudade::*;
 /// let quit = Button::fit("Quit").on_click(|_, cx| {
 ///     cx.show_confirm("Quit", "Quit without saving?", "Quit", |cx| cx.close())
-///         .with_button("Save and Quit", |cx| { /* save */ cx.close() })
+///         .with_cancel_label("Keep Editing")
 ///         .on_cancel(|_| { /* stay */ });
 /// });
 /// ```
@@ -106,6 +118,11 @@ struct HandleState {
     request: RefCell<Option<Request>>,
     /// [`DialogHandle::close`] was called on it while it was open.
     close_requested: Cell<bool>,
+    /// How it closed, noted by its window as it closes — `None` until then,
+    /// and for one closed from outside, without its handlers.
+    outcome: Rc<Cell<Option<CloseOutcome>>>,
+    /// The tasks awaiting it, woken as it closes.
+    waiting: RefCell<Vec<std::task::Waker>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -158,7 +175,6 @@ pub(crate) struct PromptRequest {
     size: Option<Size>,
     on_cancel: Option<DismissHandler>,
     on_close: Option<CloseHandler>,
-    on_dismiss: Option<DismissHandler>,
 }
 
 impl PromptRequest {
@@ -178,25 +194,24 @@ impl PromptRequest {
         let mut validate = self.validate;
         let mut accept_value = self.accept_value;
         let input_read = input.clone();
-        let frame = DialogFrame::builder(body)
-            .with_ok_label(self.ok_label)
-            .with_cancel_label(self.cancel_label)
-            .on_submit(move |_| {
-                let mut text = input_read.with(TextInput::text);
-                if trim {
-                    text = text.trim().to_string();
-                }
-                if let Some(msg) = &empty_error
-                    && text.is_empty()
-                {
-                    return Err(msg.clone());
-                }
-                if let Some(check) = validate.as_mut() {
-                    check(&text)?;
-                }
-                accept_value(text)
-            })
-            .build();
+        let frame = DialogFrame::submit(body, move |_| {
+            let mut text = input_read.with(TextInput::text);
+            if trim {
+                text = text.trim().to_string();
+            }
+            if let Some(msg) = &empty_error
+                && text.is_empty()
+            {
+                return Err(msg.clone());
+            }
+            if let Some(check) = validate.as_mut() {
+                check(&text)?;
+            }
+            accept_value(text)
+        })
+        .with_ok_label(self.ok_label)
+        .with_cancel_label(self.cancel_label)
+        .build();
 
         ModalRequest {
             title: self.title,
@@ -205,7 +220,6 @@ impl PromptRequest {
             on_accept: self.on_accept,
             on_cancel: self.on_cancel,
             on_close: self.on_close,
-            on_dismiss: self.on_dismiss,
         }
     }
 }
@@ -221,6 +235,14 @@ pub(crate) enum Request {
 }
 
 impl Request {
+    fn set_on_accept(&mut self, handler: Box<dyn FnMut(&mut EventCtx)>) {
+        match self {
+            Request::Message(m) => m.set_on_accept(handler),
+            Request::Modal(m) => m.on_accept = Some(handler),
+            Request::Prompt(p) => p.on_accept = Some(handler),
+        }
+    }
+
     pub(crate) fn is_message(&self) -> bool {
         matches!(self, Request::Message(_))
     }
@@ -236,10 +258,18 @@ impl Request {
 
 impl DialogHandle {
     fn queue(request: Request) -> Self {
+        debug_assert!(
+            UI_THREAD.get() || !APP_RUNNING.load(std::sync::atomic::Ordering::Relaxed),
+            "a dialog was asked for on another thread than the app's: no window \
+             would ever show it. Hand the work's result to the UI thread (see \
+             `Waker`), and open the dialog there."
+        );
         let handle = DialogHandle(Rc::new(HandleState {
             phase: Cell::new(Phase::Waiting),
             request: RefCell::new(Some(request)),
             close_requested: Cell::new(false),
+            outcome: Rc::new(Cell::new(None)),
+            waiting: RefCell::new(Vec::new()),
         }));
         let openers = OPENER.with_borrow(Vec::clone);
         QUEUE.with_borrow_mut(|queue| {
@@ -280,22 +310,35 @@ impl DialogHandle {
         })
     }
 
-    /// Run `handler` when the dialog closes, however it closes: a button of a
-    /// box, its content's [`request_dismiss`](EventCtx::request_dismiss),
-    /// Escape, the window's close button — after
-    /// [`on_cancel`](Self::on_cancel), when it was cancelled. Not when it is
-    /// [closed](Self::close) from outside.
-    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        self.configure(|request| match request {
-            Request::Message(m) => m.set_on_dismiss(Box::new(handler)),
-            Request::Modal(m) => m.on_dismiss = Some(Box::new(handler)),
-            Request::Prompt(p) => p.on_dismiss = Some(Box::new(handler)),
+    /// Show `details` under a message box's message: any widget — a
+    /// [`Form`](crate::Form) of labels and values, a list, a link — laid out
+    /// across the room right of the icon, the box growing to fit it. Its
+    /// controls take the focus with Tab, as the buttons do. For the boxes of
+    /// [`show_info`] and its siblings; [`ChoiceHandle::with_details`] for those
+    /// of [`show_choice`] and [`show_confirm`].
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let about = Button::fit("&Contact…").on_click(|_, cx| {
+    ///     let card = Form::new()
+    ///         .row_natural("Phone:", Label::fit("+49 30 1234567"))
+    ///         .row_natural("E-mail:", Label::fit("ada@example.com"));
+    ///     cx.show_info("Address", "Ada Lovelace").with_details(card);
+    /// });
+    /// # let _ = about;
+    /// ```
+    pub fn with_details(self, details: impl Widget + 'static) -> Self {
+        self.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_details(Box::new(details));
+            }
         })
     }
 
-    /// Run `handler` when the dialog closes, telling it whether it was
-    /// `Accepted`, `Cancelled`, or `Dismissed`, before
-    /// [`on_dismiss`](Self::on_dismiss).
+    /// Run `handler` when the dialog closes, however it closes — telling it
+    /// whether it was `Accepted`, `Cancelled`, or `Dismissed` (a message box's
+    /// OK, a [`DialogFrame::close`]'s Close) — after `on_accept` or
+    /// `on_cancel`. Not when it is [closed](Self::close) from outside.
     pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
         self.configure(|request| match request {
             Request::Message(m) => m.set_on_close(Box::new(handler)),
@@ -330,10 +373,7 @@ impl DialogHandle {
     /// does.
     pub fn close(&self) {
         match self.0.phase.get() {
-            Phase::Waiting => {
-                self.0.request.borrow_mut().take();
-                self.0.phase.set(Phase::Closed);
-            }
+            Phase::Waiting => self.set_closed(),
             Phase::Open => {
                 self.0.close_requested.set(true);
                 CLOSING.set(true);
@@ -359,8 +399,16 @@ impl DialogHandle {
         self.0.phase.set(Phase::Open);
     }
 
+    /// Where the dialog's window notes how it closed.
+    pub(crate) fn outcome_slot(&self) -> Rc<Cell<Option<CloseOutcome>>> {
+        self.0.outcome.clone()
+    }
+
     pub(crate) fn set_closed(&self) {
         self.0.phase.set(Phase::Closed);
+        for waker in self.0.waiting.take() {
+            waker.wake();
+        }
         self.0.request.borrow_mut().take();
     }
 
@@ -370,6 +418,50 @@ impl DialogHandle {
 }
 
 /// Two handles are equal when they are handles of the same dialog.
+/// Await a dialog: how it closed — see [`crate::tasks`]. One closed from
+/// outside, with [`DialogHandle::close`], counts as dismissed.
+impl std::future::IntoFuture for DialogHandle {
+    type Output = CloseOutcome;
+    type IntoFuture = DialogFuture<CloseOutcome>;
+
+    fn into_future(self) -> DialogFuture<CloseOutcome> {
+        DialogFuture {
+            handle: self,
+            take: Box::new(|outcome| outcome.unwrap_or(CloseOutcome::Dismissed)),
+        }
+    }
+}
+
+/// What awaiting a dialog handle is: it resolves as the dialog closes. See
+/// [`crate::tasks`].
+#[must_use = "a future does nothing unless awaited"]
+pub struct DialogFuture<O> {
+    handle: DialogHandle,
+    /// What it resolves to, made of how the dialog closed.
+    take: Box<dyn FnMut(Option<CloseOutcome>) -> O>,
+}
+
+impl<O> std::future::Future for DialogFuture<O> {
+    type Output = O;
+
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<O> {
+        let this = self.get_mut();
+        let state = &this.handle.0;
+        if state.phase.get() == Phase::Closed {
+            std::task::Poll::Ready((this.take)(state.outcome.get()))
+        } else {
+            state.waiting.borrow_mut().push(cx.waker().clone());
+            std::task::Poll::Pending
+        }
+    }
+}
+
+impl<O> fmt::Debug for DialogFuture<O> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("DialogFuture").field(&self.handle).finish()
+    }
+}
+
 impl PartialEq for DialogHandle {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -386,241 +478,234 @@ impl fmt::Debug for DialogHandle {
     }
 }
 
-/// Handle returned by [`show_confirm`] and [`EventCtx::show_confirm`].
-///
-/// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
-/// [`close`](DialogHandle::close), and adds [`with_button`](Self::with_button)
-/// so extra actions can only be attached to confirmation boxes.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct ConfirmHandle(DialogHandle);
+/// A [`DialogHandle`] for a dialog that produces a `T` when it is accepted:
+/// the type, and what every one of them has.
+macro_rules! typed_handle {
+    ($(#[$meta:meta])* $name:ident<$t:ident $(= $default:ty)?>) => {
+        $(#[$meta])*
+        pub struct $name<$t $(= $default)?> {
+            handle: DialogHandle,
+            result: Rc<RefCell<Option<$t>>>,
+        }
 
-impl ConfirmHandle {
-    /// See [`DialogHandle::with_size`].
-    pub fn with_size(self, width: i32, height: i32) -> Self {
-        Self(self.0.with_size(width, height))
-    }
-
-    /// See [`DialogHandle::on_dismiss`].
-    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self(self.0.on_dismiss(handler))
-    }
-
-    /// See [`DialogHandle::on_cancel`].
-    pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self(self.0.on_cancel(handler))
-    }
-
-    /// See [`DialogHandle::on_close`].
-    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
-        Self(self.0.on_close(handler))
-    }
-
-    /// Another button for the confirmation box, `label`ed and running `handler`
-    /// before the box closes, placed after the ones before it and before
-    /// Cancel: "Save", "Don't Save", "Cancel".
-    pub fn with_button(
-        self,
-        label: impl Into<String>,
-        handler: impl FnMut(&mut EventCtx) + 'static,
-    ) -> Self {
-        let label = label.into();
-        Self(self.0.configure(|request| {
-            if let Request::Message(m) = request {
-                m.add_button(label, Box::new(handler));
+        impl<$t> Clone for $name<$t> {
+            fn clone(&self) -> Self {
+                Self {
+                    handle: self.handle.clone(),
+                    result: self.result.clone(),
+                }
             }
-        }))
+        }
+
+        impl<$t> PartialEq for $name<$t> {
+            fn eq(&self, other: &Self) -> bool {
+                self.handle == other.handle
+            }
+        }
+
+        impl<$t> Eq for $name<$t> {}
+
+        impl<$t> fmt::Debug for $name<$t> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_tuple(stringify!($name)).field(&self.handle).finish()
+            }
+        }
+
+        impl<$t> Deref for $name<$t> {
+            type Target = DialogHandle;
+
+            fn deref(&self) -> &DialogHandle {
+                &self.handle
+            }
+        }
+
+        impl<$t> From<$name<$t>> for DialogHandle {
+            fn from(handle: $name<$t>) -> Self {
+                handle.handle
+            }
+        }
+
+        /// Await the dialog: `Some` of what it produced when it was
+        /// accepted, `None` when it closed otherwise. See [`crate::tasks`].
+        /// An [`on_accept`](Self::on_accept) handler takes the value first.
+        impl<$t: 'static> std::future::IntoFuture for $name<$t> {
+            type Output = Option<$t>;
+            type IntoFuture = DialogFuture<Option<$t>>;
+
+            fn into_future(self) -> DialogFuture<Option<$t>> {
+                let result = self.result;
+                DialogFuture {
+                    handle: self.handle,
+                    take: Box::new(move |outcome| match outcome {
+                        Some(CloseOutcome::Accepted) => result.borrow_mut().take(),
+                        _ => None,
+                    }),
+                }
+            }
+        }
+
+        impl<$t: 'static> $name<$t> {
+            fn configure(self, f: impl FnOnce(&mut Request)) -> Self {
+                Self {
+                    handle: self.handle.configure(f),
+                    result: self.result,
+                }
+            }
+
+            /// Run `handler` with what the dialog produced when it is
+            /// accepted, before [`on_close`](Self::on_close).
+            pub fn on_accept(self, mut handler: impl FnMut(&mut EventCtx, $t) + 'static) -> Self {
+                let result = self.result.clone();
+                self.configure(move |request| {
+                    request.set_on_accept(Box::new(move |ctx| {
+                        if let Some(value) = result.borrow_mut().take() {
+                            handler(ctx, value);
+                        }
+                    }))
+                })
+            }
+
+            /// See [`DialogHandle::on_cancel`].
+            pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
+                Self {
+                    handle: self.handle.on_cancel(handler),
+                    result: self.result,
+                }
+            }
+
+            /// See [`DialogHandle::on_close`].
+            pub fn on_close(
+                self,
+                handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static,
+            ) -> Self {
+                Self {
+                    handle: self.handle.on_close(handler),
+                    result: self.result,
+                }
+            }
+
+            /// See [`DialogHandle::with_size`].
+            pub fn with_size(self, width: i32, height: i32) -> Self {
+                Self {
+                    handle: self.handle.with_size(width, height),
+                    result: self.result,
+                }
+            }
+        }
+    };
+}
+
+typed_handle! {
+    /// A box asking the user to choose, from [`show_choice`] and
+    /// [`EventCtx::show_choice`]: a button for each choice, then Cancel.
+    /// [`on_accept`](Self::on_accept) hears which was chosen.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Copy)]
+    /// enum Choice { Save, Discard }
+    ///
+    /// let quit = Button::fit("&Quit").on_click(|_, cx| {
+    ///     cx.show_choice("Quit", "Save the changes before quitting?")
+    ///         .with_choice(Choice::Save, "&Save")
+    ///         .with_choice(Choice::Discard, "Do&n't Save")
+    ///         .with_default_button(0)
+    ///         .on_accept(|cx, choice| match choice {
+    ///             Choice::Save => { /* save, then */ cx.close() }
+    ///             Choice::Discard => cx.close(),
+    ///         });
+    /// });
+    /// ```
+    ChoiceHandle<C>
+}
+
+/// A confirmation box, from [`show_confirm`] and [`EventCtx::show_confirm`]:
+/// a box with one choice, and Cancel.
+pub type ConfirmHandle = ChoiceHandle<()>;
+
+typed_handle! {
+    /// A dialog of the app's own, from [`show_modal`] and [`show_dialog`] and
+    /// their [`EventCtx`] twins: [`on_accept`](Self::on_accept) hears what a
+    /// [`DialogFrame<T>`] produced as it was accepted.
+    ModalHandle<T = ()>
+}
+
+typed_handle! {
+    /// A text prompt, from [`show_prompt`] and [`show_prompt_parsed`] and their
+    /// [`EventCtx`] twins: how to check the text, and what to do with it.
+    PromptHandle<T = String>
+}
+
+impl<C: 'static> ChoiceHandle<C> {
+    /// A button for `choice`, labeled `label` (`&` marks its mnemonic), after
+    /// the ones before it and before Cancel.
+    pub fn with_choice(self, choice: C, label: impl Into<String>) -> Self {
+        let label = label.into();
+        let result = self.result.clone();
+        let mut choice = Some(choice);
+        self.configure(move |request| {
+            if let Request::Message(m) = request {
+                m.add_button(
+                    label,
+                    Box::new(move |_| {
+                        if let Some(choice) = choice.take() {
+                            *result.borrow_mut() = Some(choice);
+                        }
+                    }),
+                );
+            }
+        })
     }
 
-    /// Change the label of the trailing cancel button (default `"Cancel"`),
-    /// e.g. `"No"` or `"Keep Editing"`.
+    /// The label of the last button, which cancels (`"Cancel"`): `"No"`, or
+    /// `"Keep Editing"`.
     pub fn with_cancel_label(self, label: impl Into<String>) -> Self {
         let label = label.into();
-        Self(self.0.configure(|request| {
+        self.configure(|request| {
             if let Request::Message(m) = request {
                 m.set_cancel_label(Some(label));
             }
-        }))
+        })
     }
 
-    /// Omit the trailing cancel button. Escape and the window's close button
-    /// still cancel the box.
+    /// No Cancel button. Escape and the window's close button still cancel.
     pub fn without_cancel(self) -> Self {
-        Self(self.0.configure(|request| {
+        self.configure(|request| {
             if let Request::Message(m) = request {
                 m.set_cancel_label(None);
             }
-        }))
+        })
     }
 
-    /// Override the icon shown beside the confirmation message (defaults to
-    /// [`DialogIcon::Warning`]). Use [`DialogIcon::Info`] or
-    /// [`DialogIcon::None`] for non-destructive action boxes.
+    /// Show `details` under the message — see
+    /// [`DialogHandle::with_details`].
+    pub fn with_details(self, details: impl Widget + 'static) -> Self {
+        self.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_details(Box::new(details));
+            }
+        })
+    }
+
+    /// The icon beside the message: [`DialogIcon::Warning`] unless this
+    /// changes it.
     pub fn with_icon(self, icon: DialogIcon) -> Self {
-        Self(self.0.configure(|request| {
+        self.configure(|request| {
             if let Request::Message(m) = request {
                 m.set_icon(icon);
             }
-        }))
+        })
     }
 
-    /// Choose which button (0-indexed, left to right) is the default and
-    /// starts focused. Defaults to the trailing cancel button.
+    /// Which button, counting from 0 at the left, is the default — focused,
+    /// and pressed by Enter. Cancel, unless this says otherwise, so a stray
+    /// Enter does nothing.
     pub fn with_default_button(self, index: usize) -> Self {
-        Self(self.0.configure(|request| {
+        self.configure(|request| {
             if let Request::Message(m) = request {
                 m.set_default_button(index);
             }
-        }))
-    }
-}
-
-impl Deref for ConfirmHandle {
-    type Target = DialogHandle;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl From<ConfirmHandle> for DialogHandle {
-    fn from(handle: ConfirmHandle) -> Self {
-        handle.0
-    }
-}
-
-/// Handle returned by [`show_modal`], [`show_dialog`], [`EventCtx::show_modal`],
-/// and [`EventCtx::show_dialog`].
-///
-/// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
-/// [`close`](DialogHandle::close), and adds [`on_accept`](Self::on_accept) so
-/// accept handlers (with their typed result `T`, defaulting to `()`) are only
-/// offered on modal dialogs.
-pub struct ModalHandle<T = ()> {
-    handle: DialogHandle,
-    result: Rc<RefCell<Option<T>>>,
-}
-
-impl<T> Clone for ModalHandle<T> {
-    fn clone(&self) -> Self {
-        Self {
-            handle: self.handle.clone(),
-            result: self.result.clone(),
-        }
-    }
-}
-
-impl<T> PartialEq for ModalHandle<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.handle == other.handle
-    }
-}
-
-impl<T> Eq for ModalHandle<T> {}
-
-impl<T> fmt::Debug for ModalHandle<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ModalHandle").field(&self.handle).finish()
-    }
-}
-
-impl<T: 'static> ModalHandle<T> {
-    /// See [`DialogHandle::with_size`].
-    pub fn with_size(self, width: i32, height: i32) -> Self {
-        Self {
-            handle: self.handle.with_size(width, height),
-            result: self.result,
-        }
-    }
-
-    /// Run `handler` with the accepted value `T` when the modal is accepted via
-    /// [`EventCtx::request_accept`], before [`on_dismiss`](Self::on_dismiss).
-    pub fn on_accept(self, mut handler: impl FnMut(&mut EventCtx, T) + 'static) -> Self {
-        let result = self.result.clone();
-        let handle = self.handle.configure(|request| {
-            if let Request::Modal(m) = request {
-                m.on_accept = Some(Box::new(move |ctx| {
-                    if let Some(value) = result.borrow_mut().take() {
-                        handler(ctx, value);
-                    }
-                }));
-            }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::on_cancel`].
-    pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self {
-            handle: self.handle.on_cancel(handler),
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::on_close`].
-    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
-        Self {
-            handle: self.handle.on_close(handler),
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::on_dismiss`].
-    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self {
-            handle: self.handle.on_dismiss(handler),
-            result: self.result,
-        }
-    }
-}
-
-impl<T> Deref for ModalHandle<T> {
-    type Target = DialogHandle;
-
-    fn deref(&self) -> &Self::Target {
-        &self.handle
-    }
-}
-
-impl<T> From<ModalHandle<T>> for DialogHandle {
-    fn from(handle: ModalHandle<T>) -> Self {
-        handle.handle
-    }
-}
-
-/// Handle returned by [`show_prompt`], [`show_prompt_parsed`],
-/// [`EventCtx::show_prompt`], and [`EventCtx::show_prompt_parsed`].
-///
-/// Derefs to [`DialogHandle`] for [`is_open`](DialogHandle::is_open) and
-/// [`close`](DialogHandle::close), and adds inline validation, trimming,
-/// typed acceptance, and button-label options for single-line text prompts.
-pub struct PromptHandle<T = String> {
-    handle: DialogHandle,
-    result: Rc<RefCell<Option<T>>>,
-}
-
-impl<T> Clone for PromptHandle<T> {
-    fn clone(&self) -> Self {
-        Self {
-            handle: self.handle.clone(),
-            result: self.result.clone(),
-        }
-    }
-}
-
-impl<T> PartialEq for PromptHandle<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.handle == other.handle
-    }
-}
-
-impl<T> Eq for PromptHandle<T> {}
-
-impl<T> fmt::Debug for PromptHandle<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("PromptHandle").field(&self.handle).finish()
+        })
     }
 }
 
@@ -628,138 +713,53 @@ impl<T: 'static> PromptHandle<T> {
     /// Trim leading and trailing whitespace from the entered text before
     /// validation, parsing, and delivery.
     pub fn trimmed(self) -> Self {
-        let handle = self.handle.configure(|request| {
+        self.configure(|request| {
             if let Request::Prompt(p) = request {
                 p.trim = true;
             }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
+        })
     }
 
     /// Trim the entered text and reject empty input with `message` shown inline.
     pub fn non_empty(self, message: impl Into<String>) -> Self {
         let message = message.into();
-        let handle = self.handle.configure(|request| {
+        self.configure(|request| {
             if let Request::Prompt(p) = request {
                 p.trim = true;
                 p.empty_error = Some(message);
             }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
+        })
     }
 
     /// Validate the entered text when OK is pressed. Returning `Err(msg)` shows
     /// `msg` inline and keeps the prompt open; returning `Ok(())` proceeds to
     /// parsing / acceptance.
     pub fn validate(self, validator: impl FnMut(&str) -> Result<(), String> + 'static) -> Self {
-        let handle = self.handle.configure(|request| {
+        self.configure(|request| {
             if let Request::Prompt(p) = request {
                 p.validate = Some(Box::new(validator));
             }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
-    }
-
-    /// Run `handler` with the accepted value `T` when OK succeeds — used with
-    /// [`show_prompt_parsed`] (or to replace `show_prompt`'s accept handler).
-    pub fn on_accept(self, mut handler: impl FnMut(&mut EventCtx, T) + 'static) -> Self {
-        let result = self.result.clone();
-        let handle = self.handle.configure(|request| {
-            if let Request::Prompt(p) = request {
-                p.on_accept = Some(Box::new(move |ctx| {
-                    if let Some(value) = result.borrow_mut().take() {
-                        handler(ctx, value);
-                    }
-                }));
-            }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
+        })
     }
 
     /// Set the primary button's label (default `"OK"`), e.g. `"Rename"`.
     pub fn with_ok_label(self, label: impl Into<String>) -> Self {
         let label = label.into();
-        let handle = self.handle.configure(|request| {
+        self.configure(|request| {
             if let Request::Prompt(p) = request {
                 p.ok_label = label;
             }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
+        })
     }
 
     /// Set the cancel button's label (default `"Cancel"`).
     pub fn with_cancel_label(self, label: impl Into<String>) -> Self {
         let label = label.into();
-        let handle = self.handle.configure(|request| {
+        self.configure(|request| {
             if let Request::Prompt(p) = request {
                 p.cancel_label = label;
             }
-        });
-        Self {
-            handle,
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::with_size`].
-    pub fn with_size(self, width: i32, height: i32) -> Self {
-        Self {
-            handle: self.handle.with_size(width, height),
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::on_cancel`].
-    pub fn on_cancel(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self {
-            handle: self.handle.on_cancel(handler),
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::on_close`].
-    pub fn on_close(self, handler: impl FnMut(&mut EventCtx, CloseOutcome) + 'static) -> Self {
-        Self {
-            handle: self.handle.on_close(handler),
-            result: self.result,
-        }
-    }
-
-    /// See [`DialogHandle::on_dismiss`].
-    pub fn on_dismiss(self, handler: impl FnMut(&mut EventCtx) + 'static) -> Self {
-        Self {
-            handle: self.handle.on_dismiss(handler),
-            result: self.result,
-        }
-    }
-}
-
-impl<T> Deref for PromptHandle<T> {
-    type Target = DialogHandle;
-
-    fn deref(&self) -> &Self::Target {
-        &self.handle
-    }
-}
-
-impl<T> From<PromptHandle<T>> for DialogHandle {
-    fn from(handle: PromptHandle<T>) -> Self {
-        handle.handle
+        })
     }
 }
 
@@ -768,19 +768,6 @@ impl<T> From<PromptHandle<T>> for DialogHandle {
 pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
     let queued = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
     (queued, CLOSING.replace(false))
-}
-
-/// Drop any dialogs queued on this thread and clear pending close flags so
-/// leftover state from an earlier test cannot leak into a new
-/// [`MockBackend`](crate::mock::MockBackend).
-pub(crate) fn clear_queued() {
-    let queued: Vec<Queued> = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
-    for q in queued {
-        q.handle.set_closed();
-    }
-    CLOSING.set(false);
-    OPEN_COUNT.set(0);
-    TOP_TITLE.set(None);
 }
 
 /// Update the mirrored state of the active dialog stack so [`any_open`] and
@@ -847,10 +834,22 @@ pub fn show_confirm(
     title: impl Into<String>,
     message: impl Into<String>,
     affirm: impl Into<String>,
-    on_confirm: impl FnMut(&mut EventCtx) + 'static,
+    mut on_confirm: impl FnMut(&mut EventCtx) + 'static,
 ) -> ConfirmHandle {
-    let request = MessageRequest::confirm(title, message, affirm, on_confirm);
-    ConfirmHandle(DialogHandle::queue(Request::Message(request)))
+    show_choice(title, message)
+        .with_choice((), affirm)
+        .on_accept(move |ctx, ()| on_confirm(ctx))
+}
+
+/// Ask the user to choose. See [`EventCtx::show_choice`].
+pub fn show_choice<C: 'static>(
+    title: impl Into<String>,
+    message: impl Into<String>,
+) -> ChoiceHandle<C> {
+    ChoiceHandle {
+        handle: DialogHandle::queue(Request::Message(MessageRequest::choice(title, message))),
+        result: Rc::new(RefCell::new(None)),
+    }
 }
 
 /// Open a dialog of the app's own: `content` in a window titled `title`. See
@@ -863,16 +862,35 @@ pub fn show_modal(title: impl Into<String>, content: impl Widget + 'static) -> M
     }
 }
 
-/// A modal body that produces a typed value `T` when accepted — implemented by
-/// [`DialogFrame<T>`], [`Shared<DialogFrame<T>>`](crate::Shared),
-/// [`Driven`](crate::Driven) wrapping one, and [`DrivenDialog`](crate::DrivenDialog).
-pub trait DialogContent<T>: Widget + Sized + 'static {
+/// What [`show_dialog`] opens: a dialog body that produces a `T` when it is
+/// accepted — a [`DialogFrame<T>`], the [`DialogFrameBuilder<T>`] that makes
+/// one, a [`Shared`](crate::Shared) frame, or a frame wrapped by
+/// [`WidgetExt::watch`].
+pub trait DialogContent<T>: 'static {
+    /// Where the dialog puts what it produces as it is accepted.
     fn result_slot(&self) -> Rc<RefCell<Option<T>>>;
+
+    /// The widget the dialog shows.
+    fn into_widget(self) -> Box<dyn Widget>;
 }
 
 impl<T: 'static> DialogContent<T> for DialogFrame<T> {
     fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
         DialogFrame::result_slot(self)
+    }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self)
+    }
+}
+
+impl<T: 'static> DialogContent<T> for DialogFrameBuilder<T> {
+    fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
+        DialogFrameBuilder::result_slot(self)
+    }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self.build())
     }
 }
 
@@ -880,19 +898,21 @@ impl<T: 'static> DialogContent<T> for crate::Shared<DialogFrame<T>> {
     fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
         self.with(DialogFrame::result_slot)
     }
+
+    fn into_widget(self) -> Box<dyn Widget> {
+        Box::new(self)
+    }
 }
 
-/// Open a [`DialogFrame`] (or a [`Driven`](crate::Driven) /
-/// [`DrivenDialog`](crate::DrivenDialog) wrapping one) in a modal window titled
-/// `title`, returning a [`ModalHandle<T>`] whose
-/// [`on_accept`](ModalHandle::on_accept) receives the typed value `T`.
-/// See [`EventCtx::show_dialog`].
+/// Open a [`DialogFrame`] in a dialog window titled `title`, returning a
+/// [`ModalHandle<T>`] whose [`on_accept`](ModalHandle::on_accept) receives
+/// what the frame produces. See [`EventCtx::show_dialog`].
 pub fn show_dialog<T: 'static>(
     title: impl Into<String>,
     dialog: impl DialogContent<T>,
 ) -> ModalHandle<T> {
     let result = dialog.result_slot();
-    let request = ModalRequest::new(title.into(), Box::new(dialog));
+    let request = ModalRequest::new(title.into(), dialog.into_widget());
     ModalHandle {
         handle: DialogHandle::queue(Request::Modal(request)),
         result,
@@ -900,17 +920,17 @@ pub fn show_dialog<T: 'static>(
 }
 
 /// Open a single-line text prompt titled `title` with a mnemonic-capable
-/// `label` (e.g. `"&Name:"`) and pre-selected `initial` text; `on_ok` runs
-/// with the entered string when accepted. Chain [`PromptHandle::non_empty`],
-/// [`PromptHandle::trimmed`], or [`PromptHandle::validate`] for inline
-/// validation. See [`EventCtx::show_prompt`].
+/// `label` (e.g. `"&Name:"`) and pre-selected `initial` text;
+/// [`on_accept`](PromptHandle::on_accept) hears the text entered. Chain
+/// [`PromptHandle::non_empty`], [`PromptHandle::trimmed`], or
+/// [`PromptHandle::validate`] for inline validation. See
+/// [`EventCtx::show_prompt`].
 pub fn show_prompt(
     title: impl Into<String>,
     label: impl Into<String>,
     initial: impl Into<String>,
-    on_ok: impl FnMut(&mut EventCtx, String) + 'static,
 ) -> PromptHandle {
-    show_prompt_parsed(title, label, initial, |s| Ok(s.to_string())).on_accept(on_ok)
+    show_prompt_parsed(title, label, initial, |s| Ok(s.to_string()))
 }
 
 /// Open a single-line text prompt whose `parse` closure validates and converts
@@ -943,7 +963,6 @@ pub fn show_prompt_parsed<T: 'static>(
         size: None,
         on_cancel: None,
         on_close: None,
-        on_dismiss: None,
     };
     PromptHandle {
         handle: DialogHandle::queue(Request::Prompt(request)),
@@ -953,23 +972,38 @@ pub fn show_prompt_parsed<T: 'static>(
 
 /// Ask for a file to open, in a file dialog with `dialog`'s filters and
 /// starting directory. See [`EventCtx::show_open`].
-pub fn show_open(
-    dialog: FileDialog,
-    on_open: impl FnMut(&mut EventCtx, &Path) + 'static,
-) -> DialogHandle {
-    DialogHandle::queue(Request::Modal(dialog.open_request(Box::new(on_open))))
+pub fn show_open(dialog: FileDialog) -> ModalHandle<PathBuf> {
+    let (result, on_accept) = path_slot();
+    ModalHandle {
+        handle: DialogHandle::queue(Request::Modal(dialog.open_request(on_accept))),
+        result,
+    }
 }
 
 /// Ask where to save a file, in a file dialog with `dialog`'s filters and
 /// starting directory, `suggested_name` filled in. See
 /// [`EventCtx::show_save`].
-pub fn show_save(
-    dialog: FileDialog,
-    suggested_name: impl Into<String>,
-    on_save: impl FnMut(&mut EventCtx, &Path) + 'static,
-) -> DialogHandle {
-    let request = dialog.save_request(suggested_name.into(), Box::new(on_save));
-    DialogHandle::queue(Request::Modal(request))
+pub fn show_save(dialog: FileDialog, suggested_name: impl Into<String>) -> ModalHandle<PathBuf> {
+    let (result, on_accept) = path_slot();
+    let request = dialog.save_request(suggested_name.into(), on_accept);
+    ModalHandle {
+        handle: DialogHandle::queue(Request::Modal(request)),
+        result,
+    }
+}
+
+/// Where a file dialog puts the path the user accepts, and what puts it there.
+#[allow(clippy::type_complexity)]
+fn path_slot() -> (
+    Rc<RefCell<Option<PathBuf>>>,
+    Box<dyn FnMut(&mut EventCtx, &Path)>,
+) {
+    let result = Rc::new(RefCell::new(None));
+    let slot = result.clone();
+    let on_accept = Box::new(move |_: &mut EventCtx, path: &Path| {
+        *slot.borrow_mut() = Some(path.to_path_buf());
+    });
+    (result, on_accept)
 }
 
 #[cfg(test)]
@@ -1015,6 +1049,6 @@ mod tests {
         let _ = take_queued();
         let handle = show_info("Info", "Body");
         handle.close();
-        let _ = handle.on_dismiss(|_| {});
+        let _ = handle.on_close(|_, _| {});
     }
 }

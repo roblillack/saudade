@@ -120,7 +120,6 @@ impl MockBackend {
     /// `logical × scale` (rounded), exactly as the live runtime would
     /// receive from winit at the same DPI.
     pub fn new(width: i32, height: i32) -> Self {
-        crate::dialogs::clear_queued();
         let backend = Self {
             logical_size: Size::new(width.max(1), height.max(1)),
             scale: 1.0,
@@ -431,6 +430,37 @@ impl MockBackend {
         outcome
     }
 
+    /// Press and release `key` with `modifiers` held, as the live runtime
+    /// hands a key press to the tree: the [`KeyDown`](Event::KeyDown), then
+    /// the [`Char`](Event::Char) it types — a letter, a space, a tab, but
+    /// nothing while Ctrl, Alt or the logo key is held (see
+    /// [`Modifiers::suppresses_text`]) — and the [`KeyUp`](Event::KeyUp). A
+    /// widget that [swallows](EventCtx::swallow_key_until_release) the press,
+    /// as a mnemonic does, drops the rest, as there.
+    pub fn keystroke(&self, root: &mut dyn Widget, key: Key, modifiers: Modifiers) {
+        if self
+            .dispatch(root, &Event::KeyDown { key, modifiers })
+            .swallowed
+        {
+            return;
+        }
+        let text = match key {
+            Key::Char(ch) => Some(ch),
+            Key::Named(NamedKey::Space) => Some(' '),
+            Key::Named(NamedKey::Tab) => Some('\t'),
+            _ => None,
+        };
+        if let Some(ch) = text
+            && !modifiers.suppresses_text()
+            && self
+                .dispatch(root, &Event::Char { ch, modifiers })
+                .swallowed
+        {
+            return;
+        }
+        self.dispatch(root, &Event::KeyUp { key, modifiers });
+    }
+
     /// Panic if repainting `before` — `root` painted before `event` — where
     /// `damage` says doesn't give `root` as it paints now.
     fn check_damage(
@@ -527,6 +557,15 @@ impl MockBackend {
         ctx.dragging_out = self.dragging_out.get();
         root.event(event, &mut ctx);
         self.redraw.update(root, &mut ctx);
+        // The tasks the event woke, and what they changed, as the live
+        // runtime runs them before it waits again.
+        if crate::tasks::run_ready() {
+            root.event(&Event::Tick, &mut ctx);
+            self.redraw.update(root, &mut ctx);
+        }
+        if crate::tasks::take_close_request() {
+            ctx.close_requested = true;
+        }
         // A dialog asked for from an `on_update`, or by code that isn't a
         // handler: what the live runtime opens before it waits again.
         if self.dialogs.borrow_mut().update(Some(&mut ctx)) {
@@ -550,6 +589,7 @@ impl MockBackend {
             accepted_drop: ctx.accepted_drop,
             tick_at: ctx.tick_at,
             ime_area: self.ime_area(),
+            swallowed: ctx.swallow_key,
         }
     }
 
@@ -564,7 +604,9 @@ impl MockBackend {
         // The bare client-area pass stays plain, like the live popup/dialog
         // pass; the window background pattern is reserved for the framed,
         // regular-window path (see [`Self::render_framed`]).
-        self.render_backdrop(root, Backdrop::Plain, true)
+        let snapshot = self.render_backdrop(root, Backdrop::Plain, true);
+        crate::tasks::frame_painted();
+        snapshot
     }
 
     /// Shared body of [`Self::render`] and the content pass of
@@ -590,8 +632,9 @@ impl MockBackend {
         // Widgets not yet laid out fit what they show first, as in the live
         // runtime before its window opens.
         self.fit(root);
-        // What was asked for outside a dispatch — by a test, at startup — is
-        // open by the time the live runtime paints.
+        // What was asked for outside a dispatch — by a test, at startup, a
+        // task — is open by the time the live runtime paints.
+        crate::tasks::run_ready();
         self.dialogs.borrow_mut().update(None);
         root.layout(Rect::new(0, 0, logical_w, logical_h));
         // A whole frame shows everything as it is now: whatever the widgets'
@@ -1057,6 +1100,11 @@ pub struct DispatchOutcome {
     /// `None` when the live runtime would have it turned off: no widget that
     /// takes text has the focus. The same as [`MockBackend::ime_area`] then.
     pub ime_area: Option<Rect>,
+    /// A widget asked for the rest of the key press to be dropped, with
+    /// [`EventCtx::swallow_key_until_release`]: the text it would type and
+    /// its release. [`MockBackend::keystroke`] heeds it, as the live runtime
+    /// does.
+    pub swallowed: bool,
 }
 
 /// Result of [`MockBackend::render`]. Holds a physical-pixel ARGB32
@@ -1254,6 +1302,29 @@ mod tests {
         assert!(
             shaded & 0xFF < distinct.0 & 0xFF,
             "no shadow over the window behind"
+        );
+    }
+
+    /// A dialog opened with `show_dialog` draws its content in the window
+    /// `place_dialog` places, as the live runtime paints an opaque dialog
+    /// window: with the main pass alone.
+    #[test]
+    fn place_dialog_draws_the_content_of_a_shown_dialog() {
+        let backend = MockBackend::new(200, 150);
+        let mut root = crate::Container::new(200, 150);
+        backend.render(&mut root);
+        let red = Color::rgb(200, 0, 0);
+        crate::dialogs::show_dialog(
+            "T",
+            crate::DialogFrame::ok_cancel(crate::Container::new(60, 40).with_background(red)),
+        );
+        backend.render(&mut root);
+        assert_eq!(backend.dialogs().len(), 1);
+        let mut desktop = Desktop::new(400, 300, 1.0);
+        assert!(backend.place_dialog(&mut desktop, Point::new(10, 10), &mut root));
+        assert!(
+            count(desktop.snapshot(), red) >= 60 * 40,
+            "the dialog's content should be drawn"
         );
     }
 

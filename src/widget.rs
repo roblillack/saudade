@@ -189,6 +189,18 @@ pub trait Widget {
         false
     }
 
+    /// Enable or disable the widget: a disabled control greys out, takes no
+    /// input and no focus. The default passes it on to every child (see
+    /// [`for_each_child`](Self::for_each_child)), so a row, a column, a
+    /// [`Form`](crate::Form) or a whole dialog body is enabled and disabled
+    /// with everything in it; the built-in controls apply it to themselves.
+    ///
+    /// [`WidgetExt::enabled_when`](crate::WidgetExt::enabled_when) keeps it in
+    /// step with a model.
+    fn set_enabled(&mut self, enabled: bool) {
+        self.for_each_child(&mut |child| child.set_enabled(enabled));
+    }
+
     /// Inform the widget that it has gained or lost keyboard focus.
     /// Default: ignore. Editing widgets override this to show/hide their
     /// cursor or to commit pending input.
@@ -198,6 +210,15 @@ pub trait Widget {
     /// of focus. Used by menu bars so that Alt+letter accelerators reach
     /// them even while a sibling (e.g., a text editor) holds focus.
     fn accepts_accelerators(&self) -> bool {
+        false
+    }
+
+    /// Whether this widget, focused, takes `key` itself, ahead of the
+    /// accelerators of the widgets around it: a multi-line editor takes Enter
+    /// for a new line, where it would otherwise press a dialog's default
+    /// button. A container answers for the child it has focused. Default:
+    /// `false`.
+    fn takes_key(&self, _key: Key, _modifiers: Modifiers) -> bool {
         false
     }
 
@@ -424,8 +445,14 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn set_focused(&mut self, focused: bool) {
         self.borrow_mut().set_focused(focused);
     }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.borrow_mut().set_enabled(enabled);
+    }
     fn accepts_accelerators(&self) -> bool {
         self.borrow().accepts_accelerators()
+    }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.borrow().takes_key(key, modifiers)
     }
     fn layout(&mut self, bounds: Rect) {
         self.borrow_mut().layout(bounds);

@@ -296,6 +296,10 @@ impl ButtonGroup {
 }
 
 impl Widget for ButtonGroup {
+    fn set_enabled(&mut self, enabled: bool) {
+        ButtonGroup::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

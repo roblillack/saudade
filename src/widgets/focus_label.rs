@@ -35,6 +35,9 @@ pub struct FocusLabel {
     size: Option<f32>,
     color: Option<Color>,
     background: Option<Color>,
+    /// Greyed, and deaf to its mnemonic, while disabled — as the field it
+    /// labels is, in a [`Form`](crate::Form) row that is disabled.
+    enabled: bool,
     fit: bool,
     redraw: Redraw,
 }
@@ -50,6 +53,7 @@ impl FocusLabel {
             size: None,
             color: None,
             background: None,
+            enabled: true,
             fit: false,
             redraw: Redraw::new(),
         }
@@ -87,6 +91,20 @@ impl FocusLabel {
         self.parsed.mnemonic_char
     }
 
+    /// Whether the label is enabled — see [`set_enabled`](Self::set_enabled).
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Enable or disable the label: a disabled one is drawn greyed and its
+    /// mnemonic does nothing, like the field beside it.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if self.enabled != enabled {
+            self.enabled = enabled;
+            self.redraw.request();
+        }
+    }
+
     /// `true` if `ch`+`modifiers` is this label's accelerator: the mnemonic
     /// letter with the (left) Alt held. Alt is required so a plain letter still
     /// reaches a focused text field; AltGr is excluded so composed characters
@@ -109,6 +127,10 @@ impl FocusLabel {
 }
 
 impl Widget for FocusLabel {
+    fn set_enabled(&mut self, enabled: bool) {
+        FocusLabel::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -140,7 +162,11 @@ impl Widget for FocusLabel {
             painter.fill_rect(self.rect, bg);
         }
         let size = self.size.unwrap_or(theme.font_size);
-        let color = self.color.unwrap_or(theme.text);
+        let color = if self.enabled {
+            self.color.unwrap_or(theme.text)
+        } else {
+            theme.disabled_text
+        };
         // Center the single line vertically in the slot so the caption lines up
         // with the field beside it; clip so an over-long caption never spills
         // past its rectangle.
@@ -153,7 +179,7 @@ impl Widget for FocusLabel {
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         // No mnemonic → behave like a static label and ignore the keyboard.
-        if self.parsed.mnemonic_char.is_none() {
+        if self.parsed.mnemonic_char.is_none() || !self.enabled {
             return;
         }
         match event {
@@ -176,7 +202,7 @@ impl Widget for FocusLabel {
     /// Listen for accelerators only when there's a mnemonic to match — so a
     /// marker-less caption doesn't draw keyboard traffic it will never use.
     fn accepts_accelerators(&self) -> bool {
-        self.parsed.mnemonic_char.is_some()
+        self.enabled && self.parsed.mnemonic_char.is_some()
     }
 }
 

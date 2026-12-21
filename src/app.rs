@@ -476,6 +476,8 @@ impl App {
     }
 
     pub fn run(self) {
+        crate::dialogs::mark_ui_thread();
+        crate::tasks::set_app_waker(self.waker.clone());
         let mut app = self.bar_in_window().with_dialog_host();
         app.fit_root();
         app.window.size = Some(app.window.size_for(app.root.as_ref()));
@@ -1247,6 +1249,7 @@ impl ApplicationHandler<Option<Appearance>> for AppHandler {
         // Before the popups are brought in line: an item may have opened one.
         #[cfg(target_os = "macos")]
         self.run_menu_commands(event_loop);
+        self.run_tasks(event_loop);
         self.update_dialogs();
         self.sync_popup(event_loop);
         #[cfg(target_os = "macos")]
@@ -1885,6 +1888,19 @@ impl AppHandler {
         self.root.on_cancel(&mut ctx);
         self.root_released = true;
         event_loop.exit();
+    }
+
+    /// Run the tasks that were woken — see [`crate::spawn`] — and let the
+    /// widgets see what they changed, as after an event; close the window if
+    /// one asked to.
+    fn run_tasks(&mut self, event_loop: &ActiveEventLoop) {
+        if crate::tasks::run_ready() {
+            self.dispatch(&Event::Tick, event_loop);
+        }
+        if crate::tasks::take_close_request() {
+            self.root_released = true;
+            event_loop.exit();
+        }
     }
 
     /// Open the dialogs asked for since the last event — from an
@@ -2582,6 +2598,7 @@ impl AppHandler {
     /// copied over. Anything else — a full repaint, a buffer fresh from a
     /// resize — is painted whole, straight into the surface buffer.
     fn paint_main(&mut self, damage: &Damage) {
+        crate::tasks::frame_painted();
         let content = self.root.bounds().into();
         let (origin_x, origin_y) = origin(content, self.scale, self.physical);
         let system_scale = self.os_scale();

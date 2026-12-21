@@ -306,6 +306,10 @@ impl SpinButton {
 }
 
 impl Widget for SpinButton {
+    fn set_enabled(&mut self, enabled: bool) {
+        SpinButton::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

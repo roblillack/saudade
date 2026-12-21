@@ -83,6 +83,11 @@ impl Slider {
         self
     }
 
+    /// Whether the slider has the keyboard focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
@@ -226,6 +231,10 @@ impl Slider {
 }
 
 impl Widget for Slider {
+    fn set_enabled(&mut self, enabled: bool) {
+        Slider::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

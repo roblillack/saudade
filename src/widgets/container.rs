@@ -82,8 +82,12 @@ impl Container {
 
     /// Add `widget`, repainting where it shows.
     pub fn push(&mut self, widget: impl Widget + 'static) {
+        self.push_boxed(Box::new(widget));
+    }
+
+    pub(crate) fn push_boxed(&mut self, widget: Box<dyn Widget>) {
         self.redraw.request_rect(widget.paint_bounds());
-        self.children.push(Box::new(widget));
+        self.children.push(widget);
     }
 
     /// How big the container is.
@@ -194,8 +198,29 @@ impl Container {
             .find(|&i| self.children[i].bounds().contains(pos))
     }
 
+    /// Whether the focused child takes `event`'s key itself — see
+    /// [`Widget::takes_key`] — so that no accelerator around it gets it first.
+    fn focused_takes(&self, event: &Event) -> bool {
+        match event {
+            Event::KeyDown { key, modifiers } | Event::KeyUp { key, modifiers } => {
+                Widget::takes_key(self, *key, *modifiers)
+            }
+            _ => false,
+        }
+    }
+
     fn change_focus(&mut self, new_focus: Option<usize>, ctx: &mut EventCtx) {
         if new_focus == self.focused {
+            // Already the branch the focus is in here — though the focus may
+            // have left it since, or sit deeper in it than its first control:
+            // a mnemonic means that first control, as Tab into the branch
+            // would. Whatever in it shows the focus stops, and the branch is
+            // entered afresh.
+            if let Some(c) = new_focus.and_then(|i| self.children.get_mut(i)) {
+                c.set_focused(false);
+                c.focus_first();
+                ctx.request_paint_rect(c.paint_bounds());
+            }
             return;
         }
         // Only the widget losing the focus and the one taking it change, so
@@ -318,12 +343,20 @@ impl Widget for Container {
             // loop, so the `iter_mut` borrow is released before we re-borrow
             // children to change focus.
             let mut focus_next_from: Option<usize> = None;
+            // A child that took the focus somewhere inside it: a mnemonic in a
+            // row or column of its own.
+            let mut focus_entered_at: Option<usize> = None;
+            let offer = super::offers_accelerators(event) && !self.focused_takes(event);
             for (idx, child) in self.children.iter_mut().enumerate() {
-                if child.accepts_accelerators() && Some(idx) != self.focused {
+                if offer && child.accepts_accelerators() && Some(idx) != self.focused {
                     child.event(event, ctx);
                     if ctx.focus_next_requested {
                         ctx.focus_next_requested = false;
                         focus_next_from = Some(idx);
+                        break;
+                    }
+                    if ctx.focus_entered {
+                        focus_entered_at = Some(idx);
                         break;
                     }
                     if ctx.is_consumed() {
@@ -333,6 +366,17 @@ impl Widget for Container {
                         accelerator_blocking = true;
                     }
                 }
+            }
+            if let Some(target) = focus_entered_at {
+                if self.focused != Some(target) {
+                    if let Some(old) = self.focused {
+                        let old = &mut self.children[old];
+                        old.set_focused(false);
+                        ctx.request_paint_rect(old.paint_bounds());
+                    }
+                    self.focused = Some(target);
+                }
+                return;
             }
             if let Some(from) = focus_next_from {
                 if let Some(target) = self.next_focusable_after(from) {
@@ -397,7 +441,11 @@ impl Widget for Container {
         // a different child to notify it of focus-out.
         if ctx.focus_requested {
             ctx.focus_requested = false;
-            self.change_focus(Some(idx), ctx);
+            if self.focused == Some(idx) {
+                self.children[idx].set_focused(true);
+            } else {
+                self.change_focus(Some(idx), ctx);
+            }
         }
         // A widget further down took the focus: this child is the way to it.
         focus::follow(&mut self.children, &mut self.focused, idx, ctx);
@@ -419,8 +467,25 @@ impl Widget for Container {
         }
     }
 
+    /// Holding the pointer: a press began a capture here, or the focused
+    /// child holds it — a popup opened from the keyboard, which no press
+    /// noted down.
     fn captures_pointer(&self) -> bool {
         self.capturing().is_some()
+            || self
+                .focused
+                .and_then(|i| self.children.get(i))
+                .is_some_and(|c| c.captures_pointer())
+    }
+
+    fn accepts_accelerators(&self) -> bool {
+        self.children.iter().any(|c| c.accepts_accelerators())
+    }
+
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.focused
+            .and_then(|i| self.children.get(i))
+            .is_some_and(|c| c.takes_key(key, modifiers))
     }
 
     fn focusable(&self) -> bool {

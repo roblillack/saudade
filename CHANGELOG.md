@@ -12,97 +12,150 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
-- Single-projector two-way bindings (`bind_field(&model, |m| &mut m.field)`) on
-  `TextInput`, `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and
-  `ButtonGroup`, plus `Form::bound(&model)` (`BoundForm<M>`) for concise
-  model-bound forms with `.text`, `.password`, `.check`, `.number`, `.slider`,
-  `.dropdown`, and `.button_group`. (#164)
-- `ActionBus::drive_shared` / `drive_shared_dialog` (sharing `Shared<S>` across
-  `Driven` and `DialogFrame` predicates), `DialogFrameBuilder::with_left_submit`
-  (for typed left-side outcomes such as Save/Delete enums), and `Button::from`
-  for reactive button labels. (#163)
-- Reactive model watchers: `WidgetExt::watch(&shared, on_change)` (`Watching`)
-  and `DialogFrameBuilder::on_model_change(&shared, on_change)` for live-preview
-  side effects without duplicating callbacks across bound controls. (#162)
-- `Enableable` trait with `.enabled_when(predicate)` (composing directly with
-  `.bind(...)` and `Shared<W>`) and `Form::enabled_group` / `push_enabled_group`
-  for enabling or disabling groups of form controls from a shared predicate.
-  (#161)
+- `Widget::takes_key(key, modifiers)`: a focused widget takes a key itself,
+  ahead of the accelerators around it. A `TextEditor` takes Enter for a new
+  line instead of pressing a dialog's default button — not when read-only.
+  Containers and wrappers answer for the child they have focused.
+- `MockBackend::keystroke(root, key, modifiers)` presses a key as the live
+  runtime hands it on: the key press, the text it types, and the release,
+  the rest dropped once a widget swallows the press.
+
+- Tasks: `spawn(async { … })` runs a flow of several steps — save the changes?
+  → where to? → that failed — as one `async` block on the UI thread, in
+  between events, instead of a chain of handlers. Every dialog handle is a
+  future: a `DialogHandle` resolves to how the dialog closed, and a
+  `ChoiceHandle`, `ModalHandle` or `PromptHandle` to `Some` of what it
+  produced when it was accepted — the choice, the `DialogFrame`'s value, the
+  text, the file's path — and `None` otherwise. `close_window()` closes the
+  window without a handler's context, and `next_frame()` resolves once the
+  window is painted again, for a task to let a dialog disappear before work
+  that takes a while. `MockBackend` runs the tasks an event or a render wakes.
+  The notepad example asks whether to save the changes before New, Open and
+  Exit this way, and the new preferences example shows a Preferences dialog
+  built from the parts above.
+
+- `&` mnemonics on `Button` and `Checkbox`: `Button::fit("&Delete")` shows
+  *Delete* with the **D** underlined, and Alt+D presses it wherever the focus
+  is; `Checkbox::fit("&Completed")` takes the focus and toggles on Alt+C.
+  `MockBackend::click_dialog_button` finds a button by its label with or
+  without the `&`.
+- `Button::with_room_for(label)`: a fitted button leaves room for a longer
+  label it will show later ("Attach…" that becomes "Attached: 3…").
+- `Button::is_focused`, `Checkbox::set_on_toggle` and `Checkbox::label`.
+- A `Dropdown` opens and closes its list with F4, Alt+Down and Alt+Up too, as
+  a Windows combo box does.
+
+- `Button::from(closure)`, a button showing what the closure returns, and
+  showing it anew once a `Shared` value the closure read has changed, like
+  `Label::from`. (#163)
+- `WidgetExt::watch(&model, on_change)` (`Watching`), which runs `on_change`
+  after each event in which `model` changed: for a dialog that previews a
+  model live, without repeating the side effect in every bound control's
+  handler. (#162)
+- `Widget::set_enabled`, whose default passes it on to every child, so a
+  `Row`, a `Column`, a `Form` or a whole dialog body is enabled and disabled
+  with everything in it; the built-in controls apply it to themselves, and a
+  `FocusLabel` greys out and ignores its mnemonic while disabled, and a
+  `Label` greys out.
+  `WidgetExt::enabled_when(predicate)` keeps any widget's enabled state in step
+  with a model, and `Form::enabled_group(predicate, |form| …)` /
+  `push_enabled_group` does it for the rows the closure adds to the form,
+  captions and all. (#161)
 - `TextInput::with_select_all`, `Form::row_top` / `push_row_top` for
   top-aligned labels beside tall controls, and automatic clearing of
   `DialogFrame` inline validation errors when the user edits dialog content.
   (#160)
-- Two-way `Shared<M>` widget bindings: `bind` and `bind_value` on `TextInput`,
-  `Checkbox`, `Slider`, `NumberInput`, `Dropdown`, and `ButtonGroup`, plus
-  `TextInput::bind_parsed` for formatted/parsed fields (e.g. hex colors),
-  automatically preserving in-progress focus/drag edits while keeping sibling
-  controls in sync. (#159)
+- Two-way bindings to a `Shared` model through `ValueWidget`, the trait of a
+  control that edits one value: `TextInput` and `TextEditor` (`String`),
+  `Checkbox` (`bool`), `Slider` (`i32`), `NumberInput` (`f64`), and `Dropdown`
+  and `ButtonGroup` (`usize`). `bind(&model, |m| &mut m.field)` binds a field
+  of the control's type — `bind(&value, |v| v)` a model that is the value
+  itself — and `bind_with(&model, get, set)` any other: an `f32` or `u16`, an
+  enum, text that has to parse. A bound control shows the model, writes what
+  the user changes back, and shows the model anew when something else changes
+  it, but not while the user is busy with it (typing, dragging, an open list).
+  An app's own control implements `value`, `set_value`, `on_edit(|cx,
+  value| …)` and, if it has one, `is_editing`, and binds the same way. (#159,
+  #164)
 - Form-ready widget polish: `Checkbox::fit`, `NumberInput::fit`,
   `ButtonGroup::fit` / `fit_horizontal` / `fit_vertical`, `Bevel::horizontal`,
   `TextInput::with_password` / `set_password` / `is_password` (bullet masking
   with Copy/Cut blocked), and `FileDialog::with_default_extension`. (#158)
 - `List::on_select` / `set_on_select` and `List::on_activate` /
   `set_on_activate` callbacks for selection changes and row activations
-  (double-click or Enter), composing directly with `ActionSender::map`. (#157)
-- `actions()` (`ActionBus`, `ActionSender`, `Driven`, `DrivenDialog`,
-  `DialogOutput`): lightweight FIFO action queue for stateful dialogs and
-  composite widgets, eliminating manual `Rc<Cell<Option<Action>>>` + `Decorator`
-  boilerplate (`tx.emit(...)`, `tx.emit_ctx(...)`, `tx.map(...)`,
-  `tx.map_str(...)`, `tx.send(...)`, `bus.drive(...)` and `bus.drive_dialog(...)`
-  with initial-running `.on_sync`, `.on_key`, and `.on_cancel`, plus
-  `DialogContent<T>` and `DialogFrameBuilder::on_ok_click` so driven frames
-  compose with `show_dialog`). (#155)
+  (double-click or Enter). (#157)
+- `EventCtx::request_accept_with(value)`, which accepts the dialog the event
+  is in with a value for its `DialogFrame<T>` to hand on, and
+  `EventCtx::set_dialog_error(msg)`, which shows a message in the frame's
+  error line: for a dialog whose content's own handlers — a list's
+  activation, a button of its own — decide. (#155)
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
   captions on the left with typed controls on the right (`row`, `row_natural`,
   `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,
   plus `push_*` variants for conditional rows), and propagates nested
   `FocusLabel` mnemonics through `Column` / `Row`. (#154)
-- Single-line text prompts: `EventCtx::show_prompt(title, label, initial, on_ok)`
-  / `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
-  `dialogs::` siblings) open a pre-selected text input dialog with a
-  mnemonic-capable `FocusLabel::fit` caption and return a `PromptHandle<T>`
-  supporting `.trimmed()`, `.non_empty(msg)`, `.validate(|s| ...)`,
-  `.on_accept(|cx, val| ...)`, `.with_ok_label(...)`, `.with_cancel_label(...)`,
-  `with_size`, `on_cancel`, `on_close`, and `on_dismiss`. (#153)
+- Single-line text prompts: `EventCtx::show_prompt(title, label, initial)` and
+  `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
+  `dialogs::` siblings) open a pre-selected text field under a `FocusLabel`
+  caption, and return a `PromptHandle<T>` — `String`, or what `parse` makes
+  of the text — with `trimmed`, `non_empty(msg)`, `validate(|s| …)`,
+  `with_ok_label`, `with_cancel_label`, and `on_accept(|cx, value| …)`, which
+  hears the value. A check that fails shows its message in the prompt and
+  keeps it open. (#153)
 - `FocusLabel::fit(text)`: sizes a mnemonic label to its visible text on `fit`.
   (#153)
 - Dialogs from anywhere: `EventCtx::show_info`, `show_warning`, `show_error`,
-  `show_message`, `show_confirm`, `show_modal(title, body)`,
+  `show_message`, `show_confirm`, `show_choice`, `show_modal(title, body)`,
   `show_dialog(title, frame)`, `show_open` and `show_save` — and the
   `saudade::dialogs` functions of the same names, for code that isn't a
   handler — open a message box, a confirmation, a dialog of the app's own or a
   file dialog in a stack the `App` keeps over the root widget. An app no longer
   needs a `Shared<Dialog>`, `Shared<Modal>` or `Shared<FileDialog>` overlay, or
   a handle on one passed to every widget that opens it. Each hands back a
-  handle with `on_dismiss`, `on_cancel`, `on_close(outcome)`, `with_size`,
-  `is_open` and `close`: `show_confirm` returns a `ConfirmHandle` with
-  `with_button` (more actions before Cancel: Save / Don't Save / Cancel),
-  `with_cancel_label`, `without_cancel`, `with_icon` and `with_default_button`;
-  `show_modal` and `show_dialog` return `ModalHandle<T = ()>` with
-  `on_accept(ctx, value)` delivering the typed result `T` produced by a
-  `DialogFrame<T>`; the other `show_*` functions return `DialogHandle` (which
-  both deref and convert into). `dialogs::any_open`, `dialogs::top_title` and
-  `EventCtx::has_dialog` report whether a dialog is open or queued and the
-  topmost dialog's title. A dialog opened from a dialog is that dialog's own —
-  over it, centered on it, and cancelled when it closes (or closed without
-  running its handlers when the parent is closed via `DialogHandle::close`),
-  as an overlay in its content was; a box asked for while another is on top
-  waits its turn; ticks and other events that aren't input reach the root and
-  every dialog; closing the window cancels the dialogs top-down. `MockBackend`
-  keeps the same stack over the tree it is handed, clears stale queued dialogs
-  in `MockBackend::new`, lists open dialogs with `MockBackend::dialogs`, and
-  drives them with `click_dialog_button`, `cancel_dialog` and `close_dialog`.
-  The `dialogs`, `notepad`, `flight_booker` and `circle_drawer` examples open
-  their dialogs this way. (#151)
-- `DialogFrame<T = ()>` (and `DialogFrameBuilder<T = ()>`): wraps dialog
-  content with a standard button bar (`ok_cancel`, `close`, `close_builder`,
-  `on_ok`, `submit`, or `builder` with `with_ok_label`, `with_cancel_label`,
-  `without_cancel`, `dismiss_on_ok`, `with_left_button`,
-  `with_left_button_enabled`, `with_left_action`, `with_left_widget`,
-  `with_ok_enabled`, `on_submit`, `with_padding` and `with_spacing`), matched
-  OK/Cancel button widths, and an inline validation error line (`on_ok` /
-  `on_submit` / `with_left_action` veto closing on `Err(msg)`, and `set_error`
-  mounts the error line on demand). (#151)
+  handle with `on_cancel`, `on_close(outcome)`, `with_size`, `is_open` and
+  `close`. `show_choice` asks the user to choose: a `ChoiceHandle<C>` with a
+  button for each `with_choice(value, label)` and Cancel, whose
+  `on_accept(cx, value)` hears the choice — "Save", "Don't Save", "Cancel" in
+  one handler and a `match` — and `with_cancel_label`, `without_cancel`,
+  `with_icon` and `with_default_button`; `show_confirm` is the one-choice box
+  (a `ConfirmHandle`, `ChoiceHandle<()>`). `with_details(widget)`, on the
+  handle of a message box or a box to choose in, shows any widget under the
+  message — a `Form` of labels, say — the box growing to fit it and Tab
+  reaching its controls. `Label::with_wrap_width(w)` makes a fit label wrap
+  at `w` — for a paragraph of notes among them. `show_modal` and `show_dialog`
+  return a `ModalHandle<T = ()>` whose `on_accept(cx, value)` hears what a
+  `DialogFrame<T>` produced, and `show_open(dialog)` and
+  `show_save(dialog, name)` one whose `on_accept(cx, path)` hears the file
+  chosen; the message boxes return a `DialogHandle`, which the others deref
+  and convert into.
+  `dialogs::any_open`, `dialogs::top_title` and `EventCtx::has_dialog` report
+  whether a dialog is open or queued and the topmost dialog's title. A dialog
+  opened from a dialog is that dialog's own — over it, centered on it, and
+  cancelled when it closes (or closed without running its handlers when the
+  parent is closed via `DialogHandle::close`), as an overlay in its content
+  was; a box asked for while another is on top waits its turn; ticks and
+  other events that aren't input reach the root and every dialog; closing the
+  window cancels the dialogs top-down. Asking for a dialog on another thread
+  than the running app's panics in debug builds. `MockBackend` keeps the same
+  stack over the tree it is handed, lists open dialogs — their titles,
+  messages, buttons and windows' rectangles — with `MockBackend::dialogs`,
+  and drives them with `click_dialog_button`,
+  `cancel_dialog` and `close_dialog`. The `dialogs`, `notepad`,
+  `flight_booker` and `circle_drawer` examples open their dialogs this way.
+  (#151)
+- `DialogFrame<T = ()>`: dialog content above an error line and a bar of
+  buttons. `DialogFrame::ok_cancel(content)` has OK and Cancel (`on_ok`
+  checks the content first), `DialogFrame::close(content)` a single Close,
+  and `DialogFrame::submit(content, |cx| -> Result<T, String>)` OK and Cancel
+  with OK producing the `T` that `show_dialog(…).on_accept` receives. Each
+  hands back a `DialogFrameBuilder`, which `show_dialog` takes as it is:
+  `with_ok_label`, `with_cancel_label`, `without_cancel`, `with_ok_enabled`,
+  `with_left_button` (a button that leaves the dialog open),
+  `with_left_action` (one that does something and closes it, `"Delete"`),
+  `with_left_widget`, `with_error_line`, `with_padding`, `with_spacing`, and
+  `build`. OK and Cancel are as wide as each other, and an `Err(msg)` from a
+  check shows in the error line, wrapped, until the user edits the content;
+  `DialogFrame::set_error` shows one from outside. (#151)
 - `CloseOutcome` (`Accepted`, `Cancelled`, `Dismissed`),
   `EventCtx::request_accept` and `EventCtx::request_cancel`, and
   `Modal::on_accept`, `Modal::set_on_accept`, `Modal::on_cancel`,
@@ -398,6 +451,36 @@ While pre-1.0, the minor version is bumped for breaking changes.
   didn't — one pass over the whole buffer less per frame. (#125)
 
 ### Fixed
+
+- Enter in a multi-line editor in a dialog starts a new line, rather than
+  pressing the dialog's OK.
+- A button's or a checkbox's mnemonic swallows the rest of its keystroke, as
+  a caption's does.
+
+- Tab and Shift+Tab in a dialog with a form of several rows focus one
+  control: no longer one more row's controls beside it at each press.
+- A mnemonic focuses the first control of its row, as Tab into the row
+  would, also when Tab has been to a later one in that row before.
+
+- Tab reaches every control behind a `Shared<W>`: `Shared` now passes on
+  `focus_next`, `focus_last` and `focus_count`, so the second control of a
+  `Form` row (`row_with`, a `Row` of fields) and every button of a
+  `DialogFrame`'s bar are Tab stops of their own, and Shift+Tab into them
+  lands on the last.
+- A `&` mnemonic inside a `Column` or `Container` works while the focus is
+  elsewhere — on a dialog's OK button, say — as it did inside a `Row`, and
+  brings the focus back to a field that had it before.
+- Enter in a `Dropdown` list opened from the keyboard inside a `Form` or a
+  nested row picks from the list rather than pressing the dialog's default
+  button: a `Row`, `Column` or `Container` holds the pointer while its focused
+  child does.
+- A dialog opened with `show_dialog` or `show_modal` draws its content in an
+  opaque dialog window (on Wayland, and wherever a window has no alpha), and
+  in `MockBackend::place_dialog`.
+- `MockBackend::new` keeps the dialogs asked for before it, so a test can
+  build and show a dialog before it makes the backend.
+- `FileDialog::with_directory` is the fallback for a remembered directory
+  (`with_remembered_directory`) whichever of the two is called first.
 
 - The keyboard focus finds its way through nested rows, columns and
   containers: a click into a widget deep inside routes the keys there, and Tab

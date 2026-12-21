@@ -114,10 +114,6 @@ impl<T: 'static> Shared<T> {
         self.0.version.get()
     }
 
-    pub(crate) fn with_mut_now<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        self.with_mut(true, f)
-    }
-
     /// Read through a mutable field projector (`|m| &mut m.field`) without
     /// bumping the model's version, while still recording the read for
     /// dependency tracking.
@@ -325,8 +321,14 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     fn set_focused(&mut self, focused: bool) {
         self.with_mut(true, |w| w.set_focused(focused));
     }
+    fn set_enabled(&mut self, enabled: bool) {
+        self.update(move |w| w.set_enabled(enabled));
+    }
     fn accepts_accelerators(&self) -> bool {
         self.read(|w| w.accepts_accelerators())
+    }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.read(|w| w.takes_key(key, modifiers))
     }
     fn layout(&mut self, bounds: Rect) {
         self.with_mut(true, |w| w.layout(bounds));
@@ -339,6 +341,15 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     }
     fn focus_first(&mut self) -> bool {
         self.with_mut(true, |w| w.focus_first())
+    }
+    fn focus_last(&mut self) -> bool {
+        self.with_mut(true, |w| w.focus_last())
+    }
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.with_mut(true, |w| w.focus_next(dir, ctx))
+    }
+    fn focus_count(&self) -> usize {
+        self.read(|w| w.focus_count())
     }
     fn paints_own_background(&self) -> bool {
         self.read(|w| w.paints_own_background())

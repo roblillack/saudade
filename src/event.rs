@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::damage::Damage;
-use crate::dialogs::{self, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle};
+use crate::dialogs::{
+    self, ChoiceHandle, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle,
+};
 use crate::geometry::{Point, Rect, Size};
 use crate::widget::Widget;
 use crate::widgets::{DialogIcon, FileDialog};
@@ -561,6 +563,12 @@ pub struct EventCtx {
     /// an event to its content, runs its handlers, and tears the dialog down.
     pub(crate) dismiss_requested: bool,
     pub(crate) close_request: Option<CloseRequest>,
+    /// What [`Self::request_accept_with`] accepts the dialog with, for the
+    /// [`DialogFrame`](crate::DialogFrame) the event is in to take.
+    pub(crate) accept_value: Option<Box<dyn std::any::Any>>,
+    /// What [`Self::set_dialog_error`] shows, for the
+    /// [`DialogFrame`](crate::DialogFrame) the event is in to take.
+    pub(crate) dialog_error: Option<String>,
     /// Set when a widget calls [`Self::request_window_size`] to ask the runtime
     /// to resize the window. Applied after dispatch, alongside the other
     /// requests. The window's size is the app's to choose (unlike the scale
@@ -639,6 +647,8 @@ impl EventCtx {
             consumed: false,
             dismiss_requested: false,
             close_request: None,
+            accept_value: None,
+            dialog_error: None,
             resize_request: None,
             drag_request: None,
             accepted_drop: None,
@@ -914,6 +924,36 @@ impl EventCtx {
         self.close_request = Some(CloseRequest::Accept);
     }
 
+    /// Accept and close the dialog the event is in with `value`, which its
+    /// [`DialogFrame<T>`](crate::DialogFrame) hands to
+    /// [`ModalHandle::on_accept`](crate::ModalHandle::on_accept) — from a
+    /// handler of the dialog's content, such as a list's activation:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let sizes = List::new(Rect::sized(120, 80))
+    ///     .with_items(vec!["8".into(), "10".into(), "12".into()])
+    ///     .on_activate(|list, cx, row| match list.items()[row].label.parse::<u32>() {
+    ///         Ok(size) => cx.request_accept_with(size),
+    ///         Err(_) => cx.set_dialog_error("That's no size."),
+    ///     });
+    /// dialogs::show_dialog("Size", DialogFrame::submit(sizes, |_| Err("Pick a size.".into())))
+    ///     .on_accept(|_, size: u32| println!("{size}"));
+    /// ```
+    ///
+    /// `T` has to be the frame's: a value of another type is a mistake, and
+    /// leaves the dialog without a result.
+    pub fn request_accept_with<T: 'static>(&mut self, value: T) {
+        self.accept_value = Some(Box::new(value));
+        self.request_accept();
+    }
+
+    /// Show `msg` in the error line of the [`DialogFrame`](crate::DialogFrame)
+    /// the event is in, keeping the dialog open; an empty one clears it.
+    pub fn set_dialog_error(&mut self, msg: impl Into<String>) {
+        self.dialog_error = Some(msg.into());
+    }
+
     /// Content inside a modal dialog calls this to cancel and close — e.g.
     /// from a Cancel button's `on_click`. Runs the content's `on_cancel`,
     /// `on_cancel`, `on_close(Cancelled)`, and `on_dismiss`, just like Escape.
@@ -952,7 +992,8 @@ impl EventCtx {
     /// or confirmation box is on top waits its turn — see
     /// [`dialogs`](crate::dialogs), which also opens boxes where there is no
     /// handler. The [`DialogHandle`] it hands back sets what runs when it
-    /// closes.
+    /// closes, and shows a widget under the message with
+    /// [`with_details`](DialogHandle::with_details).
     pub fn show_info(
         &mut self,
         title: impl Into<String>,
@@ -1006,8 +1047,8 @@ impl EventCtx {
     ///
     /// Cancel, Enter, Escape and the close button close the box without
     /// running `on_confirm`, and run [`ConfirmHandle::on_cancel`] instead.
-    /// [`ConfirmHandle::with_button`] adds more actions before Cancel — "Save",
-    /// "Don't Save", "Cancel".
+    /// For more than one action — "Save", "Don't Save", "Cancel" — see
+    /// [`show_choice`](Self::show_choice).
     pub fn show_confirm(
         &mut self,
         title: impl Into<String>,
@@ -1016,6 +1057,42 @@ impl EventCtx {
         on_confirm: impl FnMut(&mut EventCtx) + 'static,
     ) -> ConfirmHandle {
         dialogs::show_confirm(title, message, affirm, on_confirm)
+    }
+
+    /// Ask the user to choose: a box with `message`, a warning icon, a button
+    /// for each [`with_choice`](ChoiceHandle::with_choice), and Cancel.
+    /// [`on_accept`](ChoiceHandle::on_accept) hears which was chosen — one
+    /// handler and a `match`, however many choices there are:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Copy)]
+    /// enum Close { Save, Discard }
+    ///
+    /// let close = Button::fit("&Close").on_click(|_, cx| {
+    ///     cx.show_choice("Close", "Save the changes to “Notes”?")
+    ///         .with_choice(Close::Save, "&Save")
+    ///         .with_choice(Close::Discard, "Do&n't Save")
+    ///         .with_default_button(0)
+    ///         .on_accept(|cx, choice| {
+    ///             match choice {
+    ///                 Close::Save => cx.show_info("Saved", "The notes are saved."),
+    ///                 Close::Discard => cx.show_info("Discarded", "The changes are gone."),
+    ///             };
+    ///         })
+    ///         .on_cancel(|_| { /* keep editing */ });
+    /// });
+    /// ```
+    ///
+    /// Cancel is the default button unless
+    /// [`with_default_button`](ChoiceHandle::with_default_button) makes
+    /// another one so.
+    pub fn show_choice<C: 'static>(
+        &mut self,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) -> ChoiceHandle<C> {
+        dialogs::show_choice(title, message)
     }
 
     /// Open a dialog of the app's own: `content` in a window titled `title`,
@@ -1033,7 +1110,7 @@ impl EventCtx {
     ///         .on_click(|_, cx| cx.request_dismiss());
     ///     let body = Column::new().with_padding(16).with_spacing(12).add(slider).add(ok);
     ///     cx.show_modal("Adjust Diameter", body)
-    ///         .on_dismiss(|_| { /* the diameter is final: one undo step */ });
+    ///         .on_close(|_, _| { /* the diameter is final: one undo step */ });
     /// }));
     /// ```
     ///
@@ -1042,7 +1119,7 @@ impl EventCtx {
     /// `content` closes it with [`Self::request_dismiss`], from an OK or
     /// Close button; Escape and the window's close button cancel it, after
     /// the content's [`on_cancel`](Widget::on_cancel) has had the chance to
-    /// take back what it changed. [`DialogHandle::on_dismiss`] runs however it
+    /// take back what it changed. [`DialogHandle::on_close`] runs however it
     /// closed, [`DialogHandle::on_cancel`] when it was cancelled.
     ///
     /// A dialog opened from a dialog — its content's handler asked for it —
@@ -1054,7 +1131,7 @@ impl EventCtx {
     /// through the [`Shared`](crate::Shared) values its handlers captured.
     /// The widget that opened it doesn't see the event that closes it — the
     /// dialog takes it — so a widget showing what the dialog changed learns of
-    /// it in [`on_dismiss`](DialogHandle::on_dismiss), or pulls it with
+    /// it in [`on_close`](DialogHandle::on_close), or pulls it with
     /// [`update_with`](crate::WidgetExt::update_with), which runs after
     /// whichever event changed it.
     pub fn show_modal(
@@ -1094,21 +1171,16 @@ impl EventCtx {
     }
 
     /// Open a single-line text prompt titled `title`, with a mnemonic-capable
-    /// `label` (e.g. `"&Name:"`) and pre-selected `initial` text; `on_ok` runs
-    /// with the entered string when accepted.
+    /// `label` (e.g. `"&Name:"`) and pre-selected `initial` text:
+    /// [`on_accept`](PromptHandle::on_accept) hears the text entered.
     ///
     /// ```
     /// # use saudade::*;
-    /// let rename = Button::fit("Rename…").on_click(|_, cx| {
-    ///     cx.show_prompt("Rename Slide", "&Name:", "Untitled", |_, name| {
-    ///         println!("renamed to {name}");
-    ///     })
-    ///     .with_ok_label("Rename")
-    ///     .validate(|s| {
-    ///         (!s.trim().is_empty())
-    ///             .then_some(())
-    ///             .ok_or_else(|| "Name cannot be empty.".into())
-    ///     });
+    /// let rename = Button::fit("&Rename…").on_click(|_, cx| {
+    ///     cx.show_prompt("Rename Slide", "&Name:", "Untitled")
+    ///         .non_empty("The name can't be empty.")
+    ///         .with_ok_label("&Rename")
+    ///         .on_accept(|_, name| println!("renamed to {name}"));
     /// });
     /// ```
     pub fn show_prompt(
@@ -1116,9 +1188,8 @@ impl EventCtx {
         title: impl Into<String>,
         label: impl Into<String>,
         initial: impl Into<String>,
-        on_ok: impl FnMut(&mut EventCtx, String) + 'static,
     ) -> PromptHandle {
-        dialogs::show_prompt(title, label, initial, on_ok)
+        dialogs::show_prompt(title, label, initial)
     }
 
     /// Open a single-line text prompt whose `parse` closure validates and
@@ -1150,37 +1221,33 @@ impl EventCtx {
     }
 
     /// Ask for a file to open, in a file dialog with `dialog`'s filters and
-    /// starting directory: `on_open` runs with the path the user picks. Cancel
-    /// and Escape close it without calling back.
+    /// starting directory: [`on_accept`](ModalHandle::on_accept) hears the
+    /// path the user picks. Cancel and Escape close it without.
     ///
     /// ```
     /// # use saudade::*;
-    /// let open = Button::fit("Open…").on_click(|_, cx| {
+    /// let open = Button::fit("&Open…").on_click(|_, cx| {
     ///     let dialog = FileDialog::new().with_filters(vec![
     ///         FileFilter::new("Text Files (*.txt)", ["*.txt"]),
     ///         FileFilter::all_files(),
     ///     ]);
-    ///     cx.show_open(dialog, |_, path| println!("open {}", path.display()));
+    ///     cx.show_open(dialog).on_accept(|_, path| println!("open {}", path.display()));
     /// });
     /// ```
-    pub fn show_open(
-        &mut self,
-        dialog: FileDialog,
-        on_open: impl FnMut(&mut EventCtx, &std::path::Path) + 'static,
-    ) -> DialogHandle {
-        dialogs::show_open(dialog, on_open)
+    pub fn show_open(&mut self, dialog: FileDialog) -> ModalHandle<std::path::PathBuf> {
+        dialogs::show_open(dialog)
     }
 
     /// Ask where to save a file, in a file dialog with `dialog`'s filters and
-    /// starting directory and `suggested_name` filled in: `on_save` runs with
-    /// the path the user chooses, which need not exist yet.
+    /// starting directory and `suggested_name` filled in:
+    /// [`on_accept`](ModalHandle::on_accept) hears the path the user
+    /// chooses, which need not exist yet.
     pub fn show_save(
         &mut self,
         dialog: FileDialog,
         suggested_name: impl Into<String>,
-        on_save: impl FnMut(&mut EventCtx, &std::path::Path) + 'static,
-    ) -> DialogHandle {
-        dialogs::show_save(dialog, suggested_name, on_save)
+    ) -> ModalHandle<std::path::PathBuf> {
+        dialogs::show_save(dialog, suggested_name)
     }
 
     /// Whether any dialog is currently open — or queued to open at the end of

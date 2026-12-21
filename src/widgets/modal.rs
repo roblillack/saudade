@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::event::{CloseOutcome, CloseRequest, Event, EventCtx, Key, NamedKey};
 use crate::geometry::{Point, Rect, Size};
 use crate::painter::Painter;
@@ -79,6 +82,9 @@ pub struct Modal {
     on_accept: Option<DismissHandler>,
     on_cancel: Option<DismissHandler>,
     on_close: Option<CloseHandler>,
+    /// Where to note how the dialog closed, for the handle of a dialog an app
+    /// keeps (see [`crate::dialogs`]).
+    outcome: Option<Rc<Cell<Option<CloseOutcome>>>>,
     /// `show` and `dismiss` open or close the dialog outside an event of its
     /// own, and repaint the whole window through it: the dialog comes and goes
     /// over everything, and with the window it may be hosted in.
@@ -98,6 +104,7 @@ impl Modal {
             on_accept: None,
             on_cancel: None,
             on_close: None,
+            outcome: None,
             redraw: Redraw::new(),
         }
     }
@@ -198,21 +205,17 @@ impl Modal {
         self.redraw.request_full();
     }
 
-    /// Open the dialog `request` describes, with its dismiss handler, if it
-    /// has one, in place of this one's.
+    /// Open the dialog `request` describes, with its handlers, where it has
+    /// them, in place of this one's.
     pub(crate) fn open_request(&mut self, request: ModalRequest) {
         let ModalRequest {
             title,
             content,
             size,
-            on_dismiss,
             on_accept,
             on_cancel,
             on_close,
         } = request;
-        if let Some(handler) = on_dismiss {
-            self.on_dismiss = Some(handler);
-        }
         if let Some(handler) = on_accept {
             self.on_accept = Some(handler);
         }
@@ -228,8 +231,13 @@ impl Modal {
     /// Find the bounds of the button labeled `label` inside this modal's
     /// content, if any.
     pub(crate) fn find_button_rect(&mut self, label: &str) -> Option<Rect> {
+        // A label matches with or without its `&` mnemonic marker.
+        let wanted = crate::widgets::mnemonic::parse_label(label).display;
         fn search(widget: &mut dyn Widget, label: &str) -> Option<Rect> {
-            if widget.button_label() == Some(label) {
+            if widget
+                .button_label()
+                .is_some_and(|l| crate::widgets::mnemonic::parse_label(l).display == label)
+            {
                 return Some(widget.bounds());
             }
             let mut found = None;
@@ -240,7 +248,7 @@ impl Modal {
             });
             found
         }
-        search(self.content.as_mut()?.as_mut(), label)
+        search(self.content.as_mut()?.as_mut(), &wanted)
     }
 
     /// Cancel the dialog as Escape would: the content's
@@ -306,11 +314,19 @@ impl Modal {
         Point::new(px.max(b.x), py.max(b.y))
     }
 
+    /// Note how the dialog closes in `slot`, as it closes.
+    pub(crate) fn set_outcome_slot(&mut self, slot: Rc<Cell<Option<CloseOutcome>>>) {
+        self.outcome = Some(slot);
+    }
+
     /// Run `on_accept` (if accepted), `on_close(outcome)`, and `on_dismiss`,
     /// then tear the dialog down.
     fn fire_dismiss_with(&mut self, ctx: &mut EventCtx, outcome: CloseOutcome) {
         ctx.dismiss_requested = false;
         ctx.close_request = None;
+        if let Some(slot) = &self.outcome {
+            slot.set(Some(outcome));
+        }
         if outcome == CloseOutcome::Accepted
             && let Some(handler) = self.on_accept.as_mut()
         {
@@ -445,6 +461,12 @@ impl Widget for Modal {
         self.open
     }
 
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.content
+            .as_ref()
+            .is_some_and(|c| c.takes_key(key, modifiers))
+    }
+
     fn popup_request(&self) -> Option<PopupRequest> {
         if !self.open {
             return None;
@@ -480,7 +502,6 @@ pub(crate) struct ModalRequest {
     pub(crate) title: String,
     pub(crate) content: Box<dyn Widget>,
     pub(crate) size: Option<Size>,
-    pub(crate) on_dismiss: Option<DismissHandler>,
     pub(crate) on_accept: Option<DismissHandler>,
     pub(crate) on_cancel: Option<DismissHandler>,
     pub(crate) on_close: Option<CloseHandler>,
@@ -492,7 +513,6 @@ impl ModalRequest {
             title,
             content,
             size: None,
-            on_dismiss: None,
             on_accept: None,
             on_cancel: None,
             on_close: None,

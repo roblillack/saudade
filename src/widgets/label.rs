@@ -45,9 +45,14 @@ pub struct Label {
     sunken: bool,
     /// Sized to its text when [fit](Widget::fit), until it is first laid out.
     fit: bool,
+    /// The width a [fit](Widget::fit) label wraps at — see
+    /// [`with_wrap_width`](Label::with_wrap_width).
+    wrap_width: Option<i32>,
     /// Where the text comes from, for a label made from a closure, and what
     /// the closure read the last time it ran: `None` before it has.
     source: Option<(TextSource, Option<Reads>)>,
+    /// Greyed while disabled, as the text beside a disabled control is.
+    enabled: bool,
     redraw: Redraw,
 }
 
@@ -67,7 +72,9 @@ impl Label {
             background: None,
             sunken: false,
             fit: false,
+            wrap_width: None,
             source: None,
+            enabled: true,
             redraw: Redraw::new(),
         }
     }
@@ -94,6 +101,23 @@ impl Label {
             fit: true,
             ..Self::new(Rect::sized(0, 0), text)
         }
+    }
+
+    /// Wrap the text at `width` logical pixels when the label is
+    /// [fit](Self::fit): as wide as its longest wrapped line, and as tall as
+    /// the lines — for a paragraph, such as notes, in a [`Form`](crate::Form)
+    /// or a message box's [details](crate::dialogs::DialogHandle::with_details).
+    /// Without it, a fit label breaks lines only at `\n`.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let notes = Label::fit("Prefers to be called Countess of Lovelace in letters, \
+    ///                         and Ada everywhere else.").with_wrap_width(240);
+    /// # let _ = notes;
+    /// ```
+    pub fn with_wrap_width(mut self, width: i32) -> Self {
+        self.wrap_width = Some(width);
+        self
     }
 
     /// Set the label in a sunken frame, inside its rectangle, the way a
@@ -155,6 +179,21 @@ impl Label {
     pub fn set_color(&mut self, color: Option<Color>) {
         if color != self.color {
             self.color = color;
+            self.redraw.request();
+        }
+    }
+
+    /// Whether the label is enabled — see [`set_enabled`](Self::set_enabled).
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Enable or disable the label: a disabled one is drawn greyed, like the
+    /// text beside a disabled control — in a row or a
+    /// [`Form`](crate::Form) group that is disabled, say.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled != self.enabled {
+            self.enabled = enabled;
             self.redraw.request();
         }
     }
@@ -232,6 +271,10 @@ where
 }
 
 impl Widget for Label {
+    fn set_enabled(&mut self, enabled: bool) {
+        Label::set_enabled(self, enabled);
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -267,12 +310,16 @@ impl Widget for Label {
             return;
         }
         let size = self.size.unwrap_or(theme.font_size);
-        let lines = self.text.split('\n');
+        let lines: Vec<&str> = match self.wrap_width {
+            Some(width) => painter.wrap_text(&self.text, size, width),
+            None => self.text.split('\n').collect(),
+        };
         let w = lines
+            .iter()
             .map(|l| painter.measure_text(l, size).w)
             .max()
             .unwrap_or(0);
-        let h = self.text.split('\n').count() as i32 * line_height(painter, size);
+        let h = lines.len() as i32 * line_height(painter, size);
         let (w, h) = if self.sunken {
             (w + 2 * SUNKEN_PAD_X, h + 2 * SUNKEN_PAD_Y)
         } else {
@@ -287,7 +334,11 @@ impl Widget for Label {
             painter.fill_rect(self.rect, bg);
         }
         let size = self.size.unwrap_or(theme.font_size);
-        let color = self.color.unwrap_or(theme.text);
+        let color = if self.enabled {
+            self.color.unwrap_or(theme.text)
+        } else {
+            theme.disabled_text
+        };
         let line_height = line_height(painter, size);
 
         let mut area = self.rect;
@@ -316,6 +367,21 @@ impl Widget for Label {
 
 #[cfg(test)]
 mod tests {
+    /// A fit label with a wrap width is no wider than that, and as tall as
+    /// its lines wrap to.
+    #[test]
+    fn a_wrap_width_wraps_the_fit() {
+        let text = "one two three four five six seven eight nine ten";
+        let (mut wrapped, mut single) = (Label::fit(text).with_wrap_width(60), Label::fit(text));
+        crate::widget::with_fit_painter(|p, t| {
+            wrapped.fit(p, t);
+            single.fit(p, t);
+        });
+        let (w, one) = (wrapped.bounds(), single.bounds());
+        assert!(w.w <= 60 && w.w > 0, "{w:?}");
+        assert!(w.h >= 3 * one.h, "{w:?} vs {one:?}");
+    }
+
     use crate::mock::MockBackend;
     use crate::*;
 

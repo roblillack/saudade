@@ -33,7 +33,6 @@
 extern crate self as saudade;
 
 mod accel;
-mod actions;
 mod app;
 mod appearance;
 mod background;
@@ -74,6 +73,7 @@ mod present;
 mod redraw;
 mod shared;
 mod svg;
+pub mod tasks;
 mod theme;
 mod ui_scale;
 mod waker;
@@ -99,12 +99,13 @@ mod x11;
 mod x11_drop;
 
 pub use accel::{Accel, AccelMods, ModifierScheme};
-pub use actions::{ActionBus, ActionSender, DialogOutput, Driven, DrivenDialog, actions};
 pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
-pub use dialogs::{ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle};
+pub use dialogs::{
+    ChoiceHandle, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle,
+};
 pub use event::{
     CloseOutcome, Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers,
     MouseButton, NamedKey,
@@ -118,12 +119,14 @@ pub use shared::{Shared, shared};
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these
 // re-exports are also the names its output references.
+pub use bindings::ValueWidget;
 pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
+pub use tasks::{close_window, next_frame, spawn};
 pub use theme::Theme;
 pub use waker::Waker;
 pub use widget::{Pane, PopupKind, PopupRequest, Widget};
-pub use widget_ext::{Enableable, Repainting, Updating, Watching, WidgetExt};
+pub use widget_ext::{Repainting, Updating, Watching, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, Column, Container, ContextMenu, Dialog,
     DialogFrame, DialogFrameBuilder, DialogIcon, Drawing, Dropdown, FileDialog, FileFilter,
@@ -131,4 +134,3 @@ pub use widgets::{
     MenuRole, Modal, NumberInput, Orientation, ProgressBar, Row, SCROLLBAR_THICKNESS, ScrollBar,
     Slider, SpinButton, TextEditor, TextInput, Timer, WithContextMenu,
 };
-pub use widgets::{BoundForm, EnabledFormGroup};

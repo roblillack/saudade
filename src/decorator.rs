@@ -121,6 +121,10 @@ pub trait Decorator {
     fn accepts_accelerators(&self) -> bool {
         self.inner().accepts_accelerators()
     }
+    /// See [`Widget::takes_key`].
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.inner().takes_key(key, modifiers)
+    }
     /// See [`Widget::fit`]. Nothing: the runtime fits the inner widget as the
     /// decorator's child.
     fn fit(&mut self, _painter: &Painter, _theme: &Theme) {}
@@ -159,6 +163,10 @@ pub trait Decorator {
     /// See [`Widget::button_label`].
     fn button_label(&self) -> Option<&str> {
         self.inner().button_label()
+    }
+    /// See [`Widget::set_enabled`].
+    fn set_enabled(&mut self, enabled: bool) {
+        self.inner_mut().set_enabled(enabled);
     }
     /// See [`Widget::wants_ticks`].
     fn wants_ticks(&self) -> bool {
@@ -218,6 +226,9 @@ impl<D: Decorator> Widget for D {
     fn accepts_accelerators(&self) -> bool {
         Decorator::accepts_accelerators(self)
     }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        Decorator::takes_key(self, key, modifiers)
+    }
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
         Decorator::fit(self, painter, theme);
     }
@@ -247,6 +258,9 @@ impl<D: Decorator> Widget for D {
     }
     fn button_label(&self) -> Option<&str> {
         Decorator::button_label(self)
+    }
+    fn set_enabled(&mut self, enabled: bool) {
+        Decorator::set_enabled(self, enabled);
     }
     fn wants_ticks(&self) -> bool {
         Decorator::wants_ticks(self)
