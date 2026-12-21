@@ -4,8 +4,9 @@
 
 use saudade::mock::MockBackend;
 use saudade::{
-    Button, Column, DialogFrame, Dropdown, Event, FocusLabel, Form, Key, Modifiers, NamedKey,
-    NumberInput, Shared, Slider, TextInput, Widget, WidgetExt, dialogs,
+    Button, ButtonGroup, Checkbox, Column, DialogFrame, Dropdown, Event, FocusLabel, Form, Key,
+    List, ListItem, Modifiers, NamedKey, NumberInput, Rect, Shared, Slider, TextEditor, TextInput,
+    ValueWidget, Widget, WidgetExt, dialogs,
 };
 
 fn key_down(key: Key, modifiers: Modifiers) -> Event {
@@ -346,8 +347,7 @@ fn shift_tab_between_the_buttons_focuses_one_widget() {
 
 /// A row's mnemonic focuses the row's first control — the slider, not the
 /// number beside it — whichever row had the focus before, in any order, and
-/// when Tab has been to the number before. Alt and a letter come as a key
-/// press and as the character too, as Wayland sends them.
+/// when Tab has been to the number before.
 #[test]
 fn a_mnemonic_focuses_the_first_control_of_its_row() {
     let rows = [(); 3].map(|_| (Slider::fit(0, 255).shared(), NumberInput::fit(3).shared()));
@@ -378,13 +378,12 @@ fn a_mnemonic_focuses_the_first_control_of_its_row() {
             .collect::<Vec<_>>()
     };
     assert_eq!(focused(), ["green slider"]);
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
     for ch in ['r', 'g', 'b', 'g', 'r', 'b', 'r'] {
-        alt(&backend, &mut root, ch);
-        let modifiers = Modifiers {
-            alt: true,
-            ..Modifiers::default()
-        };
-        backend.dispatch(&mut root, &Event::Char { ch, modifiers });
+        backend.keystroke(&mut root, Key::Char(ch), alt);
         backend.render(&mut root);
         let name = match ch {
             'r' => "red",
@@ -393,4 +392,186 @@ fn a_mnemonic_focuses_the_first_control_of_its_row() {
         };
         assert_eq!(focused(), [format!("{name} slider")], "Alt+{ch}");
     }
+}
+
+/// Alt and a letter, pressed as the backends hand it on — a key press, then
+/// the letter it types — works a mnemonic once: a checkbox toggles, a button
+/// presses once, and a caption focuses its field, the letter typed nowhere.
+#[test]
+fn a_mnemonic_keystroke_works_once() {
+    let presses = std::rc::Rc::new(std::cell::Cell::new(0));
+    let check = Checkbox::fit("&Wrap lines").shared();
+    let name = TextInput::fit(10).shared();
+    let mut root = Column::new()
+        .add(check.clone())
+        .add(Button::fit("&Apply").on_click({
+            let presses = presses.clone();
+            move |_, _| presses.set(presses.get() + 1)
+        }))
+        .add(Form::new().row("&Name:", name.clone()));
+    let backend = MockBackend::new(320, 200);
+    backend.render(&mut root);
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    backend.keystroke(&mut root, Key::Char('w'), alt);
+    assert!(check.with(Checkbox::is_checked), "toggled once, not twice");
+    backend.keystroke(&mut root, Key::Char('a'), alt);
+    assert_eq!(presses.get(), 1, "pressed once");
+    backend.keystroke(&mut root, Key::Char('n'), alt);
+    assert!(name.with(TextInput::is_focused));
+    assert_eq!(
+        name.with(|n| n.text().to_string()),
+        "",
+        "the letter isn't typed"
+    );
+}
+
+/// Keys typed into one field reach nothing else: not the controls in the
+/// other rows of the form — each of which their row remembers as its own
+/// focused control, once Tab has been there — and not by way of the captions
+/// that let those rows hear mnemonics. The field gets them all.
+#[test]
+fn keys_typed_in_one_field_leave_the_other_rows_alone() {
+    let text = TextInput::fit(8).with_text("abc").shared();
+    let number = NumberInput::fit(4).with_value(5.0).shared();
+    let slider = Slider::fit(0, 100).with_value(50).shared();
+    let pick = Dropdown::fit()
+        .with_items(["One", "Two", "Three"])
+        .with_selected(1)
+        .shared();
+    let group = ButtonGroup::fit_horizontal()
+        .with_buttons(["A", "B", "C"])
+        .with_selected(1)
+        .shared();
+    let check = Checkbox::fit("&Check").shared();
+    let editor = TextEditor::new(Rect::sized(120, 50))
+        .with_text("xyz")
+        .shared();
+    let list = List::new(Rect::sized(120, 60))
+        .with_items(
+            ["one", "two", "three"]
+                .into_iter()
+                .map(ListItem::new)
+                .collect(),
+        )
+        .shared();
+    let target = TextInput::fit(8).shared();
+    let form = Form::new()
+        .row("&Text:", text.clone())
+        .row_natural("&Number:", number.clone())
+        .row("&Slider:", slider.clone())
+        .row_natural("&Pick:", pick.clone())
+        .row_natural("&Group:", group.clone())
+        .unlabeled(check.clone())
+        .row_top("&Editor:", editor.clone())
+        .row_top("&List:", list.clone())
+        .row("&Focus:", target.clone());
+    let mut root = Column::new();
+    let backend = MockBackend::new(600, 600);
+    backend.render(&mut root);
+    dialogs::show_dialog("Everything", DialogFrame::ok_cancel(form));
+    backend.render(&mut root);
+
+    let state = || {
+        format!(
+            "{:?}",
+            (
+                text.with(|w| w.value()),
+                number.with(|w| w.value()),
+                slider.with(|w| w.value()),
+                pick.with(|w| w.value()),
+                group.with(|w| w.value()),
+                check.with(|w| w.value()),
+                editor.with(|w| w.value()),
+                list.with(|w| w.selected_index()),
+            )
+        )
+    };
+    let before = state();
+    // Tab through every control, so that each row remembers its own.
+    for _ in 0..12 {
+        backend.keystroke(&mut root, Key::Named(NamedKey::Tab), Modifiers::default());
+    }
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    backend.keystroke(&mut root, Key::Char('f'), alt);
+    backend.render(&mut root);
+    assert!(target.with(TextInput::is_focused));
+    let before_typing = state();
+    assert_eq!(before, before_typing, "Tab alone changed something");
+
+    let none = Modifiers::default();
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    for (key, modifiers) in [
+        (Key::Char('h'), none),
+        (Key::Char('i'), none),
+        (Key::Named(NamedKey::Left), none),
+        (Key::Named(NamedKey::Right), none),
+        (Key::Named(NamedKey::Up), none),
+        (Key::Named(NamedKey::Down), none),
+        (Key::Named(NamedKey::Home), none),
+        (Key::Named(NamedKey::End), none),
+        (Key::Named(NamedKey::PageUp), none),
+        (Key::Named(NamedKey::PageDown), none),
+        (Key::Named(NamedKey::Space), none),
+        (Key::Char('!'), shift),
+        (Key::Named(NamedKey::Left), shift),
+        (Key::Named(NamedKey::Delete), none),
+        (Key::Named(NamedKey::Backspace), none),
+        (Key::Char('z'), none),
+    ] {
+        backend.keystroke(&mut root, key, modifiers);
+        backend.render(&mut root);
+        assert_eq!(state(), before_typing, "{key:?} reached another row");
+    }
+    assert_eq!(
+        target.with(|t| t.text().to_string()),
+        "hiz",
+        "the field got the keys"
+    );
+}
+
+/// Enter in a dialog presses its default button — but a multi-line editor
+/// takes it for a new line. Read-only, it leaves Enter to the button.
+#[test]
+fn enter_in_an_editor_starts_a_new_line() {
+    let editor = TextEditor::new(Rect::sized(160, 60)).shared();
+    let mut root = Column::new();
+    let backend = MockBackend::new(500, 400);
+    backend.render(&mut root);
+    let accepted = std::rc::Rc::new(std::cell::Cell::new(false));
+    dialogs::show_dialog(
+        "Note",
+        DialogFrame::ok_cancel(Form::new().row_top("&Note:", editor.clone())),
+    )
+    .on_accept({
+        let accepted = accepted.clone();
+        move |_, ()| accepted.set(true)
+    });
+    backend.render(&mut root);
+    let none = Modifiers::default();
+    backend.keystroke(&mut root, Key::Char('a'), none);
+    backend.keystroke(&mut root, Key::Named(NamedKey::Enter), none);
+    backend.keystroke(&mut root, Key::Char('b'), none);
+    backend.render(&mut root);
+    assert_eq!(
+        backend.dialogs().len(),
+        1,
+        "Enter in the editor keeps the dialog open"
+    );
+    assert_eq!(editor.with(|e| e.value()), "a\nb");
+
+    editor.update(|e| e.set_read_only(true));
+    backend.keystroke(&mut root, Key::Named(NamedKey::Enter), none);
+    backend.render(&mut root);
+    assert!(backend.dialogs().is_empty());
+    assert!(accepted.get(), "a read-only editor leaves Enter to OK");
 }

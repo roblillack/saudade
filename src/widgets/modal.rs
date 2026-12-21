@@ -461,6 +461,12 @@ impl Widget for Modal {
         self.open
     }
 
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.content
+            .as_ref()
+            .is_some_and(|c| c.takes_key(key, modifiers))
+    }
+
     fn popup_request(&self) -> Option<PopupRequest> {
         if !self.open {
             return None;

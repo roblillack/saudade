@@ -12,6 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Widget::takes_key(key, modifiers)`: a focused widget takes a key itself,
+  ahead of the accelerators around it. A `TextEditor` takes Enter for a new
+  line instead of pressing a dialog's default button — not when read-only.
+  Containers and wrappers answer for the child they have focused.
+- `MockBackend::keystroke(root, key, modifiers)` presses a key as the live
+  runtime hands it on: the key press, the text it types, and the release,
+  the rest dropped once a widget swallows the press.
+
 - Tasks: `spawn(async { … })` runs a flow of several steps — save the changes?
   → where to? → that failed — as one `async` block on the UI thread, in
   between events, instead of a chain of handlers. Every dialog handle is a
@@ -443,6 +451,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
   didn't — one pass over the whole buffer less per frame. (#125)
 
 ### Fixed
+
+- Enter in a multi-line editor in a dialog starts a new line, rather than
+  pressing the dialog's OK.
+- A button's or a checkbox's mnemonic swallows the rest of its keystroke, as
+  a caption's does.
 
 - Tab and Shift+Tab in a dialog with a form of several rows focus one
   control: no longer one more row's controls beside it at each press.

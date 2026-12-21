@@ -327,6 +327,9 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     fn accepts_accelerators(&self) -> bool {
         self.read(|w| w.accepts_accelerators())
     }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.read(|w| w.takes_key(key, modifiers))
+    }
     fn layout(&mut self, bounds: Rect) {
         self.with_mut(true, |w| w.layout(bounds));
     }

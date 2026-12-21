@@ -202,6 +202,17 @@ impl Row {
             .find(|&i| self.children[i].widget.bounds().contains(pos))
     }
 
+    /// Whether the focused child takes `event`'s key itself — see
+    /// [`Widget::takes_key`] — so that no accelerator around it gets it first.
+    fn focused_takes(&self, event: &Event) -> bool {
+        match event {
+            Event::KeyDown { key, modifiers } | Event::KeyUp { key, modifiers } => {
+                Widget::takes_key(self, *key, *modifiers)
+            }
+            _ => false,
+        }
+    }
+
     fn change_focus(&mut self, new_focus: Option<usize>, ctx: &mut EventCtx) {
         if new_focus == self.focused {
             // Already the branch the focus is in here — though the focus may
@@ -328,7 +339,7 @@ impl Widget for Row {
             // and act on it after the children borrow is released.
             let mut focus_next_from: Option<usize> = None;
             let mut focus_entered_at: Option<usize> = None;
-            let offer = super::offers_accelerators(event);
+            let offer = super::offers_accelerators(event) && !self.focused_takes(event);
             for (idx, child) in self.children.iter_mut().enumerate() {
                 if offer && child.widget.accepts_accelerators() && Some(idx) != self.focused {
                     child.widget.event(event, ctx);
@@ -433,6 +444,12 @@ impl Widget for Row {
         self.children
             .iter()
             .any(|c| c.widget.accepts_accelerators())
+    }
+
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.focused
+            .and_then(|i| self.children.get(i))
+            .is_some_and(|c| c.widget.takes_key(key, modifiers))
     }
 
     /// Holding the pointer: a press began a capture here, or the focused

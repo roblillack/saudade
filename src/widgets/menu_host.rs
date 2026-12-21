@@ -111,6 +111,10 @@ impl Widget for MenuBarHost {
         self.column.captures_pointer() || self.content().captures_pointer()
     }
 
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.content().takes_key(key, modifiers)
+    }
+
     fn focusable(&self) -> bool {
         self.column.focusable()
     }

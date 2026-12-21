@@ -290,6 +290,9 @@ impl Widget for Checkbox {
                 ctx.request_focus();
                 ctx.request_paint_rect(self.paint_bounds());
                 self.toggle(ctx);
+                // The rest of the keystroke — its text, where a backend types
+                // it, and its release — reaches nothing, as for a caption.
+                ctx.swallow_key_until_release();
                 ctx.consume_event();
             }
             Event::KeyDown { key, modifiers }

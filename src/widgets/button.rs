@@ -475,6 +475,9 @@ impl Widget for Button {
                 ctx.request_focus();
                 ctx.request_paint_rect(self.rect);
                 self.fire(ctx);
+                // The rest of the keystroke — its text, where a backend types
+                // it, and its release — reaches nothing, as for a caption.
+                ctx.swallow_key_until_release();
                 ctx.consume_event();
             }
             // Keyboard arm: Enter / Space while focused (or Enter anywhere when

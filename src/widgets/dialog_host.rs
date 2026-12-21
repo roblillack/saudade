@@ -645,6 +645,10 @@ where
         !self.dialogs.borrow().open.is_empty() || self.content.accepts_accelerators()
     }
 
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.content.takes_key(key, modifiers)
+    }
+
     fn layout(&mut self, bounds: Rect) {
         self.content.layout(bounds);
         let mut dialogs = self.dialogs.borrow_mut();

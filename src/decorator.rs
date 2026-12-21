@@ -121,6 +121,10 @@ pub trait Decorator {
     fn accepts_accelerators(&self) -> bool {
         self.inner().accepts_accelerators()
     }
+    /// See [`Widget::takes_key`].
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.inner().takes_key(key, modifiers)
+    }
     /// See [`Widget::fit`]. Nothing: the runtime fits the inner widget as the
     /// decorator's child.
     fn fit(&mut self, _painter: &Painter, _theme: &Theme) {}
@@ -221,6 +225,9 @@ impl<D: Decorator> Widget for D {
     }
     fn accepts_accelerators(&self) -> bool {
         Decorator::accepts_accelerators(self)
+    }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        Decorator::takes_key(self, key, modifiers)
     }
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
         Decorator::fit(self, painter, theme);

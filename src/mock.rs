@@ -430,6 +430,37 @@ impl MockBackend {
         outcome
     }
 
+    /// Press and release `key` with `modifiers` held, as the live runtime
+    /// hands a key press to the tree: the [`KeyDown`](Event::KeyDown), then
+    /// the [`Char`](Event::Char) it types — a letter, a space, a tab, but
+    /// nothing while Ctrl, Alt or the logo key is held (see
+    /// [`Modifiers::suppresses_text`]) — and the [`KeyUp`](Event::KeyUp). A
+    /// widget that [swallows](EventCtx::swallow_key_until_release) the press,
+    /// as a mnemonic does, drops the rest, as there.
+    pub fn keystroke(&self, root: &mut dyn Widget, key: Key, modifiers: Modifiers) {
+        if self
+            .dispatch(root, &Event::KeyDown { key, modifiers })
+            .swallowed
+        {
+            return;
+        }
+        let text = match key {
+            Key::Char(ch) => Some(ch),
+            Key::Named(NamedKey::Space) => Some(' '),
+            Key::Named(NamedKey::Tab) => Some('\t'),
+            _ => None,
+        };
+        if let Some(ch) = text
+            && !modifiers.suppresses_text()
+            && self
+                .dispatch(root, &Event::Char { ch, modifiers })
+                .swallowed
+        {
+            return;
+        }
+        self.dispatch(root, &Event::KeyUp { key, modifiers });
+    }
+
     /// Panic if repainting `before` — `root` painted before `event` — where
     /// `damage` says doesn't give `root` as it paints now.
     fn check_damage(
@@ -558,6 +589,7 @@ impl MockBackend {
             accepted_drop: ctx.accepted_drop,
             tick_at: ctx.tick_at,
             ime_area: self.ime_area(),
+            swallowed: ctx.swallow_key,
         }
     }
 
@@ -1068,6 +1100,11 @@ pub struct DispatchOutcome {
     /// `None` when the live runtime would have it turned off: no widget that
     /// takes text has the focus. The same as [`MockBackend::ime_area`] then.
     pub ime_area: Option<Rect>,
+    /// A widget asked for the rest of the key press to be dropped, with
+    /// [`EventCtx::swallow_key_until_release`]: the text it would type and
+    /// its release. [`MockBackend::keystroke`] heeds it, as the live runtime
+    /// does.
+    pub swallowed: bool,
 }
 
 /// Result of [`MockBackend::render`]. Holds a physical-pixel ARGB32

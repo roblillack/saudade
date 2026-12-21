@@ -512,6 +512,9 @@ impl Widget for Dialog {
     fn accepts_accelerators(&self) -> bool {
         self.modal.accepts_accelerators()
     }
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.modal.takes_key(key, modifiers)
+    }
     fn popup_request(&self) -> Option<PopupRequest> {
         self.modal.popup_request()
     }
@@ -673,21 +676,16 @@ impl Widget for MessageBody {
         self.body.accepts_accelerators()
     }
 
+    fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
+        self.body.takes_key(key, modifiers)
+    }
+
     fn popup_request(&self) -> Option<PopupRequest> {
         self.body.popup_request()
     }
 
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
         self.body.collect_popups(out);
-    }
-
-    fn on_dialog_key(
-        &mut self,
-        key: crate::event::Key,
-        modifiers: crate::event::Modifiers,
-        ctx: &mut EventCtx,
-    ) -> bool {
-        self.body.on_dialog_key(key, modifiers, ctx)
     }
 }
 

@@ -213,6 +213,15 @@ pub trait Widget {
         false
     }
 
+    /// Whether this widget, focused, takes `key` itself, ahead of the
+    /// accelerators of the widgets around it: a multi-line editor takes Enter
+    /// for a new line, where it would otherwise press a dialog's default
+    /// button. A container answers for the child it has focused. Default:
+    /// `false`.
+    fn takes_key(&self, _key: Key, _modifiers: Modifiers) -> bool {
+        false
+    }
+
     /// Size the widget to what it shows, measured with the fonts and the theme
     /// it is painted with: a [`Label::fit`](crate::Label::fit) to its text, a
     /// [`Button::fit`](crate::Button::fit) to its label.
@@ -441,6 +450,9 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     }
     fn accepts_accelerators(&self) -> bool {
         self.borrow().accepts_accelerators()
+    }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.borrow().takes_key(key, modifiers)
     }
     fn layout(&mut self, bounds: Rect) {
         self.borrow_mut().layout(bounds);
