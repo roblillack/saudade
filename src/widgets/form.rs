@@ -1,6 +1,9 @@
 //! Two-column form layout: aligned mnemonic captions on the left, controls on
 //! the right.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crate::decorator::Decorator;
 use crate::event::EventCtx;
 use crate::geometry::Rect;
@@ -269,6 +272,34 @@ impl Form {
         self.inner.push(widget);
     }
 
+    /// Add a heading across both columns — `title` beside an etched line —
+    /// to start a section of the form's rows under.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let form = Form::new()
+    ///     .section("Start point")
+    ///     .row("&X:", NumberInput::fit(5))
+    ///     .section("End point")
+    ///     .row("X&:", NumberInput::fit(5));
+    /// # let _ = form;
+    /// ```
+    pub fn section(mut self, title: impl Into<String>) -> Self {
+        self.push_section(title);
+        self
+    }
+
+    /// Append a section heading — see [`section`](Self::section).
+    pub fn push_section(&mut self, title: impl Into<String>) {
+        self.push_full_width(
+            Row::new()
+                .with_spacing(6)
+                .with_align(Align::Center)
+                .add(Label::fit(title))
+                .add_fill(crate::widgets::Bevel::horizontal()),
+        );
+    }
+
     /// Add the rows `build` adds as a group that is enabled while
     /// `predicate` says so, and disabled — captions greyed with their
     /// controls — otherwise. `build` adds the rows to the form itself, with
@@ -322,6 +353,55 @@ impl Form {
             enabled,
         });
         self.redraw.get_or_insert_with(Redraw::polling);
+    }
+
+    /// Add the rows `build` adds as a group that is shown while `predicate`
+    /// says so, and hidden — captions and all, the rows below closing up —
+    /// otherwise. `build` adds the rows to the form itself, with any of its
+    /// `push_*` methods.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Copy, PartialEq)]
+    /// enum Repeat { Never, Weekly }
+    /// let repeat = shared(Repeat::Never);
+    /// let form = Form::new()
+    ///     .row_natural(
+    ///         "&Repeat:",
+    ///         Dropdown::fit()
+    ///             .with_choices([(Repeat::Never, "Never"), (Repeat::Weekly, "Every week")])
+    ///             .bind(&repeat, |r| r),
+    ///     )
+    ///     .visible_group(clone!(repeat, move || repeat.get() == Repeat::Weekly), |form| {
+    ///         form.push_row_natural("&Until:", TextInput::fit(10));
+    ///     });
+    /// # let _ = form;
+    /// ```
+    pub fn visible_group(
+        mut self,
+        predicate: impl FnMut() -> bool + 'static,
+        build: impl FnOnce(&mut Form),
+    ) -> Self {
+        self.push_visible_group(predicate, build);
+        self
+    }
+
+    /// Append a group of rows that is shown while `predicate` says so — see
+    /// [`visible_group`](Self::visible_group).
+    pub fn push_visible_group(
+        &mut self,
+        predicate: impl FnMut() -> bool + 'static,
+        build: impl FnOnce(&mut Form),
+    ) {
+        let start = self.inner.len();
+        build(self);
+        let predicate = Rc::new(RefCell::new(predicate));
+        for i in start..self.inner.len() {
+            let predicate = predicate.clone();
+            self.inner.wrap_child(i, move |row| {
+                Box::new(row.visible_when(move || (predicate.borrow_mut())()))
+            });
+        }
     }
 }
 

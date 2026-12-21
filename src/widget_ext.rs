@@ -1,13 +1,13 @@
 //! [`WidgetExt`], the methods every widget has on top of [`Widget`]'s hooks.
 
 use crate::decorator::Decorator;
-use crate::event::{Event, EventCtx};
+use crate::event::{Event, EventCtx, Key, Modifiers};
 use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::shared::{Reads, Shared, shared, track};
 use crate::theme::Theme;
-use crate::widget::Widget;
+use crate::widget::{PopupRequest, Widget};
 use crate::widgets::{MenuItem, WithContextMenu};
 
 /// Methods every widget has, on top of [`Widget`]'s hooks.
@@ -181,6 +181,36 @@ pub trait WidgetExt: Widget + Sized + 'static {
         }
     }
 
+    /// Show the widget while `predicate` says so, and hide it otherwise: set
+    /// from it now, and again whenever a [`Shared`] value it read has
+    /// changed. Hidden, the widget takes no room in its
+    /// [`Row`](crate::Row) or [`Column`](crate::Column) — the others close
+    /// up — and neither paints nor takes events or the focus.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let advanced = shared(false);
+    /// let form = Column::new()
+    ///     .with_spacing(8)
+    ///     .add(Checkbox::fit("Show &advanced settings").bind(&advanced, |a| a))
+    ///     .add(
+    ///         Form::new()
+    ///             .row("&Proxy:", TextInput::fit(24))
+    ///             .visible_when(clone!(advanced, move || advanced.get())),
+    ///     );
+    /// # let _ = form;
+    /// ```
+    fn visible_when(self, mut predicate: impl FnMut() -> bool + 'static) -> Shown<Self> {
+        let (visible, reads) = track(&mut predicate);
+        Shown {
+            widget: self,
+            predicate: Box::new(predicate),
+            visible,
+            reads: Some(reads),
+            redraw: Redraw::polling(),
+        }
+    }
+
     /// Run `on_commit` each time the user is done editing a bound control in
     /// the widget — a [bound](crate::ValueWidget::bind) field, slider,
     /// checkbox, list or control of the app's own, anywhere inside it: when
@@ -221,6 +251,121 @@ pub trait WidgetExt: Widget + Sized + 'static {
 }
 
 impl<W: Widget + 'static> WidgetExt for W {}
+
+/// A widget shown only while a predicate says so: see
+/// [`WidgetExt::visible_when`].
+pub struct Shown<W> {
+    widget: W,
+    predicate: Box<dyn FnMut() -> bool>,
+    visible: bool,
+    /// What the predicate read the last time it ran; `None` before it has.
+    reads: Option<Reads>,
+    redraw: Redraw,
+}
+
+impl<W> Shown<W> {
+    /// The widget inside.
+    pub fn widget(&self) -> &W {
+        &self.widget
+    }
+
+    /// The widget inside, to change.
+    pub fn widget_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W: Widget> Decorator for Shown<W> {
+    type Inner = W;
+    fn inner(&self) -> &W {
+        &self.widget
+    }
+    fn inner_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        if self.reads.as_ref().is_some_and(|r| !r.changed()) {
+            return;
+        }
+        let (visible, reads) = track(&mut self.predicate);
+        self.reads = Some(reads);
+        if visible != self.visible {
+            self.visible = visible;
+            if !visible {
+                self.widget.set_focused(false);
+            }
+            ctx.request_layout();
+        }
+    }
+    fn is_visible(&self) -> bool {
+        self.visible && self.widget.is_visible()
+    }
+    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
+        if self.visible {
+            self.widget.paint(painter, theme);
+        }
+    }
+    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
+        if self.visible {
+            self.widget.paint_overlay(painter, theme);
+        }
+    }
+    fn paint_bounds(&self) -> Rect {
+        if self.visible {
+            self.widget.paint_bounds()
+        } else {
+            let b = self.widget.bounds();
+            Rect::new(b.x, b.y, 0, 0)
+        }
+    }
+    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        if self.visible || matches!(event, Event::Tick) {
+            self.widget.event(event, ctx);
+        }
+    }
+    fn captures_pointer(&self) -> bool {
+        self.visible && self.widget.captures_pointer()
+    }
+    fn focusable(&self) -> bool {
+        self.visible && self.widget.focusable()
+    }
+    fn accepts_accelerators(&self) -> bool {
+        self.visible && self.widget.accepts_accelerators()
+    }
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.visible && self.widget.takes_key(key, modifiers)
+    }
+    fn popup_request(&self) -> Option<PopupRequest> {
+        self.visible.then(|| self.widget.popup_request()).flatten()
+    }
+    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
+        if self.visible {
+            self.widget.collect_popups(out);
+        }
+    }
+    fn focus_first(&mut self) -> bool {
+        self.visible && self.widget.focus_first()
+    }
+    fn focus_last(&mut self) -> bool {
+        self.visible && self.widget.focus_last()
+    }
+    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
+        self.visible && self.widget.focus_next(dir, ctx)
+    }
+    fn focus_count(&self) -> usize {
+        if self.visible {
+            self.widget.focus_count()
+        } else {
+            0
+        }
+    }
+    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        self.visible && self.widget.on_dialog_key(key, modifiers, ctx)
+    }
+}
 
 /// A widget that hears when the user is done editing a bound control in it:
 /// see [`WidgetExt::on_commit`].
@@ -439,6 +584,93 @@ where
 mod tests {
     use crate::mock::MockBackend;
     use crate::*;
+
+    #[test]
+    fn a_hidden_widget_takes_no_room_and_the_others_close_up() {
+        let more = shared(false);
+        let top = Label::new(Rect::sized(80, 20), "Top").shared();
+        let middle = Label::new(Rect::sized(80, 20), "Middle")
+            .visible_when(clone!(more, move || more.get()))
+            .shared();
+        let bottom = Label::new(Rect::sized(80, 20), "Bottom").shared();
+        let mut root = Column::new()
+            .with_spacing(4)
+            .with_align(Align::Start)
+            .add(top.clone())
+            .add(middle.clone())
+            .add(bottom.clone());
+        let mock = MockBackend::new(100, 100);
+        mock.render(&mut root);
+        assert!(!middle.is_visible());
+        assert_eq!(bottom.bounds().y, 24);
+
+        more.set(true);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert!(middle.is_visible());
+        assert_eq!(middle.bounds().y, 24);
+        assert_eq!(bottom.bounds().y, 48);
+
+        // A form's group hides its rows, captions and all.
+        let two = TextInput::fit(5).shared();
+        let three = TextInput::fit(5).shared();
+        let form = Form::new()
+            .row("&One:", TextInput::fit(5))
+            .visible_group(clone!(more, move || more.get()), |form| {
+                form.push_row("&Two:", two.clone());
+            })
+            .row("T&hree:", three.clone());
+        let mut root = Column::new().with_align(Align::Start).add(form);
+        mock.render(&mut root);
+        let two_at = two.bounds().y;
+        assert!(three.bounds().y > two_at);
+        more.set(false);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(three.bounds().y, two_at, "the rows below close up");
+        assert!(!two.with(TextInput::is_focused));
+        // Alt+W, the hidden row's mnemonic, doesn't reach its field.
+        mock.keystroke(
+            &mut root,
+            Key::Char('w'),
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        );
+        assert!(!two.with(TextInput::is_focused));
+    }
+
+    #[test]
+    fn a_row_tells_a_child_the_pointer_left_it() {
+        let left = shared(0);
+        struct Hover(Rect, Shared<i32>);
+        impl Widget for Hover {
+            fn bounds(&self) -> Rect {
+                self.0
+            }
+            fn layout(&mut self, bounds: Rect) {
+                self.0 = bounds;
+            }
+            fn paint(&mut self, _: &mut crate::Painter, _: &Theme) {}
+            fn event(&mut self, event: &Event, _: &mut EventCtx) {
+                if matches!(event, Event::PointerLeave) {
+                    self.1.update(|n| *n += 1);
+                }
+            }
+        }
+        let mut root = Row::new()
+            .add(Hover(Rect::sized(50, 20), left.clone()))
+            .add(Label::new(Rect::sized(50, 20), "Other"));
+        let mock = MockBackend::new(100, 20);
+        mock.render(&mut root);
+        let to = |x| Event::PointerMove {
+            pos: Point::new(x, 10),
+        };
+        mock.dispatch(&mut root, &to(10));
+        mock.dispatch(&mut root, &to(20));
+        assert_eq!(left.get(), 0);
+        mock.dispatch(&mut root, &to(70));
+        assert_eq!(left.get(), 1);
+    }
 
     #[test]
     fn a_commit_is_heard_once_an_edit_ends() {

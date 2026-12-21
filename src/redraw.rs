@@ -367,6 +367,11 @@ impl WindowRedraw {
         if self.root.poll_child.get() {
             poll(root, ctx);
         }
+        if std::mem::take(&mut ctx.layout_requested) {
+            let bounds = root.bounds();
+            root.layout(bounds);
+            ctx.request_paint();
+        }
         let flags = self.root.flags.replace(0);
         if flags & CHILD != 0 {
             collect(root, &mut out);

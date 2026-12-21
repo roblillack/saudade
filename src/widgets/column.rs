@@ -32,6 +32,8 @@ pub struct Column {
     /// modal dialogs actually modal.
     overlays: Vec<Box<dyn Widget>>,
     captured: Option<usize>,
+    /// The child the pointer was last over, which is told when it leaves.
+    hovered: Option<usize>,
     focused: Option<usize>,
     /// True while the focused child's focus is *visually* suspended because a
     /// menu or a modal overlay is up and owns the keyboard. The focus index in
@@ -61,6 +63,7 @@ impl Column {
             redraw: Redraw::new(),
             overlays: Vec::new(),
             captured: None,
+            hovered: None,
             focused: None,
             focus_suspended: false,
             spacing: 0,
@@ -275,6 +278,19 @@ impl Column {
     }
 
     /// The child at `index`, in add order, to change.
+    /// Put the child at `index` inside what `wrap` makes of it.
+    pub(crate) fn wrap_child(
+        &mut self,
+        index: usize,
+        wrap: impl FnOnce(Box<dyn Widget>) -> Box<dyn Widget>,
+    ) {
+        if let Some(child) = self.children.get_mut(index) {
+            let placeholder: Box<dyn Widget> = Box::new(Column::new());
+            let widget = std::mem::replace(&mut child.widget, placeholder);
+            child.widget = wrap(widget);
+        }
+    }
+
     pub(crate) fn child_mut(&mut self, index: usize) -> Option<&mut (dyn Widget + 'static)> {
         self.children.get_mut(index).map(|c| c.widget.as_mut())
     }
@@ -421,6 +437,10 @@ impl Default for Column {
 }
 
 impl Widget for Column {
+    fn focus_rect(&self) -> Option<Rect> {
+        focus::rect(&self.children, self.focused)
+    }
+
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -455,16 +475,18 @@ impl Widget for Column {
         self.laid_out = true;
 
         let inner = bounds.inset(self.padding);
-        let modes: Vec<SizeMode> = self
-            .children
-            .iter()
-            .map(|c| c.mode.resolve(c.natural.h))
-            .collect();
-        let spans = flex::spans(&modes, inner.y, inner.h, self.spacing);
-        for (child, (y, h)) in self.children.iter_mut().zip(spans) {
-            let (x, w) = flex::across(self.align, inner.x, inner.w, child.natural.w);
-            child.widget.layout(Rect::new(x, y, w, h));
-        }
+        let align = self.align;
+        flex::lay_out(
+            &mut self.children,
+            |s| s.h,
+            inner.y,
+            inner.h,
+            self.spacing,
+            |child, y, h| {
+                let (x, w) = flex::across(align, inner.x, inner.w, child.natural.w);
+                child.widget.layout(Rect::new(x, y, w, h));
+            },
+        );
 
         // Overlays float over the whole column, so they receive the
         // column's bounds rather than a slot.
@@ -606,6 +628,18 @@ impl Widget for Column {
                 }
                 Some(TabAction::Swallow) if focus::count(&self.children) >= 2 => return,
                 _ => {}
+            }
+        }
+
+        if matches!(event, Event::PointerMove { .. }) {
+            // A child the pointer moved off hears so, as the window tells
+            // the whole tree when the pointer leaves it.
+            let over = self.choose_target(event);
+            if over != self.hovered {
+                if let Some(child) = self.hovered.and_then(|i| self.children.get_mut(i)) {
+                    child.widget.event(&Event::PointerLeave, ctx);
+                }
+                self.hovered = over;
             }
         }
 

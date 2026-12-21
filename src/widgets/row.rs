@@ -25,6 +25,8 @@ pub struct Row {
     children: Vec<Child>,
     redraw: Redraw,
     captured: Option<usize>,
+    /// The child the pointer was last over, which is told when it leaves.
+    hovered: Option<usize>,
     focused: Option<usize>,
     /// Logical pixels between neighbouring children.
     spacing: i32,
@@ -44,6 +46,7 @@ impl Row {
             children: Vec::new(),
             redraw: Redraw::new(),
             captured: None,
+            hovered: None,
             focused: None,
             spacing: 0,
             padding: 0,
@@ -259,6 +262,10 @@ impl Default for Row {
 }
 
 impl Widget for Row {
+    fn focus_rect(&self) -> Option<Rect> {
+        focus::rect(&self.children, self.focused)
+    }
+
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -290,16 +297,18 @@ impl Widget for Row {
         self.laid_out = true;
 
         let inner = bounds.inset(self.padding);
-        let modes: Vec<SizeMode> = self
-            .children
-            .iter()
-            .map(|c| c.mode.resolve(c.natural.w))
-            .collect();
-        let spans = flex::spans(&modes, inner.x, inner.w, self.spacing);
-        for (child, (x, w)) in self.children.iter_mut().zip(spans) {
-            let (y, h) = flex::across(self.align, inner.y, inner.h, child.natural.h);
-            child.widget.layout(Rect::new(x, y, w, h));
-        }
+        let align = self.align;
+        flex::lay_out(
+            &mut self.children,
+            |s| s.w,
+            inner.x,
+            inner.w,
+            self.spacing,
+            |child, x, w| {
+                let (y, h) = flex::across(align, inner.y, inner.h, child.natural.h);
+                child.widget.layout(Rect::new(x, y, w, h));
+            },
+        );
     }
 
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -393,6 +402,18 @@ impl Widget for Row {
                 }
                 Some(TabAction::Swallow) if focus::count(&self.children) >= 2 => return,
                 _ => {}
+            }
+        }
+
+        if matches!(event, Event::PointerMove { .. }) {
+            // A child the pointer moved off hears so, as the window tells
+            // the whole tree when the pointer leaves it.
+            let over = self.choose_target(event);
+            if over != self.hovered {
+                if let Some(child) = self.hovered.and_then(|i| self.children.get_mut(i)) {
+                    child.widget.event(&Event::PointerLeave, ctx);
+                }
+                self.hovered = over;
             }
         }
 
