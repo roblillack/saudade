@@ -1,4 +1,4 @@
-use crate::event::{Event, EventCtx, Key, MouseButton, NamedKey};
+use crate::event::{Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::font::FontFamily;
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
@@ -6,7 +6,7 @@ use crate::redraw::Redraw;
 use crate::shared::{Reads, track};
 use crate::svg::SvgImage;
 use crate::theme::Theme;
-use crate::widget::Widget;
+use crate::widget::{DefaultShown, Widget};
 use crate::widgets::mnemonic::{ParsedLabel, parse_label};
 
 type ClickHandler = Box<dyn FnMut(&mut Button, &mut EventCtx)>;
@@ -57,6 +57,9 @@ pub struct Button {
     /// Optional glyph drawn left of the label, in the label's color.
     icon: Option<SvgImage>,
     default: bool,
+    /// Which button of the window or dialog shows as its default, as the
+    /// runtime last told: see [`Widget::show_default`].
+    default_shown: DefaultShown,
     press: Press,
     armed: bool,
     focused: bool,
@@ -88,6 +91,7 @@ impl Button {
             label,
             icon: None,
             default: false,
+            default_shown: DefaultShown::Default,
             press: Press::None,
             armed: false,
             focused: false,
@@ -140,6 +144,10 @@ impl Button {
         self
     }
 
+    /// Make this the window's — or the dialog's — default button: the one
+    /// Enter presses wherever the focus is, drawn with a heavier border. The
+    /// focus on another button takes that over: Enter presses the focused
+    /// button, which shows as the default until the focus leaves it.
     pub fn with_default(mut self, default: bool) -> Self {
         self.default = default;
         self
@@ -191,7 +199,9 @@ impl Button {
     }
 
     /// Whether this is the window's default button, which Enter presses
-    /// wherever the focus is — see [`with_default`](Self::with_default).
+    /// wherever the focus is — but on another button, which Enter presses
+    /// instead, and which shows as the default while it has the focus. See
+    /// [`with_default`](Self::with_default).
     pub fn is_default(&self) -> bool {
         self.default
     }
@@ -200,6 +210,18 @@ impl Button {
         if default != self.default {
             self.default = default;
             self.redraw.request();
+        }
+    }
+
+    /// Whether the button shows as the default: it is the default button and
+    /// Enter presses it, or the focus is on it, which takes Enter from the
+    /// default button. A button can show as the default only where there is a
+    /// default button.
+    pub(crate) fn shows_default(&self) -> bool {
+        match self.default_shown {
+            DefaultShown::None => false,
+            DefaultShown::Default => self.default,
+            DefaultShown::Focused => self.focused,
         }
     }
 
@@ -394,7 +416,7 @@ impl Widget for Button {
         let pressed_visual = self.press != Press::None && self.armed;
         // The painter decides per-scale whether the frame needs a crisp
         // physical-pixel pass — this widget just hands it logical bounds.
-        painter.button(self.rect, theme, pressed_visual, self.default);
+        painter.button(self.rect, theme, pressed_visual, self.shows_default());
 
         // When pressed, push the label one pixel down/right for tactile feel.
         let mut label_rect = self.rect;
@@ -416,7 +438,7 @@ impl Widget for Button {
         // collide with the raised bevel highlights. `focus_rect` applies the
         // same per-scale crisp treatment as the frame.
         if self.focused && self.enabled {
-            let inset = if self.default { 4 } else { 3 };
+            let inset = if self.shows_default() { 4 } else { 3 };
             painter.focus_rect(self.rect.inset(inset), theme.text);
         }
     }
@@ -536,6 +558,27 @@ impl Widget for Button {
 
     fn captures_pointer(&self) -> bool {
         self.press == Press::Mouse
+    }
+
+    /// Focused, the button takes Enter ahead of the dialog's default button:
+    /// Enter presses the button the focus is on.
+    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
+        self.focused
+            && self.enabled
+            && key == Key::Named(NamedKey::Enter)
+            && !modifiers.has_command()
+    }
+
+    fn has_default_button(&mut self) -> bool {
+        self.default
+    }
+
+    fn show_default(&mut self, shown: DefaultShown) {
+        let was = self.shows_default();
+        self.default_shown = shown;
+        if self.shows_default() != was {
+            self.redraw.request();
+        }
     }
 
     fn button_label(&self) -> Option<&str> {
@@ -676,5 +719,77 @@ mod tests {
         count.set(2);
         backend.dispatch(&mut button, &Event::Tick);
         assert_eq!(button.label(), "Attached: 2…");
+    }
+
+    #[test]
+    fn the_focused_button_takes_over_from_the_default_one() {
+        use crate::WidgetExt;
+        use crate::mock::MockBackend;
+        use crate::widgets::{Container, TextInput};
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let (oks, cancels) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (o, c) = (oks.clone(), cancels.clone());
+        let input = TextInput::new(Rect::new(10, 10, 150, 22)).shared();
+        let ok = Button::new(Rect::new(10, 50, 70, 26), "OK")
+            .with_default(true)
+            .on_click(move |_, _| o.set(o.get() + 1))
+            .shared();
+        let cancel = Button::new(Rect::new(90, 50, 70, 26), "Cancel")
+            .on_click(move |_, _| c.set(c.get() + 1))
+            .shared();
+        let mut root = Container::new(200, 100)
+            .add(input.clone())
+            .add(ok.clone())
+            .add(cancel.clone());
+        let backend = MockBackend::new(200, 100).with_damage_check(true);
+        backend.render(&mut root);
+        let press = |root: &mut Container, key: NamedKey| {
+            backend.keystroke(root, Key::Named(key), Modifiers::default());
+        };
+        let shown = || {
+            (
+                ok.with(Button::shows_default),
+                cancel.with(Button::shows_default),
+            )
+        };
+
+        press(&mut root, NamedKey::Tab);
+        assert!(input.with(|i| i.is_focused()));
+        assert_eq!(shown(), (true, false), "the default button shows as such");
+
+        press(&mut root, NamedKey::Tab);
+        assert!(ok.with(Button::is_focused));
+        assert_eq!(shown(), (true, false), "focused, it still does");
+
+        press(&mut root, NamedKey::Tab);
+        assert!(cancel.with(Button::is_focused));
+        assert_eq!(shown(), (false, true), "the focused button takes over");
+        press(&mut root, NamedKey::Enter);
+        assert_eq!((oks.get(), cancels.get()), (0, 1), "and Enter presses it");
+
+        press(&mut root, NamedKey::Tab);
+        assert!(input.with(|i| i.is_focused()));
+        assert_eq!(shown(), (true, false), "off a button, the default is back");
+        press(&mut root, NamedKey::Enter);
+        assert_eq!((oks.get(), cancels.get()), (1, 1), "and Enter presses it");
+    }
+
+    #[test]
+    fn without_a_default_button_none_shows_as_one() {
+        use crate::WidgetExt;
+        use crate::mock::MockBackend;
+        use crate::widgets::Container;
+
+        let a = Button::new(Rect::new(10, 10, 70, 26), "A").shared();
+        let b = Button::new(Rect::new(90, 10, 70, 26), "B").shared();
+        let mut root = Container::new(200, 60).add(a.clone()).add(b.clone());
+        let backend = MockBackend::new(200, 60);
+        backend.render(&mut root);
+        backend.keystroke(&mut root, Key::Named(NamedKey::Tab), Modifiers::default());
+        assert!(a.with(Button::is_focused));
+        assert!(!a.with(Button::shows_default));
+        assert!(!b.with(Button::shows_default));
     }
 }

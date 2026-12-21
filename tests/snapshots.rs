@@ -1555,13 +1555,14 @@ fn tab_propagates_through_single_child_outer_container() {
     );
 }
 
-/// A default button fires on Enter regardless of which sibling holds
-/// focus — the classic Win 3.1 "OK is the Enter target in any dialog"
-/// behavior. Once it fires, the focused widget must not also see the
-/// Enter (otherwise a focused List would also activate its current
-/// item).
+/// A default button fires on Enter from any focus but another button's —
+/// the classic Win 3.1 "OK is the Enter target in any dialog" behavior.
+/// Once it fires, the focused widget must not also see the Enter
+/// (otherwise a focused List would also activate its current item). A
+/// focused button takes Enter itself, so tabbing to Cancel and pressing
+/// Enter cancels.
 #[test]
-fn default_button_fires_on_enter_from_any_focus() {
+fn default_button_fires_on_enter_from_any_focus_but_a_button() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1611,8 +1612,7 @@ fn default_button_fires_on_enter_from_any_focus() {
     press_enter(&mut c);
     assert_eq!(*fired.borrow(), vec!["OK".to_string()]);
 
-    // Focus the Cancel button via Tab and confirm Enter still fires OK
-    // (default beats focused non-default per the explicit request).
+    // Focus the Cancel button via Tab: Enter now presses Cancel, not OK.
     fired.borrow_mut().clear();
     let tab = Event::KeyDown {
         key: Key::Named(NamedKey::Tab),
@@ -1632,8 +1632,8 @@ fn default_button_fires_on_enter_from_any_focus() {
     press_enter(&mut c);
     assert_eq!(
         *fired.borrow(),
-        vec!["OK".to_string()],
-        "Enter on focused Cancel should still fire default OK"
+        vec!["Cancel".to_string()],
+        "Enter on focused Cancel should fire Cancel, not the default OK"
     );
 
     // Walk back from Cancel to OK with Shift+Tab and press Enter —

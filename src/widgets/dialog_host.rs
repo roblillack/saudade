@@ -955,6 +955,26 @@ mod tests {
     }
 
     #[test]
+    fn enter_presses_the_button_tabbed_to_rather_than_the_default() {
+        let confirmed = Rc::new(Cell::new(0));
+        let cancelled = Rc::new(Cell::new(0));
+        let (c, x) = (confirmed.clone(), cancelled.clone());
+        let (backend, mut host, _) = window(move |cx| {
+            let (c, x) = (c.clone(), x.clone());
+            cx.show_confirm("Overwrite", "Replace the file?", "Replace", move |_| {
+                c.set(c.get() + 1)
+            })
+            .with_cancel_label("Keep")
+            .with_default_button(0)
+            .on_cancel(move |_| x.set(x.get() + 1));
+        });
+        click(&backend, &mut host, center(SHOW));
+        press(&backend, &mut host, NamedKey::Tab);
+        press(&backend, &mut host, NamedKey::Enter);
+        assert_eq!((confirmed.get(), cancelled.get()), (0, 1));
+    }
+
+    #[test]
     fn confirm_handle_supports_custom_cancel_label_omission_and_default() {
         let confirmed = Rc::new(Cell::new(0));
         let cancelled = Rc::new(Cell::new(0));

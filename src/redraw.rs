@@ -351,11 +351,15 @@ impl WindowRedraw {
         Redraw(self.root.clone())
     }
 
-    /// After an event, and once before the first frame: link the tree if it
-    /// needs it, call [`Widget::on_update`] on the widgets that poll, and add
+    /// After an event, and once before the first frame: settle which button
+    /// shows as the default, link the tree if it needs it, call
+    /// [`Widget::on_update`] on the widgets that poll, and add
     /// what the tree's handles asked for to `ctx` — rectangles to its damage,
     /// or the whole window.
     pub(crate) fn update(&self, root: &mut dyn Widget, ctx: &mut EventCtx) {
+        // The focus may have moved onto a button, or off one, which then
+        // shows as the default in place of the default button, or stops to.
+        crate::widget::show_default_button(root);
         let mut out = Collected::default();
         if !self.linked.get() || RELINK.take() {
             self.link(root, &mut out);

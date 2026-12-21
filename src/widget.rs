@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::event::{Event, EventCtx, Key, Modifiers};
+use crate::event::{Event, EventCtx, Key, Modifiers, NamedKey};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -451,6 +451,56 @@ pub trait Widget {
     fn on_dialog_key(&mut self, _key: Key, _modifiers: Modifiers, _ctx: &mut EventCtx) -> bool {
         false
     }
+
+    /// Whether this widget is, or holds, a [default](crate::Button::with_default)
+    /// button — not counting the ones in a dialog it holds, which keeps its
+    /// own. The runtime asks after every event, see
+    /// [`show_default`](Self::show_default). Default: whether any child does,
+    /// found through [`for_each_child`](Self::for_each_child).
+    #[doc(hidden)]
+    fn has_default_button(&mut self) -> bool {
+        let mut found = false;
+        self.for_each_child(&mut |child| found |= child.has_default_button());
+        found
+    }
+
+    /// Tell the buttons in this widget which of them shows as the default —
+    /// the one Enter presses. A focused button takes Enter, so once the focus
+    /// is on one, it shows as the default in place of the default button.
+    /// Default: tell every child, found through
+    /// [`for_each_child`](Self::for_each_child).
+    #[doc(hidden)]
+    fn show_default(&mut self, shown: DefaultShown) {
+        self.for_each_child(&mut |child| child.show_default(shown));
+    }
+}
+
+/// Which button shows as the default in a window or a dialog: see
+/// [`Widget::show_default`].
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultShown {
+    /// There is no default button: none shows as one.
+    None,
+    /// Enter presses the default button, which shows as one.
+    Default,
+    /// The focused widget takes Enter itself: a focused button shows as the
+    /// default, and the default button doesn't.
+    Focused,
+}
+
+/// Work out which button of the window or dialog `root` shows as the default
+/// — see [`Widget::show_default`] — and tell them. A dialog in it does the
+/// same for its own.
+pub(crate) fn show_default_button(root: &mut dyn Widget) {
+    let shown = if !root.has_default_button() {
+        DefaultShown::None
+    } else if root.takes_key(Key::Named(NamedKey::Enter), Modifiers::default()) {
+        DefaultShown::Focused
+    } else {
+        DefaultShown::Default
+    };
+    root.show_default(shown);
 }
 
 /// A widget shared with the handlers that change it: the tree holds one clone

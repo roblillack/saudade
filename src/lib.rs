@@ -125,6 +125,8 @@ pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use tasks::{close_window, next_frame, spawn};
 pub use theme::Theme;
 pub use waker::Waker;
+#[doc(hidden)]
+pub use widget::DefaultShown;
 pub use widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
 pub use widget_ext::{Repainting, Updating, Watching, WidgetExt};
 pub use widgets::{
