@@ -337,13 +337,13 @@ mod tests {
     // differs from an enabled one only in its label.
 
     use saudade::mock::MockBackend;
-    use saudade::{Damage, Font, Key, Modifiers, MouseButton, NamedKey, Point};
+    use saudade::{Damage, Font, Key, Modifiers, MouseButton, NamedKey, Point, Rect};
 
     // Where the layout puts the widgets the tests click and expect repainted.
-    const LIST_RECT: Rect = Rect::new(12, 48, 230, 174);
-    const NAME_RECT: Rect = Rect::new(318, 48, 92, 24);
-    const CREATE_RECT: Rect = Rect::new(12, 234, 72, 26);
-    const DELETE_RECT: Rect = Rect::new(172, 234, 72, 26);
+    const LIST_RECT: Rect = Rect::new(12, 48, 222, 166);
+    const NAME_RECT: Rect = Rect::new(310, 48, 92, 24);
+    const CREATE_RECT: Rect = Rect::new(12, 226, 72, 26);
+    const DELETE_RECT: Rect = Rect::new(172, 226, 72, 26);
 
     /// The window, and a backend as big as it.
     fn open() -> (MockBackend, impl Widget) {
