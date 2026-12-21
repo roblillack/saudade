@@ -63,6 +63,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake};
+use std::time::{Duration, Instant};
 
 type Task = Pin<Box<dyn Future<Output = ()>>>;
 
@@ -77,6 +78,10 @@ thread_local! {
     static FRAME_WAITERS: RefCell<Vec<std::task::Waker>> = const { RefCell::new(Vec::new()) };
     /// Whether [`close_window`] was called.
     static CLOSE: Cell<bool> = const { Cell::new(false) };
+    /// The tasks [sleeping](sleep), each with when it wakes.
+    static TIMERS: RefCell<Vec<(Instant, std::task::Waker)>> = const { RefCell::new(Vec::new()) };
+    /// How far a test moved the clock on: see [`advance_clock`].
+    static CLOCK: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
 /// The running app's waker, which a task woken from another thread wakes the
@@ -302,5 +307,199 @@ mod tests {
         spawn_with(&count, |count| async move { count.set(10) });
         run_ready();
         assert_eq!(count.get(), 10);
+    }
+}
+
+/// Now, as far as the tasks [sleeping](sleep) are concerned: a test moves
+/// it on with `MockBackend::advance`.
+fn now() -> Instant {
+    Instant::now() + CLOCK.get()
+}
+
+/// Move the tasks' clock on by `by`, for a test.
+pub(crate) fn advance_clock(by: Duration) {
+    CLOCK.set(CLOCK.get() + by);
+}
+
+/// Wake the tasks whose sleep is over, and say when the next one is due, in
+/// real time: what the runtime does before it waits again.
+pub(crate) fn fire_timers() -> Option<Instant> {
+    let now = now();
+    let due: Vec<std::task::Waker> = TIMERS.with_borrow_mut(|timers| {
+        let (due, waiting) = std::mem::take(timers)
+            .into_iter()
+            .partition(|(at, _)| *at <= now);
+        *timers = waiting;
+        due.into_iter().map(|(_, waker)| waker).collect()
+    });
+    for waker in due {
+        waker.wake();
+    }
+    let offset = CLOCK.get();
+    TIMERS
+        .with_borrow(|timers| timers.iter().map(|(at, _)| *at).min())
+        .map(|at| at.checked_sub(offset).unwrap_or(at))
+}
+
+/// Wait `duration` in a [task](spawn), letting the app go on meanwhile: a
+/// hint that shows after half a second, a status that clears itself, an
+/// autosave a while after the last change.
+///
+/// ```
+/// # use saudade::*;
+/// # use std::time::Duration;
+/// let status = shared(String::new());
+/// let save = Button::fit("&Save").on_click(clone!(status, move |_, _| {
+///     status.set("Saved.".into());
+///     spawn(clone!(status, async move {
+///         sleep(Duration::from_secs(3)).await;
+///         status.set(String::new());
+///     }));
+/// }));
+/// # let _ = save;
+/// ```
+pub fn sleep(duration: Duration) -> Sleep {
+    Sleep {
+        until: now() + duration,
+    }
+}
+
+/// A task's wait: see [`sleep`].
+#[must_use = "a sleep waits only when awaited"]
+pub struct Sleep {
+    until: Instant,
+}
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if now() >= self.until {
+            return Poll::Ready(());
+        }
+        let until = self.until;
+        TIMERS.with_borrow_mut(|timers| timers.push((until, cx.waker().clone())));
+        Poll::Pending
+    }
+}
+
+/// A channel from any thread to a [task](spawn) on the UI thread: what a
+/// background thread hands its results over with. [`Sender::send`] wakes
+/// the app, and the task waiting in [`Receiver::recv`] takes the value.
+///
+/// ```
+/// # use saudade::*;
+/// let (tx, mut rx) = channel::<String>();
+/// let status = shared(String::new());
+/// std::thread::spawn(move || {
+///     // … the slow work …
+///     let _ = tx.send("Synchronized.".to_string());
+/// });
+/// spawn(clone!(status, async move {
+///     while let Some(message) = rx.recv().await {
+///         status.set(message);
+///     }
+/// }));
+/// ```
+pub fn channel<T: Send>() -> (Sender<T>, Receiver<T>) {
+    let inner = Arc::new(Mutex::new(Channel {
+        queue: std::collections::VecDeque::new(),
+        waker: None,
+        senders: 1,
+        receiving: true,
+    }));
+    (Sender(inner.clone()), Receiver(inner))
+}
+
+struct Channel<T> {
+    queue: std::collections::VecDeque<T>,
+    /// The task waiting for the next value.
+    waker: Option<std::task::Waker>,
+    senders: usize,
+    receiving: bool,
+}
+
+/// The end of a [`channel`] that sends, from any thread. Cloned, it sends
+/// into the same channel; once every clone is gone,
+/// [`Receiver::recv`] gives `None`.
+pub struct Sender<T>(Arc<Mutex<Channel<T>>>);
+
+impl<T> Sender<T> {
+    /// Send `value` to the task receiving, and wake it. Hands `value` back if
+    /// the receiver is gone.
+    pub fn send(&self, value: T) -> Result<(), T> {
+        let waker = {
+            let mut channel = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if !channel.receiving {
+                return Err(value);
+            }
+            channel.queue.push_back(value);
+            channel.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+        Ok(())
+    }
+}
+
+impl<T> Clone for Sender<T> {
+    fn clone(&self) -> Self {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).senders += 1;
+        Sender(self.0.clone())
+    }
+}
+
+impl<T> Drop for Sender<T> {
+    fn drop(&mut self) {
+        let waker = {
+            let mut channel = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            channel.senders -= 1;
+            if channel.senders == 0 {
+                channel.waker.take()
+            } else {
+                None
+            }
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// The end of a [`channel`] a task receives from, on the UI thread.
+pub struct Receiver<T>(Arc<Mutex<Channel<T>>>);
+
+impl<T> Receiver<T> {
+    /// The next value sent, once there is one; `None` once every sender is
+    /// gone and nothing is left.
+    pub async fn recv(&mut self) -> Option<T> {
+        std::future::poll_fn(|cx| {
+            let mut channel = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(value) = channel.queue.pop_front() {
+                Poll::Ready(Some(value))
+            } else if channel.senders == 0 {
+                Poll::Ready(None)
+            } else {
+                channel.waker = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    /// The next value sent, if there is one now.
+    pub fn try_recv(&mut self) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .queue
+            .pop_front()
+    }
+}
+
+impl<T> Drop for Receiver<T> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).receiving = false;
     }
 }

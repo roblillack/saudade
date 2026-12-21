@@ -386,8 +386,22 @@ impl MockBackend {
         }
         // The window, and the dialogs open over it.
         let mut root = self.hosted(root);
-        search(&mut root, &wanted, &mut after_caption, &mut read, &mut result);
+        search(
+            &mut root,
+            &wanted,
+            &mut after_caption,
+            &mut read,
+            &mut result,
+        );
         result
+    }
+
+    /// Let `by` go by for the tasks that [sleep](crate::sleep) — at once,
+    /// without waiting — and run those whose sleep is over, as a
+    /// [`Tick`](Event::Tick) the live runtime would send then.
+    pub fn advance(&self, root: &mut dyn Widget, by: std::time::Duration) -> DispatchOutcome {
+        crate::tasks::advance_clock(by);
+        self.dispatch(root, &Event::Tick)
     }
 
     /// Type `text` into whatever has the focus, a [keystroke](Self::keystroke)
@@ -709,8 +723,9 @@ impl MockBackend {
         }
         self.redraw.update(root, &mut ctx);
         crate::event::note_focused_edits(root.edit_commands());
-        // The tasks the event woke, and what they changed, as the live
-        // runtime runs them before it waits again.
+        // The tasks the event woke, or whose sleep is over, and what they
+        // changed, as the live runtime runs them before it waits again.
+        crate::tasks::fire_timers();
         if crate::tasks::run_ready() {
             root.event(&Event::Tick, &mut ctx);
             self.redraw.update(root, &mut ctx);

@@ -122,13 +122,15 @@ pub use shared::{Revision, Shared, Tracked, TrackedMut, shared};
 pub use bindings::{Choice, Handlers, Number, Typed, ValueWidget};
 pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
-pub use tasks::{close_window, next_frame, spawn, spawn_with, task};
+pub use tasks::{
+    Receiver, Sender, Sleep, channel, close_window, next_frame, sleep, spawn, spawn_with, task,
+};
 pub use theme::Theme;
 pub use waker::Waker;
 #[doc(hidden)]
 pub use widget::DefaultShown;
 pub use widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
-pub use widget_ext::{Updating, WidgetExt};
+pub use widget_ext::{Updating, WidgetExt, hint};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, ColorButton, ColorDialog, ColorSwatches,
     ColorValue, Column, Container, ContextMenu, Dialog, DialogFrame, DialogFrameBuilder,

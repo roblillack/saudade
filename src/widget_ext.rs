@@ -259,6 +259,22 @@ pub trait WidgetExt: Widget + Sized + 'static {
         Updating::new(self).visible_on(state, predicate)
     }
 
+    /// Say `hint` while the pointer is over the widget: what [`hint`] reads,
+    /// for a status bar to show, as a `Label::from(|| hint().unwrap_or_default())`
+    /// follows it.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let toolbar = Row::new()
+    ///     .add(Button::fit("&New").with_hint("Start a new presentation"))
+    ///     .add(Button::fit("&Open").with_hint("Open a presentation"));
+    /// let status = Label::from(|| hint().unwrap_or_default());
+    /// # let _ = (toolbar, status);
+    /// ```
+    fn with_hint(self, hint: impl Into<String>) -> Updating<Self> {
+        Updating::new(self).with_hint(hint)
+    }
+
     /// Run `on_commit` each time the user is done editing a bound control in
     /// the widget — a [bound](crate::ValueWidget::bind) field, slider,
     /// checkbox, list or control of the app's own, anywhere inside it: when
@@ -294,6 +310,30 @@ pub trait WidgetExt: Widget + Sized + 'static {
 }
 
 impl<W: Widget + 'static> WidgetExt for W {}
+
+thread_local! {
+    /// What the widget under the pointer says: see [`hint`].
+    static HINT: Shared<Option<String>> = shared(None);
+}
+
+/// What the widget under the pointer [says](WidgetExt::with_hint), if it
+/// says anything: for a status bar. A closure that reads it — a
+/// `Label::from` — runs again when it changes.
+pub fn hint() -> Option<String> {
+    HINT.with(Shared::get)
+}
+
+/// Say `text` as the hint, or stop saying it if it is the one said.
+fn say_hint(text: &str, say: bool) {
+    HINT.with(|hint| {
+        let now = hint.with(|h| h.clone());
+        if say && now.as_deref() != Some(text) {
+            hint.set(Some(text.to_string()));
+        } else if !say && now.as_deref() == Some(text) {
+            hint.set(None);
+        }
+    });
+}
 
 type UpdateFn<W> = Box<dyn FnMut(&mut W, &mut EventCtx)>;
 type CtxFn = Box<dyn FnMut(&mut EventCtx)>;
@@ -358,6 +398,9 @@ pub struct Updating<W> {
     paint_reads: Option<Reads>,
     /// The revisions to repaint on, and how often each had been touched.
     revisions: Vec<(crate::Revision, u64)>,
+    /// What to say while the pointer is over the widget, and whether it is.
+    hint: Option<String>,
+    hinting: bool,
     redraw: Redraw,
 }
 
@@ -375,6 +418,8 @@ impl<W: Widget + 'static> Updating<W> {
             repaints: false,
             paint_reads: None,
             revisions: Vec::new(),
+            hint: None,
+            hinting: false,
             redraw: Redraw::polling(),
         }
     }
@@ -459,6 +504,12 @@ impl<W: Widget + 'static> Updating<W> {
     /// See [`WidgetExt::on_commit`].
     pub fn on_commit(mut self, on_commit: impl FnMut(&mut EventCtx) + 'static) -> Self {
         self.commits.push(Box::new(on_commit));
+        self
+    }
+
+    /// See [`WidgetExt::with_hint`].
+    pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -564,6 +615,21 @@ impl<W: Widget + 'static> Decorator for Updating<W> {
         }
     }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        if let Some(text) = &self.hint {
+            let over = match event {
+                Event::PointerMove { pos } => {
+                    Some(self.visible && self.widget.bounds().contains(*pos))
+                }
+                Event::PointerLeave => Some(false),
+                _ => None,
+            };
+            if let Some(over) = over
+                && over != self.hinting
+            {
+                self.hinting = over;
+                say_hint(text, over);
+            }
+        }
         // Every widget gets the ticks while anything animates.
         let tick = matches!(event, Event::Tick);
         self.touched |= !tick;
