@@ -46,7 +46,7 @@ use crate::redraw::WindowRedraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
 use crate::waker::Waker;
-use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widget::{PopupId, PopupKind, PopupRequest, Widget};
 use crate::widgets::{DialogHost, DialogKeyHandler, Dialogs, DialogsHandle, MenuBar};
 // The main window's own drop target, where saudade has one: see
 // `AppHandler::flush_os_drags`.
@@ -2639,12 +2639,11 @@ impl AppHandler {
         let root = &mut self.root;
         let redraw_root = self.redraw.root_handle();
         let mut paint = |pixels: &mut [u32], clip: Option<crate::damage::PhysRect>| {
-            let mut painter = Painter::with_popup_anchor(
-                pixels, width, height, self.scale, origin_x, origin_y, fonts, None,
-            )
-            .with_screen(screen)
-            .with_display_dpi(display_dpi)
-            .with_redraw_root(redraw_root.clone());
+            let mut painter =
+                Painter::new(pixels, width, height, self.scale, origin_x, origin_y, fonts)
+                    .with_screen(screen)
+                    .with_display_dpi(display_dpi)
+                    .with_redraw_root(redraw_root.clone());
             // `scale` above is saudade's logical→physical factor, which a UI
             // scale lifts above the display's own; widgets asking what the
             // *display* is set to want that one.
@@ -2760,7 +2759,7 @@ impl AppHandler {
             ((p.anchor.w as f32 * p.scale).round() as i32).max(p.physical.width as i32);
         let popup_phys_h =
             ((p.anchor.h as f32 * p.scale).round() as i32).max(p.physical.height as i32);
-        let anchor = p.anchor;
+        let popup_id = p.id;
         let screen = self.screen;
         let system_scale = p.os_scale;
         let display_dpi = p.display_dpi;
@@ -2768,7 +2767,7 @@ impl AppHandler {
         let Some(mut surface_buf) = p.surface.frame() else {
             return;
         };
-        let mut painter = Painter::with_popup_anchor(
+        let mut painter = Painter::new(
             surface_buf.pixels(),
             p.physical.width as i32,
             p.physical.height as i32,
@@ -2780,8 +2779,8 @@ impl AppHandler {
                 serif: self.serif_font.as_deref(),
                 mono: self.mono_font.as_deref(),
             },
-            Some(anchor),
         )
+        .with_popup(popup_id)
         .with_screen(screen)
         .with_display_dpi(display_dpi);
         painter.set_system_scale(system_scale);
@@ -3169,14 +3168,15 @@ impl AppHandler {
         self.root.collect_popups(&mut requests);
 
         // Keep the longest prefix of existing popup windows that still matches
-        // the requested stack (same anchor + kind). The first mismatch — and
-        // everything above it — is torn down and rebuilt, so opening a nested
-        // dropdown adds a window without disturbing the dialog beneath it.
+        // the requested stack (same popup, anchor and kind). The first
+        // mismatch — and everything above it — is torn down and rebuilt, so
+        // opening a nested dropdown adds a window without disturbing the
+        // dialog beneath it.
         let mut keep = self
             .popups
             .iter()
             .zip(requests.iter())
-            .take_while(|(p, req)| p.anchor == req.rect && p.kind == req.kind)
+            .take_while(|(p, req)| p.id == req.id && p.anchor == req.rect && p.kind == req.kind)
             .count();
 
         // A menu walking along the bar — the cursor keys, or the pointer
@@ -3192,6 +3192,7 @@ impl AppHandler {
             && keep < requests.len()
             && self.popups[keep].kind == PopupKind::Popup
             && requests[keep].kind == PopupKind::Popup
+            && self.popups[keep].id == requests[keep].id
             && self.move_popup(keep, requests[keep].rect)
         {
             keep += 1;
@@ -3484,6 +3485,7 @@ impl AppHandler {
             surface,
             anchor: rect,
             kind: request.kind,
+            id: request.id,
             transparent,
             physical: actual,
             scale,
@@ -3508,6 +3510,9 @@ struct PopupWindow {
     surface: Surface,
     anchor: Rect,
     kind: PopupKind,
+    /// Which popup the window is for: what keeps it open from one event to
+    /// the next, and what its painter tells the widgets — see [`PopupId`].
+    id: PopupId,
     /// Whether this window's surface carries a real alpha channel, so the
     /// parts of it the panel does not cover can be transparent rather than
     /// painted over with a redraw of whatever is behind the window.

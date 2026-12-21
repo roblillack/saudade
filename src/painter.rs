@@ -2,6 +2,7 @@ use crate::background::BackgroundPattern;
 use crate::font::{Font, FontFamily, FontSet, FontStyle};
 use crate::geometry::{Color, Rect, Size};
 use crate::theme::Theme;
+use crate::widget::PopupId;
 
 /// Below this scale a logical pixel of chrome stays a single device pixel:
 /// outlines keep the design's drawn widths and thin lines (dividers, carets,
@@ -420,15 +421,9 @@ pub struct Painter<'a> {
     /// use the mono family; `text_styled` / `measure_text_styled` pick a family
     /// explicitly. Any family may be `None` (its draws no-op).
     fonts: FontSet<'a>,
-    /// `Some(anchor)` when this painter is drawing into a popup top-level
-    /// window, where `anchor` is the popup's [`PopupRequest::rect`] (the
-    /// same value the runtime opened the popup window with). `None` in the
-    /// main pass. Widgets that maintain floating overlays (menu popups,
-    /// tooltips) inspect this in `paint_overlay` so they only draw on the
-    /// surface that actually hosts them — and, when several popups are
-    /// stacked (e.g. a dropdown opened inside a dialog), only into the one
-    /// whose anchor matches their own [`Widget::popup_request`].
-    popup_anchor: Option<Rect>,
+    /// Which popup's window this pass paints, or `None` in the main pass —
+    /// see [`Self::popup_id`].
+    popup: Option<PopupId>,
     /// Physical-pixel clip rectangle. When set, all draws are restricted to
     /// pixels inside this rect. The runtime uses this to keep the popup
     /// pass from leaking widget content past the popup's footprint.
@@ -454,30 +449,6 @@ impl<'a> Painter<'a> {
         origin_y: i32,
         fonts: FontSet<'a>,
     ) -> Self {
-        Self::with_popup_anchor(
-            pixels, width, height, scale, origin_x, origin_y, fonts, None,
-        )
-    }
-
-    /// Like [`Painter::new`] but tags the painter as running inside a
-    /// popup top-level window whose
-    /// [`PopupRequest::rect`](crate::PopupRequest::rect) is `anchor`.
-    /// `None` means the main window pass (equivalent to [`Painter::new`]).
-    /// Widgets compare `anchor` against their own popup request in
-    /// `paint_overlay` so that, when several popups are stacked, the
-    /// dropdown / menu / dialog body is drawn only into the surface that
-    /// actually hosts it.
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_popup_anchor(
-        pixels: &'a mut [u32],
-        width: i32,
-        height: i32,
-        scale: f32,
-        origin_x: i32,
-        origin_y: i32,
-        fonts: FontSet<'a>,
-        popup_anchor: Option<Rect>,
-    ) -> Self {
         Self {
             pixels,
             width,
@@ -487,7 +458,7 @@ impl<'a> Painter<'a> {
             origin_x,
             origin_y,
             fonts,
-            popup_anchor,
+            popup: None,
             clip: None,
             screen: None,
             display_dpi: None,
@@ -531,17 +502,32 @@ impl<'a> Painter<'a> {
         self
     }
 
-    pub fn is_popup_pass(&self) -> bool {
-        self.popup_anchor.is_some()
+    /// Paint the window of the popup `id` rather than the main window: see
+    /// [`Self::popup_id`]. The runtime opens a popup's window for a
+    /// [`PopupRequest`](crate::PopupRequest) and paints it with that
+    /// request's [`id`](crate::PopupRequest::id).
+    pub fn with_popup(mut self, id: PopupId) -> Self {
+        self.popup = Some(id);
+        self
     }
 
-    /// [`PopupRequest::rect`](crate::PopupRequest::rect) of the popup this
-    /// painter is drawing into, or `None` in the main pass. Widgets that report a
-    /// [`Widget::popup_request`](crate::Widget::popup_request) use this in
-    /// `paint_overlay` to decide whether the current popup pass is *theirs*
-    /// — only then should they draw their popup body.
-    pub fn popup_anchor(&self) -> Option<Rect> {
-        self.popup_anchor
+    /// Whether this pass paints a popup's window rather than the main one.
+    pub fn is_popup_pass(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// Which popup's window this pass paints: the
+    /// [`id`](crate::PopupRequest::id) of the request the window was opened
+    /// for, or `None` in the main window's pass.
+    ///
+    /// Each popup window is painted by running `paint_overlay` over the
+    /// whole tree, so every widget sees every popup's pass. A widget with a
+    /// [`popup_request`](crate::Widget::popup_request) paints its popup's
+    /// body only in the pass whose id is its own — a dialog and a dropdown
+    /// open in it, or two dialogs of one size, each get their own window and
+    /// nothing of the other's.
+    pub fn popup_id(&self) -> Option<PopupId> {
+        self.popup
     }
 
     /// The part of the display a window may occupy, in the *root widget's*

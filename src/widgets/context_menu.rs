@@ -7,7 +7,7 @@ use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
-use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widget::{PopupId, PopupRequest, Widget};
 use crate::widgets::menu::MenuItem;
 use crate::widgets::menu_popup::{self, ITEM_HEIGHT, MenuPopup, POPUP_PADDING_Y};
 
@@ -103,6 +103,8 @@ const MIN_HEIGHT: i32 = POPUP_PADDING_Y * 2 + ITEM_HEIGHT;
 /// [`accepts_accelerators`]: Widget::accepts_accelerators
 pub struct ContextMenu {
     items: Vec<MenuItem>,
+    /// Which popup the menu is, while it is open.
+    popup_id: PopupId,
     scheme: ModifierScheme,
     open: bool,
     /// Where the menu was asked to appear, in the root widget's coordinates.
@@ -138,6 +140,7 @@ impl ContextMenu {
     pub fn new() -> Self {
         Self {
             items: Vec::new(),
+            popup_id: PopupId::new(),
             scheme: ModifierScheme::native(),
             open: false,
             anchor: Point::new(0, 0),
@@ -421,7 +424,7 @@ impl Widget for ContextMenu {
         // Only draw into *our* popup window: every other pass in the stack (a
         // dialog, a dropdown opened inside one) would otherwise get a copy of
         // the panel in its framebuffer.
-        if painter.popup_anchor() != Some(menu_popup::with_shadow(rect)) {
+        if painter.popup_id() != Some(self.popup_id) {
             return;
         }
         self.popup()
@@ -504,11 +507,10 @@ impl Widget for ContextMenu {
         }
         // `rect` is filled in by the first paint after opening; until then
         // there is nothing measured to anchor a window to.
-        Some(PopupRequest {
-            rect: menu_popup::with_shadow(self.rect?),
-            kind: PopupKind::Popup,
-            title: None,
-        })
+        Some(PopupRequest::popup(
+            self.popup_id,
+            menu_popup::with_shadow(self.rect?),
+        ))
     }
 }
 
@@ -633,6 +635,7 @@ mod tests {
     use super::*;
     use crate::event::Modifiers;
     use crate::mock::MockBackend;
+    use crate::widget::PopupKind;
     use std::cell::Cell;
     use std::rc::Rc;
 

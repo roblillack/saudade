@@ -5,7 +5,7 @@ use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::svg::SvgImage;
 use crate::theme::Theme;
-use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widget::{PopupId, PopupRequest, Widget};
 use crate::widgets::scrollbar::{SCROLLBAR_THICKNESS, ScrollBar};
 
 type ChangeHandler = Box<dyn FnMut(&mut Dropdown, &mut EventCtx, usize)>;
@@ -47,6 +47,8 @@ const ARROW: SvgImage = include_svg!("assets/dropdown/down.svg");
 /// enable / disable its return-date field.
 pub struct Dropdown {
     rect: Rect,
+    /// Which popup the list is, while it is open.
+    popup_id: PopupId,
     items: Vec<String>,
     selected: Option<usize>,
     /// Highlighted row while the list is open — tracks the mouse hover and the
@@ -79,6 +81,7 @@ impl Dropdown {
     pub fn new(rect: Rect) -> Self {
         Self {
             rect,
+            popup_id: PopupId::new(),
             items: Vec::new(),
             selected: None,
             highlighted: None,
@@ -606,7 +609,7 @@ impl Widget for Dropdown {
         let Some(req) = self.popup_request() else {
             return;
         };
-        if painter.popup_anchor() != Some(req.rect) {
+        if painter.popup_id() != Some(req.id) {
             return;
         }
         self.layout_popup();
@@ -792,11 +795,7 @@ impl Widget for Dropdown {
         }
         // Padded by the shadow size so it isn't clipped at the right / bottom
         // edges of the popup window.
-        Some(PopupRequest {
-            rect: self.popup_area(),
-            kind: PopupKind::Popup,
-            title: None,
-        })
+        Some(PopupRequest::popup(self.popup_id, self.popup_area()))
     }
 }
 

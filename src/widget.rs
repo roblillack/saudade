@@ -25,12 +25,47 @@ pub enum PopupKind {
     Dialog,
 }
 
+/// Which popup a [`PopupRequest`] is for.
+///
+/// The runtime keeps a popup's window open for as long as it is asked for
+/// with the same id, and paints it with a [`Painter`] whose
+/// [`popup_id`](Painter::popup_id) is that id: a widget draws its popup's
+/// body only in the pass whose id is its own. Several popups can be open at
+/// once, of the same size at the same place, so nothing else tells them
+/// apart.
+///
+/// A widget takes an id with [`PopupId::new`] and keeps it while its popup
+/// is open. Taking a fresh one asks for a new window: a dialog does that
+/// each time it opens, so the next one gets a window and a title of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PopupId(u64);
+
+impl PopupId {
+    /// An id no other popup has.
+    pub fn new() -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        PopupId(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl Default for PopupId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A widget asks the runtime to host its popup in a separate top-level
 /// window. The runtime polls `Widget::popup_request` after each event and
 /// matches the request against any existing popup window — opening,
 /// repositioning, or closing as needed.
+///
+/// Made with [`PopupRequest::popup`] or [`PopupRequest::dialog`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PopupRequest {
+    /// Which popup this is: see [`PopupId`].
+    pub id: PopupId,
     /// Popup's logical bounds in the *root widget's* coordinate space.
     /// The runtime translates this into screen coordinates by adding the
     /// main window's inner position and scaling by the current DPI for
@@ -43,6 +78,29 @@ pub struct PopupRequest {
     /// compositor / WM can label the toplevel; `None` for
     /// [`PopupKind::Popup`], which has no decorations to label.
     pub title: Option<String>,
+}
+
+impl PopupRequest {
+    /// A borderless [`PopupKind::Popup`] — a menu, a dropdown's list — at
+    /// `rect`.
+    pub fn popup(id: PopupId, rect: Rect) -> Self {
+        Self {
+            id,
+            rect,
+            kind: PopupKind::Popup,
+            title: None,
+        }
+    }
+
+    /// A [`PopupKind::Dialog`] window of `rect`'s size, titled `title`.
+    pub fn dialog(id: PopupId, rect: Rect, title: impl Into<String>) -> Self {
+        Self {
+            id,
+            rect,
+            kind: PopupKind::Dialog,
+            title: Some(title.into()),
+        }
+    }
 }
 
 /// A part of the window a widget asks to have shown on a surface of its own,

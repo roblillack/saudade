@@ -715,7 +715,7 @@ impl MockBackend {
         let (clip_x0, clip_y0, clip_x1, clip_y1) = clip.unwrap_or((0, 0, physical.w, physical.h));
 
         {
-            let mut painter = Painter::with_popup_anchor(
+            let mut painter = Painter::new(
                 pixels,
                 physical.w,
                 physical.h,
@@ -723,7 +723,6 @@ impl MockBackend {
                 origin_x,
                 origin_y,
                 self.fonts(),
-                None,
             )
             .with_screen(self.screen)
             .with_display_dpi(self.display_dpi)
@@ -777,7 +776,7 @@ impl MockBackend {
             else {
                 continue;
             };
-            let mut painter = Painter::with_popup_anchor(
+            let mut painter = Painter::new(
                 pixels,
                 physical.w,
                 physical.h,
@@ -785,8 +784,8 @@ impl MockBackend {
                 origin_x,
                 origin_y,
                 self.fonts(),
-                Some(req.rect),
             )
+            .with_popup(req.id)
             .with_screen(self.screen)
             .with_display_dpi(self.display_dpi);
             painter.set_clip_phys(x0, y0, x1 - x0, y1 - y0);
@@ -894,7 +893,7 @@ impl MockBackend {
         let size = Size::new(phys(req.rect.w).max(1), phys(req.rect.h).max(1));
         let mut pixels = vec![0u32; (size.w * size.h) as usize];
         {
-            let mut painter = Painter::with_popup_anchor(
+            let mut painter = Painter::new(
                 &mut pixels,
                 size.w,
                 size.h,
@@ -902,8 +901,8 @@ impl MockBackend {
                 -phys(req.rect.x),
                 -phys(req.rect.y),
                 self.fonts(),
-                Some(req.rect),
             )
+            .with_popup(req.id)
             .with_screen(self.screen)
             .with_display_dpi(self.display_dpi);
             painter.fill(self.theme.background);

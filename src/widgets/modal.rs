@@ -6,7 +6,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
-use crate::widget::{PopupKind, PopupRequest, Widget};
+use crate::widget::{PopupId, PopupRequest, Widget};
 
 pub(crate) type DismissHandler = Box<dyn FnMut(&mut EventCtx)>;
 pub(crate) type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
@@ -15,9 +15,10 @@ pub(crate) type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
 ///
 /// `Modal` is the general-purpose modal facility: it owns an arbitrary content
 /// [`Widget`] and presents it centered over the parent in a real OS window
-/// (the runtime opens a [`PopupKind::Dialog`] toplevel for it). While it is up
-/// it is *modal* — it captures every pointer and keyboard event in the widget
-/// tree, so the widgets behind it can't be interacted with. Escape (and the
+/// (the runtime opens a [`PopupKind::Dialog`](crate::PopupKind::Dialog)
+/// toplevel for it). While it is up it is *modal* — it captures every pointer
+/// and keyboard event in the widget tree, so the widgets behind it can't be
+/// interacted with. Escape (and the
 /// window's close button, which the runtime maps to Escape) dismisses it.
 ///
 /// Content closes the dialog by calling
@@ -70,6 +71,9 @@ pub(crate) type CloseHandler = Box<dyn FnMut(&mut EventCtx, CloseOutcome)>;
 /// put, so they don't belong in one.
 pub struct Modal {
     open: bool,
+    /// Which popup the dialog is: a fresh one each time it opens, so each
+    /// dialog it shows gets a window, and a title, of its own.
+    popup_id: PopupId,
     title: String,
     size: Size,
     /// Parent bounds last seen in `layout`; used to center at show time.
@@ -95,6 +99,7 @@ impl Modal {
     pub fn new() -> Self {
         Self {
             open: false,
+            popup_id: PopupId::new(),
             title: String::new(),
             size: Size::new(320, 160),
             parent_bounds: Rect::new(0, 0, 0, 0),
@@ -196,6 +201,7 @@ impl Modal {
         self.title = title.into();
         self.size = Size::new(size.w.max(80), size.h.max(48));
         self.open = true;
+        self.popup_id = PopupId::new();
         self.frozen_origin = self.centered_origin();
         if let Some(rect) = self.frozen_origin.map(|o| self.rect_at(o)) {
             content.layout(rect);
@@ -399,7 +405,7 @@ impl Widget for Modal {
         // every paint_overlay sees every popup pass. Only stamp the dialog
         // body when this pass is *ours*; for nested-popup passes we just
         // forward to the content so the nested widget can find its own pass.
-        let is_our_pass = painter.popup_anchor() == Some(rect);
+        let is_our_pass = painter.popup_id() == Some(self.popup_id);
         if is_our_pass {
             // Plain background fill across the client area; the WM /
             // compositor draws the surrounding chrome (title bar, close
@@ -471,11 +477,11 @@ impl Widget for Modal {
         if !self.open {
             return None;
         }
-        Some(PopupRequest {
-            rect: self.rect(),
-            kind: PopupKind::Dialog,
-            title: Some(self.title.clone()),
-        })
+        Some(PopupRequest::dialog(
+            self.popup_id,
+            self.rect(),
+            self.title.clone(),
+        ))
     }
 
     fn collect_popups(&self, out: &mut Vec<PopupRequest>) {

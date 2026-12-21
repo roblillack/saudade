@@ -4,18 +4,25 @@
 
 use saudade::mock::MockBackend;
 use saudade::{
-    Color, Column, Dropdown, Event, EventCtx, FontSet, Modal, Painter, PopupKind, PopupRequest,
-    Rect, Size, Theme, Widget,
+    Color, Column, Dropdown, Event, EventCtx, FontSet, Modal, Painter, PopupId, PopupKind,
+    PopupRequest, Rect, Size, Theme, Widget,
 };
 
-/// Allocate a buffer big enough to hold `w × h` pixels and run `f` against a
-/// painter whose `popup_anchor` is set to `anchor`. The pixel buffer is
-/// returned so the caller can check whether anything landed in it.
-fn render_into(anchor: Option<Rect>, w: i32, h: i32, mut f: impl FnMut(&mut Painter)) -> Vec<u32> {
+/// Paint with `f` into a `w × h` buffer, as the pass of the window of the
+/// popup `popup` — or as the main window's pass, for `None` — and return the
+/// pixels, so the caller can check whether anything landed in them.
+fn render_into(
+    popup: Option<PopupId>,
+    w: i32,
+    h: i32,
+    mut f: impl FnMut(&mut Painter),
+) -> Vec<u32> {
     let mut pixels = vec![0u32; (w * h) as usize];
     {
-        let mut painter =
-            Painter::with_popup_anchor(&mut pixels, w, h, 1.0, 0, 0, FontSet::default(), anchor);
+        let mut painter = Painter::new(&mut pixels, w, h, 1.0, 0, 0, FontSet::default());
+        if let Some(popup) = popup {
+            painter = painter.with_popup(popup);
+        }
         f(&mut painter);
     }
     pixels
@@ -173,16 +180,17 @@ fn dropdown_list_paints_only_into_its_own_popup_pass() {
     let theme = Theme::default();
 
     // Foreign popup pass (e.g. the hosting dialog's): the list must not
-    // touch a single pixel.
-    let other = Rect::new(0, 0, 400, 320);
-    assert_ne!(other, req.rect, "test setup: anchors must differ");
-    let foreign = render_into(Some(other), 200, 100, |p| dd.paint_overlay(p, &theme));
+    // touch a single pixel — even were the other popup's window at the very
+    // same place.
+    let foreign = render_into(Some(PopupId::new()), 200, 100, |p| {
+        dd.paint_overlay(p, &theme)
+    });
     assert!(
         foreign.iter().all(|&px| px == 0),
         "dropdown drew into a popup pass that wasn't its own"
     );
 
-    // Main pass (popup_anchor = None): also untouched — the popup belongs to
+    // Main pass (no popup): also untouched — the popup belongs to
     // a separate window.
     let main = render_into(None, 200, 100, |p| dd.paint_overlay(p, &theme));
     assert!(
@@ -191,7 +199,7 @@ fn dropdown_list_paints_only_into_its_own_popup_pass() {
     );
 
     // Its own popup pass: pixels appear.
-    let own = render_into(Some(req.rect), 200, 100, |p| dd.paint_overlay(p, &theme));
+    let own = render_into(Some(req.id), 200, 100, |p| dd.paint_overlay(p, &theme));
     assert!(
         own.iter().any(|&px| px != 0),
         "dropdown failed to paint its list during its own popup pass"
