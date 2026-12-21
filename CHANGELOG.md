@@ -12,6 +12,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Controls take the model's types: `ValueWidget::bind_num` binds a
+  `NumberInput` or a `Slider` to a field of any `Number` type — every integer
+  and float — `NumberInput::with_scale` shows a value multiplied, a fraction
+  as a percentage, and `Dropdown::with_choices` and
+  `ButtonGroup::with_choices` choose a value of the app's own, an enum, as a
+  `Choice` that binds to it. (#171)
 - `WidgetExt::on_commit`, which hears the user finish an edit of a bound
   control anywhere in the widget — the focus leaving the field, the slider
   let go, the list closed, a checkbox clicked — to close an undo step there;

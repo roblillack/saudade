@@ -119,7 +119,7 @@ pub use shared::{Revision, Shared, shared};
 // `SvgImage`; the runtime side just fills the baked polygons (no SVG parser in
 // the binary). The macro emits paths like `::saudade::SvgImage`, so these
 // re-exports are also the names its output references.
-pub use bindings::ValueWidget;
+pub use bindings::{Choice, Number, ValueWidget};
 pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
 pub use tasks::{close_window, next_frame, spawn};

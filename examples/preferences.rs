@@ -53,8 +53,19 @@ enum Every {
 }
 
 impl Every {
-    const ALL: [Every; 3] = [Every::Minute, Every::Quarter, Every::Hour];
-    const LABELS: [&'static str; 3] = ["minute", "15 minutes", "hour"];
+    /// Each choice, and how it shows.
+    const CHOICES: [(Every, &'static str); 3] = [
+        (Every::Minute, "minute"),
+        (Every::Quarter, "15 minutes"),
+        (Every::Hour, "hour"),
+    ];
+
+    fn label(self) -> &'static str {
+        Self::CHOICES
+            .iter()
+            .find(|(e, _)| *e == self)
+            .map_or("", |(_, l)| l)
+    }
 }
 
 /// What the preferences hold.
@@ -110,11 +121,7 @@ fn summary(prefs: &Prefs) -> String {
         n => format!("{n} accounts"),
     };
     let sync = if prefs.sync {
-        let i = Every::ALL
-            .iter()
-            .position(|e| *e == prefs.every)
-            .unwrap_or(0);
-        format!("synced every {}", Every::LABELS[i])
+        format!("synced every {}", prefs.every.label())
     } else {
         "synced by hand".to_string()
     };
@@ -185,11 +192,9 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
         .enabled_group(sync_on, |form| {
             form.push_row_natural(
                 "E&very:",
-                Dropdown::fit().with_items(Every::LABELS).bind_with(
-                    prefs,
-                    |p| Every::ALL.iter().position(|e| *e == p.every).unwrap_or(0),
-                    |p, i| p.every = Every::ALL[i],
-                ),
+                Dropdown::fit()
+                    .with_choices(Every::CHOICES)
+                    .bind(prefs, |p| &mut p.every),
             );
             form.push_unlabeled(Checkbox::fit("Only on &Wi-Fi").bind(prefs, |p| &mut p.wifi_only));
         })
