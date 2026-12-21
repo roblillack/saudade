@@ -150,6 +150,10 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// read them, as for [`update_with`](Self::update_with); after an event
     /// that changed one, the widget is repainted where it paints — its
     /// [`paint_bounds`](Widget::paint_bounds) — and notes again what it reads.
+    /// What it read the last time it painted is all it follows: a repaint of
+    /// only part of the window may skip a child of the widget, so read what
+    /// the whole widget shows — [track](crate::Revision::track) the model's
+    /// `Revision`, say — at the top of its own `paint`, not in a child's.
     /// What it changes itself in its own `event` it still asks to repaint
     /// there. It wraps the widget in a [`Repainting`].
     fn repaint_on_change(self) -> Repainting<Self> {
@@ -580,6 +584,27 @@ where
     }
 }
 
+/// The wrappers reach the widget inside as if it were them: `field.text()` on
+/// an [`Updating<TextInput>`](Updating) is the text field's.
+macro_rules! deref_to_widget {
+    ($($wrapper:ident<W $(, $extra:ident)*>),*) => {$(
+        impl<W $(, $extra)*> std::ops::Deref for $wrapper<W $(, $extra)*> {
+            type Target = W;
+            fn deref(&self) -> &W {
+                &self.widget
+            }
+        }
+
+        impl<W $(, $extra)*> std::ops::DerefMut for $wrapper<W $(, $extra)*> {
+            fn deref_mut(&mut self) -> &mut W {
+                &mut self.widget
+            }
+        }
+    )*};
+}
+
+deref_to_widget!(Updating<W>, Repainting<W>, Watching<W, M>, Committing<W>, Shown<W>);
+
 #[cfg(test)]
 mod tests {
     use crate::mock::MockBackend;
@@ -706,6 +731,17 @@ mod tests {
         assert_eq!(left.get(), 0);
         mock.dispatch(&mut root, &to(70));
         assert_eq!(left.get(), 1);
+    }
+
+    #[test]
+    fn a_wrapped_widget_is_reached_as_if_it_were_the_wrapper() {
+        let mut field = TextInput::fit(8)
+            .with_text("Ada")
+            .update_with(|_, _| {})
+            .visible_when(|| true);
+        assert_eq!(field.text(), "Ada");
+        field.set_text("Grace");
+        assert_eq!(field.widget().widget().text(), "Grace");
     }
 
     #[test]

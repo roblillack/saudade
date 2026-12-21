@@ -12,6 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `task(&state, flow)`, a handler that spawns the task `flow` makes of a
+  clone of `state` each time it runs — a menu item starting a flow of
+  dialogs without a `clone!` for the closure and another for the task — and
+  `spawn_with(&state, flow)` for inside other handlers. `Updating`,
+  `Repainting`, `Watching`, `Committing`, `Shown` and `Choice` deref to the
+  widget inside, so `field.text()` reads a bound field's text, and
+  `Revision::count` says how often a revision was touched. The notepad
+  example's File menu uses `task`. (#175)
 - A kit for controls of the app's own: `Handlers<V>` keeps the handlers a
   control's `on_edit` adds and `emit`s the user's changes to them (`clear`
   for a setter that replaces them);

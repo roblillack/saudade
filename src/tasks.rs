@@ -115,6 +115,77 @@ pub fn spawn(future: impl Future<Output = ()> + 'static) {
     TASKS.with_borrow_mut(|tasks| tasks.push((Box::pin(future), waker)));
 }
 
+/// Spawn the task `flow` makes of a clone of `state`: for a handler that
+/// starts a flow, without cloning `state` once for the closure and again for
+/// the task.
+///
+/// ```
+/// # use saudade::*;
+/// #[derive(Clone)]
+/// struct Doc { name: Shared<String> }
+///
+/// impl Doc {
+///     async fn rename(&self) {
+///         let name = self.name.get();
+///         if let Some(name) = dialogs::show_prompt("Rename", "&Name:", name).await {
+///             self.name.set(name);
+///         }
+///     }
+/// }
+///
+/// let doc = Doc { name: shared("Untitled".to_string()) };
+/// let rename = Button::fit("&Rename…")
+///     .on_click(clone!(doc, move |_, _| spawn_with(&doc, |doc| async move { doc.rename().await })));
+/// # let _ = rename;
+/// ```
+///
+/// [`task`] is the handler itself, for the handlers that take just the
+/// context, like a menu item's.
+pub fn spawn_with<S: Clone + 'static, F: Future<Output = ()> + 'static>(
+    state: &S,
+    flow: impl FnOnce(S) -> F,
+) {
+    spawn(flow(state.clone()));
+}
+
+/// A handler — of a [menu item](crate::MenuItem::action), say — that spawns
+/// the task `flow` makes of a clone of `state` each time it runs: a flow
+/// several dialogs long started from a menu, in one line.
+///
+/// ```
+/// # use saudade::*;
+/// #[derive(Clone)]
+/// struct Doc { modified: Shared<bool> }
+///
+/// impl Doc {
+///     /// Whether the changes may go: saved, or let go.
+///     async fn may_discard(&self) -> bool {
+///         !self.modified.get()
+///             || dialogs::show_confirm("Notepad", "Discard the changes?", "&Discard", |_| {})
+///                 .await
+///                 .is_some()
+///     }
+/// }
+///
+/// let doc = Doc { modified: shared(false) };
+/// let exit = MenuItem::action(
+///     "E&xit",
+///     task(&doc, |doc| async move {
+///         if doc.may_discard().await {
+///             close_window();
+///         }
+///     }),
+/// );
+/// # let _ = exit;
+/// ```
+pub fn task<S: Clone + 'static, F: Future<Output = ()> + 'static>(
+    state: &S,
+    mut flow: impl FnMut(S) -> F + 'static,
+) -> impl FnMut(&mut crate::EventCtx) + 'static {
+    let state = state.clone();
+    move |_| spawn(flow(state.clone()))
+}
+
 /// Poll every task that was woken, until none is: what the runtime does after
 /// each event, before it opens the dialogs asked for. Whether any ran.
 pub(crate) fn run_ready() -> bool {
@@ -209,5 +280,27 @@ impl Future for NextFrame {
             FRAME_WAITERS.with_borrow_mut(|w| w.push(cx.waker().clone()));
             Poll::Pending
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared;
+
+    #[test]
+    fn a_task_handler_spawns_a_flow_over_a_clone_of_its_state_each_time() {
+        let count = shared(0);
+        let mut handler = task(&count, |count| async move {
+            count.update(|n| *n += 1);
+        });
+        handler(&mut crate::EventCtx::new());
+        handler(&mut crate::EventCtx::new());
+        run_ready();
+        assert_eq!(count.get(), 2);
+
+        spawn_with(&count, |count| async move { count.set(10) });
+        run_ready();
+        assert_eq!(count.get(), 10);
     }
 }

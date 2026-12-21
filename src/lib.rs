@@ -122,7 +122,7 @@ pub use shared::{Revision, Shared, shared};
 pub use bindings::{Choice, Handlers, Number, ValueWidget};
 pub use saudade_macros::include_svg;
 pub use svg::{FillRule, SvgImage, SvgPolygon};
-pub use tasks::{close_window, next_frame, spawn};
+pub use tasks::{close_window, next_frame, spawn, spawn_with, task};
 pub use theme::Theme;
 pub use waker::Waker;
 #[doc(hidden)]

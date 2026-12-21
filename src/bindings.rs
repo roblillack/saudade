@@ -99,6 +99,12 @@ pub trait ValueWidget: Widget + Sized + 'static {
 
     /// Run `handler` with the new value whenever the user changes it, after
     /// any handler the control had for that already.
+    ///
+    /// Unlike the controls' own `on_change` handlers, which are handed the
+    /// control first to change it with, an `on_edit` handler is handed just
+    /// the value — by reference, as a value may be a `String` or an app's own
+    /// type — since what hears it is a model, not the control: a
+    /// [binding](Self::bind), or [`Handlers`] of the control's own.
     fn on_edit(self, handler: impl FnMut(&mut EventCtx, &Self::Value) + 'static) -> Self;
 
     /// Whether the user is in the middle of changing the value — typing in
@@ -466,6 +472,19 @@ impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> Choice<W, T>
     /// The values to choose from, in the order of the control's items.
     pub fn values(&self) -> &[T] {
         &self.values
+    }
+}
+
+impl<W, T> std::ops::Deref for Choice<W, T> {
+    type Target = W;
+    fn deref(&self) -> &W {
+        &self.widget
+    }
+}
+
+impl<W, T> std::ops::DerefMut for Choice<W, T> {
+    fn deref_mut(&mut self) -> &mut W {
+        &mut self.widget
     }
 }
 

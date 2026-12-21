@@ -174,7 +174,13 @@ pub trait Widget {
     /// widgets inside it still repaint just where they were painted. Only
     /// what can't say where it shows repaints the whole window — a widget
     /// that moved, a [`Redraw::request`] of a widget of the app's own — and
-    /// the widgets that poll aren't polled.
+    /// the widgets that poll aren't polled. That last part is easy to miss:
+    /// inside a container that doesn't hand over its children, every
+    /// [`update_with`](crate::WidgetExt::update_with),
+    /// [binding](crate::ValueWidget::bind),
+    /// [`enabled_when`](crate::WidgetExt::enabled_when) and
+    /// [`repaint_on_change`](crate::WidgetExt::repaint_on_change) quietly
+    /// does nothing — so a container that holds any of them implements this.
     ///
     /// Default: no children.
     fn for_each_child(&mut self, _f: &mut dyn FnMut(&mut dyn Widget)) {}

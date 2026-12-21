@@ -271,6 +271,12 @@ impl Revision {
     pub fn track(&self) {
         note_read(&self.0);
     }
+
+    /// How often the mark was [touch](Self::touch)ed: for a model that also
+    /// counts its changes itself, to compare with a count it noted before.
+    pub fn count(&self) -> u64 {
+        self.0.version.get()
+    }
 }
 
 impl<T> Default for Slot<T>

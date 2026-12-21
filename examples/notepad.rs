@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use saudade::{
     Accel, App, Column, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem, MenuRole,
     NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
-    close_window, dialogs, include_svg, shared, spawn,
+    close_window, dialogs, include_svg, shared, task,
 };
 
 const WINDOW_W: i32 = 520;
@@ -56,46 +56,38 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         .add_menu(Menu::new(
             "&File",
             vec![
-                MenuItem::action("&New", clone!(doc, move |_| {
-                    spawn(clone!(doc, async move {
-                        if doc.may_discard().await {
-                            doc.editor.update(|e| e.set_text(""));
-                            doc.path.set(PathBuf::from("Untitled.txt"));
-                            doc.mark_saved();
-                        }
-                    }));
+                MenuItem::action("&New", task(&doc, |doc| async move {
+                    if doc.may_discard().await {
+                        doc.editor.update(|e| e.set_text(""));
+                        doc.path.set(PathBuf::from("Untitled.txt"));
+                        doc.mark_saved();
+                    }
                 }))
                 .with_accel(Accel::primary('n')),
-                MenuItem::action("&Open...", clone!(doc, move |_| {
-                    spawn(clone!(doc, async move {
-                        if !doc.may_discard().await {
-                            return;
-                        }
-                        if let Some(path) = dialogs::show_open(doc.file_dialog()).await {
-                            match fs::read_to_string(&path) {
-                                Ok(text) => {
-                                    doc.editor.update(move |e| e.set_text(&text));
-                                    doc.path.set(path);
-                                    doc.mark_saved();
-                                }
-                                Err(e) => {
-                                    dialogs::show_error("Open", format!("The file couldn't be read: {e}"));
-                                }
+                MenuItem::action("&Open...", task(&doc, |doc| async move {
+                    if !doc.may_discard().await {
+                        return;
+                    }
+                    if let Some(path) = dialogs::show_open(doc.file_dialog()).await {
+                        match fs::read_to_string(&path) {
+                            Ok(text) => {
+                                doc.editor.update(move |e| e.set_text(&text));
+                                doc.path.set(path);
+                                doc.mark_saved();
+                            }
+                            Err(e) => {
+                                dialogs::show_error("Open", format!("The file couldn't be read: {e}"));
                             }
                         }
-                    }));
+                    }
                 }))
                 .with_accel(Accel::primary('o')),
-                MenuItem::action("&Save", clone!(doc, move |_| {
-                    spawn(clone!(doc, async move {
-                        doc.save().await;
-                    }));
+                MenuItem::action("&Save", task(&doc, |doc| async move {
+                    doc.save().await;
                 }))
                 .with_accel(Accel::primary('s')),
-                MenuItem::action("Save &As...", clone!(doc, move |_| {
-                    spawn(clone!(doc, async move {
-                        doc.save_as().await;
-                    }));
+                MenuItem::action("Save &As...", task(&doc, |doc| async move {
+                    doc.save_as().await;
                 }))
                 .with_accel(Accel::primary('s').shift()),
                 MenuItem::separator(),
@@ -105,12 +97,10 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                 MenuItem::separator(),
                 // On a Mac this is "Quit Notepad" (⌘Q) in the application
                 // menu, and the separator above it goes along.
-                MenuItem::action("E&xit", clone!(doc, move |_| {
-                    spawn(clone!(doc, async move {
-                        if doc.may_discard().await {
-                            close_window();
-                        }
-                    }));
+                MenuItem::action("E&xit", task(&doc, |doc| async move {
+                    if doc.may_discard().await {
+                        close_window();
+                    }
                 }))
                 .with_role(MenuRole::Quit),
             ],
@@ -327,7 +317,7 @@ const UNIMPL: &str =
 mod tests {
     use super::*;
     use saudade::mock::MockBackend;
-    use saudade::{Event, Modifiers};
+    use saudade::{Event, Modifiers, spawn};
 
     /// A document in a fresh temporary directory, and the window editing it.
     fn notepad(name: &str) -> (PathBuf, Doc, Column) {
