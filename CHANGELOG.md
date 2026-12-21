@@ -425,7 +425,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   called on one they add to it rather than wrap it again, so a bound,
   enabled and committing field is an `Updating<TextInput>`, not an
   `Updating<Updating<Committing<…>>>`. `Shown`, `Committing`, `Repainting`
-  and `Watching` are gone. (#178)
+  and `Watching` are gone. (#179)
 - The temperature example binds both fields to the temperature with
   `bind_with`, and the flight booker binds its dropdown and fields to a
   draft of the booking, the dropdown choosing a kind of flight rather than
