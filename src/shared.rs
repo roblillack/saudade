@@ -124,12 +124,20 @@ impl<T: 'static> Shared<T> {
     /// let selected = shared(None::<usize>);
     /// let remove = Button::fit("&Remove").enabled_when(selected.map(Option::is_some));
     /// let count = Label::from(selected.map(|s| format!("{s:?}")));
-    /// # let _ = (back, remove, count);
+    /// // One to several widgets:
+    /// let some = selected.map(Option::is_some);
+    /// let edit = Button::fit("&Edit…").enabled_when(some.clone());
+    /// let delete = Button::fit("&Delete").enabled_when(some);
+    /// # let _ = (back, remove, count, edit, delete);
     /// ```
     ///
     /// It reads the value as [`with`](Self::with) does, so whatever runs it
-    /// runs again once the value changes.
-    pub fn map<R>(&self, f: impl Fn(&T) -> R + 'static) -> impl Fn() -> R + 'static {
+    /// runs again once the value changes. It can be cloned, to hand to
+    /// several widgets.
+    pub fn map<R>(
+        &self,
+        f: impl Fn(&T) -> R + Clone + 'static,
+    ) -> impl Fn() -> R + Clone + 'static {
         let value = self.clone();
         move || value.with(&f)
     }
