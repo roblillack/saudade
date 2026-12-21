@@ -12,6 +12,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- A kit for controls of the app's own: `Handlers<V>` keeps the handlers a
+  control's `on_edit` adds and `emit`s the user's changes to them;
+  `ColorSwatches`, the Color dialog's grid of colors, is a public control —
+  `with_columns`, and `with_other_cell` for a color that isn't among them —
+  that binds to a `Color`; and the `Widget` and `Decorator` docs show a
+  widget with methods of its own built on another, with nothing forwarded by
+  hand. (#174)
 - Windows that change shape with the model: `WidgetExt::visible_when`
   hides a widget while a predicate says so, its row or column closing up
   around it (`Widget::is_visible`), and `Form::visible_group` does it for

@@ -20,8 +20,8 @@
 
 use saudade::{
     App, Button, Checkbox, Color, Column, DialogFrame, DialogFrameBuilder, Dropdown, Event,
-    EventCtx, Form, Key, Label, List, MouseButton, NamedKey, Painter, Rect, Redraw, Row, Shared,
-    TextInput, Theme, ValueWidget, Widget, WidgetExt, WindowConfig, clone, shared,
+    EventCtx, Form, Handlers, Key, Label, List, MouseButton, NamedKey, Painter, Rect, Redraw, Row,
+    Shared, TextInput, Theme, ValueWidget, Widget, WidgetExt, WindowConfig, clone, shared,
 };
 
 fn main() {
@@ -242,15 +242,13 @@ fn account_form(account: Account) -> DialogFrameBuilder<Account> {
 const SWATCH: i32 = 18;
 const GAP: i32 = 4;
 
-type PickHandler = Box<dyn FnMut(&mut EventCtx, &usize)>;
-
 struct Swatches {
     colors: Vec<Color>,
     picked: usize,
     focused: bool,
     enabled: bool,
     rect: Rect,
-    on_pick: Vec<PickHandler>,
+    on_pick: Handlers<usize>,
     redraw: Redraw,
 }
 
@@ -263,7 +261,7 @@ impl Swatches {
             focused: false,
             enabled: true,
             rect: Rect::sized(n * SWATCH + (n - 1) * GAP + 4, SWATCH + 4),
-            on_pick: Vec::new(),
+            on_pick: Handlers::new(),
             redraw: Redraw::new(),
         }
     }
@@ -279,10 +277,7 @@ impl Swatches {
             return;
         }
         self.set_value(i);
-        for handler in &mut self.on_pick {
-            handler(ctx, &i);
-        }
-        ctx.note_handler_ran();
+        self.on_pick.emit(ctx, &i);
     }
 }
 
@@ -301,7 +296,7 @@ impl ValueWidget for Swatches {
     }
 
     fn on_edit(mut self, handler: impl FnMut(&mut EventCtx, &usize) + 'static) -> Self {
-        self.on_pick.push(Box::new(handler));
+        self.on_pick.push(handler);
         self
     }
 }

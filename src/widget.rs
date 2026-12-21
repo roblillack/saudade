@@ -123,6 +123,14 @@ pub struct Pane {
 /// A widget owns its state, draws itself, and reacts to typed input events.
 /// It does not own peer widgets and never reaches into the runtime directly —
 /// repaint / close / focus requests are issued via [`EventCtx`].
+///
+/// A widget that wraps another one — to give it a type and methods of its
+/// own, or to change a little of what it does — implements
+/// [`Decorator`](crate::decorator::Decorator) instead, which passes every
+/// hook it doesn't name on to the widget inside. A control of the app's own
+/// that edits a value is a [`ValueWidget`](crate::ValueWidget) too, and binds
+/// to a model like the built-in ones; [`Handlers`](crate::Handlers) keeps the
+/// handlers it tells of the user's changes.
 pub trait Widget {
     /// Logical bounds relative to the window root, in saudade pixels.
     fn bounds(&self) -> Rect;

@@ -52,6 +52,48 @@ use crate::widget::{Pane, PopupRequest, Widget};
 /// (A widget that only needs bringing up to date after every event, like this
 /// one, is shorter with [`WidgetExt::update_with`](crate::WidgetExt::update_with).)
 ///
+/// It is also the way to give a widget a type and methods of its own — a
+/// date field built from a text field, say — without forwarding every hook
+/// by hand and missing the ones added later:
+///
+/// ```
+/// use saudade::*;
+///
+/// /// A field for an ISO date, built on a text field.
+/// pub struct DateField(TextInput);
+///
+/// impl DateField {
+///     pub fn new() -> Self {
+///         Self(TextInput::fit(10))
+///     }
+///
+///     /// The date typed, if it is one.
+///     pub fn date(&self) -> Option<(i32, u32, u32)> {
+///         let text = self.0.text();
+///         let mut parts = text.split('-');
+///         Some((
+///             parts.next()?.parse().ok()?,
+///             parts.next()?.parse().ok()?,
+///             parts.next()?.parse().ok()?,
+///         ))
+///     }
+/// }
+///
+/// // Every hook passes on to the text field: no paint, event, focus or
+/// // layout to forward.
+/// impl saudade::decorator::Decorator for DateField {
+///     type Inner = TextInput;
+///     fn inner(&self) -> &TextInput {
+///         &self.0
+///     }
+///     fn inner_mut(&mut self) -> &mut TextInput {
+///         &mut self.0
+///     }
+/// }
+///
+/// let form = Form::new().row("&Due:", DateField::new());
+/// ```
+///
 /// The inner widget is the decorator's one child (see
 /// [`Widget::for_each_child`]), so its setters repaint it, and the widget
 /// lays out, paints, takes the focus and opens popups as it would on its own.

@@ -59,14 +59,14 @@ use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextE
 /// /// A control picking one of a few colors, of the app's own.
 /// struct Swatch {
 ///     color: usize,
-///     on_pick: Vec<Box<dyn FnMut(&mut EventCtx, &usize)>>,
+///     on_pick: Handlers<usize>,
 ///     rect: Rect,
 /// }
 ///
 /// impl Widget for Swatch {
 ///     fn bounds(&self) -> Rect { self.rect }
 ///     fn paint(&mut self, _: &mut Painter, _: &Theme) {}
-///     // …calls each `on_pick` handler when the user picks a color.
+///     // …tells `on_pick` when the user picks a color: `on_pick.emit(ctx, &i)`.
 /// }
 ///
 /// impl ValueWidget for Swatch {
@@ -74,7 +74,7 @@ use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextE
 ///     fn value(&self) -> usize { self.color }
 ///     fn set_value(&mut self, color: usize) { self.color = color; }
 ///     fn on_edit(mut self, handler: impl FnMut(&mut EventCtx, &usize) + 'static) -> Self {
-///         self.on_pick.push(Box::new(handler));
+///         self.on_pick.push(handler);
 ///         self
 ///     }
 /// }
@@ -82,7 +82,7 @@ use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextE
 /// #[derive(Clone, Default)]
 /// struct Style { color: usize }
 /// let style = shared(Style::default());
-/// let swatch = Swatch { color: 0, on_pick: Vec::new(), rect: Rect::sized(40, 20) }
+/// let swatch = Swatch { color: 0, on_pick: Handlers::new(), rect: Rect::sized(40, 20) }
 ///     .bind(&style, |s| &mut s.color);
 /// # let _ = swatch;
 /// ```
@@ -275,6 +275,94 @@ pub trait ValueWidget: Widget + Sized + 'static {
                 write_model.update(move |m| *field(m) = N::from_f64(value.to_f64()));
             },
         )
+    }
+}
+
+/// One of [`Handlers`].
+type Handler<V> = Box<dyn FnMut(&mut EventCtx, &V)>;
+
+/// The handlers a control runs when the user changes its value: what its
+/// [`on_edit`](ValueWidget::on_edit) adds to, and what it
+/// [emits](Self::emit) the new value to.
+///
+/// ```
+/// # use saudade::*;
+/// /// A control of the app's own, picking one of a few sizes.
+/// struct SizePicker {
+///     size: u32,
+///     on_pick: Handlers<u32>,
+///     rect: Rect,
+/// }
+///
+/// impl SizePicker {
+///     /// The user picked `size`: show it, and tell the handlers.
+///     fn pick(&mut self, size: u32, ctx: &mut EventCtx) {
+///         self.size = size;
+///         self.on_pick.emit(ctx, &size);
+///     }
+/// }
+///
+/// impl ValueWidget for SizePicker {
+///     type Value = u32;
+///     fn value(&self) -> u32 { self.size }
+///     fn set_value(&mut self, size: u32) { self.size = size; }
+///     fn on_edit(mut self, handler: impl FnMut(&mut EventCtx, &u32) + 'static) -> Self {
+///         self.on_pick.push(handler);
+///         self
+///     }
+/// }
+/// # impl Widget for SizePicker {
+/// #     fn bounds(&self) -> Rect { self.rect }
+/// #     fn paint(&mut self, _: &mut Painter, _: &Theme) {}
+/// # }
+/// ```
+pub struct Handlers<V> {
+    handlers: Vec<Handler<V>>,
+}
+
+impl<V> Handlers<V> {
+    /// No handlers yet.
+    pub fn new() -> Self {
+        Self {
+            handlers: Vec::new(),
+        }
+    }
+
+    /// Run `handler` with each value [emitted](Self::emit), after the
+    /// handlers there are already.
+    pub fn push(&mut self, handler: impl FnMut(&mut EventCtx, &V) + 'static) {
+        self.handlers.push(Box::new(handler));
+    }
+
+    /// Tell every handler of `value`, the one the user changed the control
+    /// to, in the order they were added — and the runtime that the app's
+    /// handlers ran (see [`EventCtx::note_handler_ran`]).
+    pub fn emit(&mut self, ctx: &mut EventCtx, value: &V) {
+        for handler in &mut self.handlers {
+            handler(ctx, value);
+        }
+        if !self.handlers.is_empty() {
+            ctx.note_handler_ran();
+        }
+    }
+
+    /// Whether there are no handlers.
+    pub fn is_empty(&self) -> bool {
+        self.handlers.is_empty()
+    }
+}
+
+impl<V> Default for Handlers<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V> std::fmt::Debug for Handlers<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Handlers")
+            .field("len", &self.handlers.len())
+            .finish()
     }
 }
 
