@@ -446,6 +446,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 - Tab and Shift+Tab in a dialog with a form of several rows focus one
   control: no longer one more row's controls beside it at each press.
+- A mnemonic focuses the first control of its row, as Tab into the row
+  would, also when Tab has been to a later one in that row before.
 
 - Tab reaches every control behind a `Shared<W>`: `Shared` now passes on
   `focus_next`, `focus_last` and `focus_count`, so the second control of a

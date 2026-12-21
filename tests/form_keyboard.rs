@@ -343,3 +343,54 @@ fn shift_tab_between_the_buttons_focuses_one_widget() {
         assert!(focused().len() <= 1, "{:?}", focused());
     }
 }
+
+/// A row's mnemonic focuses the row's first control — the slider, not the
+/// number beside it — whichever row had the focus before, in any order, and
+/// when Tab has been to the number before. Alt and a letter come as a key
+/// press and as the character too, as Wayland sends them.
+#[test]
+fn a_mnemonic_focuses_the_first_control_of_its_row() {
+    let rows = [(); 3].map(|_| (Slider::fit(0, 255).shared(), NumberInput::fit(3).shared()));
+    let mut form = Form::new();
+    for ((s, n), caption) in rows.iter().zip(["&Red:", "&Green:", "&Blue:"]) {
+        form.push_row_with(caption, s.clone(), n.clone());
+    }
+    let mut root = Column::new();
+    let backend = MockBackend::new(500, 400);
+    backend.render(&mut root);
+    dialogs::show_dialog("Color", DialogFrame::ok_cancel(form));
+    backend.render(&mut root);
+    // Tab from the red slider to its number, and on to the green slider:
+    // the red row remembers its number as the control it had focused.
+    press(&backend, &mut root, NamedKey::Tab);
+    press(&backend, &mut root, NamedKey::Tab);
+    let focused = || {
+        rows.iter()
+            .zip(["red", "green", "blue"])
+            .flat_map(|((s, n), name)| {
+                [
+                    (format!("{name} slider"), s.with(Slider::is_focused)),
+                    (format!("{name} number"), n.with(NumberInput::is_focused)),
+                ]
+            })
+            .filter(|(_, f)| *f)
+            .map(|(n, _)| n)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(focused(), ["green slider"]);
+    for ch in ['r', 'g', 'b', 'g', 'r', 'b', 'r'] {
+        alt(&backend, &mut root, ch);
+        let modifiers = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        backend.dispatch(&mut root, &Event::Char { ch, modifiers });
+        backend.render(&mut root);
+        let name = match ch {
+            'r' => "red",
+            'g' => "green",
+            _ => "blue",
+        };
+        assert_eq!(focused(), [format!("{name} slider")], "Alt+{ch}");
+    }
+}

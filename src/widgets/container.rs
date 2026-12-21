@@ -200,11 +200,14 @@ impl Container {
 
     fn change_focus(&mut self, new_focus: Option<usize>, ctx: &mut EventCtx) {
         if new_focus == self.focused {
-            // Already the child that has the focus here — though the focus
-            // may have left this branch since, and a mnemonic brings it back:
-            // have it show the focus again.
+            // Already the branch the focus is in here — though the focus may
+            // have left it since, or sit deeper in it than its first control:
+            // a mnemonic means that first control, as Tab into the branch
+            // would. Whatever in it shows the focus stops, and the branch is
+            // entered afresh.
             if let Some(c) = new_focus.and_then(|i| self.children.get_mut(i)) {
-                c.set_focused(true);
+                c.set_focused(false);
+                c.focus_first();
                 ctx.request_paint_rect(c.paint_bounds());
             }
             return;
@@ -427,7 +430,11 @@ impl Widget for Container {
         // a different child to notify it of focus-out.
         if ctx.focus_requested {
             ctx.focus_requested = false;
-            self.change_focus(Some(idx), ctx);
+            if self.focused == Some(idx) {
+                self.children[idx].set_focused(true);
+            } else {
+                self.change_focus(Some(idx), ctx);
+            }
         }
         // A widget further down took the focus: this child is the way to it.
         focus::follow(&mut self.children, &mut self.focused, idx, ctx);

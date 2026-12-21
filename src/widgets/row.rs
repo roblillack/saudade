@@ -204,11 +204,14 @@ impl Row {
 
     fn change_focus(&mut self, new_focus: Option<usize>, ctx: &mut EventCtx) {
         if new_focus == self.focused {
-            // Already the child that has the focus here — though the focus
-            // may have left this branch since, and a mnemonic brings it back:
-            // have it show the focus again.
+            // Already the branch the focus is in here — though the focus may
+            // have left it since, or sit deeper in it than its first control:
+            // a mnemonic means that first control, as Tab into the branch
+            // would. Whatever in it shows the focus stops, and the branch is
+            // entered afresh.
             if let Some(c) = new_focus.and_then(|i| self.children.get_mut(i)) {
-                c.widget.set_focused(true);
+                c.widget.set_focused(false);
+                c.widget.focus_first();
                 ctx.request_paint_rect(c.widget.paint_bounds());
             }
             return;
