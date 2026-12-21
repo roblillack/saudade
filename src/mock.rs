@@ -328,8 +328,9 @@ impl MockBackend {
 
     /// Read the control of type `T` that `caption` names — the first after
     /// a [`Form`](crate::Form) row's caption, or a checkbox or button with
-    /// that label — with `read`, and hand back what it says; `None` if there
-    /// is none. The caption matches with or without its `&`.
+    /// that label, in the window or a dialog open over it — with `read`, and
+    /// hand back what it says; `None` if there is none. The caption matches
+    /// with or without its `&`.
     ///
     /// ```
     /// # use saudade::*;
@@ -383,7 +384,9 @@ impl MockBackend {
             }
             widget.for_each_child(&mut |child| search(child, wanted, after_caption, read, result));
         }
-        search(root, &wanted, &mut after_caption, &mut read, &mut result);
+        // The window, and the dialogs open over it.
+        let mut root = self.hosted(root);
+        search(&mut root, &wanted, &mut after_caption, &mut read, &mut result);
         result
     }
 
