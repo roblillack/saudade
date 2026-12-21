@@ -191,13 +191,13 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
         )
         .unlabeled(Checkbox::fit("&Sync automatically").bind(prefs, |p| &mut p.sync))
         .enabled_group(sync_on, |form| {
-            form.push_row_natural(
+            form.row_natural(
                 "E&very:",
                 Dropdown::fit()
                     .with_choices(Every::CHOICES)
                     .bind(prefs, |p| &mut p.every),
-            );
-            form.push_unlabeled(Checkbox::fit("Only on &Wi-Fi").bind(prefs, |p| &mut p.wifi_only));
+            )
+            .unlabeled(Checkbox::fit("Only on &Wi-Fi").bind(prefs, |p| &mut p.wifi_only))
         })
         .row_natural(
             "&Highlight:",

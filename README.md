@@ -2568,7 +2568,7 @@ let remove = Button::fit("&Remove").enabled_when(clone!(list, move || has_select
 let form = Form::new()
     .unlabeled(Checkbox::fit("&Sync automatically").bind(&prefs, |p| &mut p.sync))
     .enabled_group(clone!(prefs, move || prefs.with(|p| p.sync)), |form| {
-        form.push_row_natural("E&very:", interval);
+        form.row_natural("E&very:", interval)
     });
 ```
 

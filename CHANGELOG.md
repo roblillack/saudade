@@ -126,10 +126,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   `FocusLabel` greys out and ignores its mnemonic while disabled, and a
   `Label` greys out.
   `WidgetExt::enabled_when(predicate)` keeps any widget's enabled state in step
-  with a model, and `Form::enabled_group(predicate, |form| …)` /
-  `push_enabled_group` does it for the rows the closure adds to the form,
+  with a model, and `Form::enabled_group(predicate, |form| …)` does it for the rows the closure adds to the form,
   captions and all. (#161)
-- `TextInput::with_select_all`, `Form::row_top` / `push_row_top` for
+- `TextInput::with_select_all`, `Form::row_top` for
   top-aligned labels beside tall controls, and automatic clearing of
   `DialogFrame` inline validation errors when the user edits dialog content.
   (#160)
@@ -159,8 +158,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
   activation, a button of its own — decide. (#155)
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
   captions on the left with typed controls on the right (`row`, `row_natural`,
-  `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`,
-  plus `push_*` variants for conditional rows), and propagates nested
+  `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`),
+  and propagates nested
   `FocusLabel` mnemonics through `Column` / `Row`. (#154)
 - Single-line text prompts: `EventCtx::show_prompt(title, label, initial)` and
   `EventCtx::show_prompt_parsed(title, label, initial, parse)` (and their
