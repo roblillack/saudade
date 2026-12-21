@@ -12,6 +12,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Time, threads, hints and closing: `sleep(duration)` is a future a task
+  awaits to wait, which `MockBackend::advance` lets a test move on;
+  `channel()` hands values from any thread to a task awaiting
+  `Receiver::recv`, the sender waking the app; `WidgetExt::with_hint` says
+  a hint while the pointer is over a widget, and `hint()` is the one said,
+  for a status bar; and `App::on_close` is asked before the window closes as
+  the user closes it, and can keep it open. The notepad example's close
+  button asks about unsaved changes. (#188)
 - `Form::row_parts(label, parts)` puts several controls beside one caption,
   each a `Part` that fills, keeps its natural width or has a fixed one.
   `MockBackend::find(root, caption, read)` reads the control a caption

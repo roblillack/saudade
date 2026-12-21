@@ -288,28 +288,6 @@ impl Future for NextFrame {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::shared;
-
-    #[test]
-    fn a_task_handler_spawns_a_flow_over_a_clone_of_its_state_each_time() {
-        let count = shared(0);
-        let mut handler = task(&count, |count| async move {
-            count.update(|n| *n += 1);
-        });
-        handler(&mut crate::EventCtx::new());
-        handler(&mut crate::EventCtx::new());
-        run_ready();
-        assert_eq!(count.get(), 2);
-
-        spawn_with(&count, |count| async move { count.set(10) });
-        run_ready();
-        assert_eq!(count.get(), 10);
-    }
-}
-
 /// Now, as far as the tasks [sleeping](sleep) are concerned: a test moves
 /// it on with `MockBackend::advance`.
 fn now() -> Instant {
@@ -501,5 +479,27 @@ impl<T> Receiver<T> {
 impl<T> Drop for Receiver<T> {
     fn drop(&mut self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).receiving = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared;
+
+    #[test]
+    fn a_task_handler_spawns_a_flow_over_a_clone_of_its_state_each_time() {
+        let count = shared(0);
+        let mut handler = task(&count, |count| async move {
+            count.update(|n| *n += 1);
+        });
+        handler(&mut crate::EventCtx::new());
+        handler(&mut crate::EventCtx::new());
+        run_ready();
+        assert_eq!(count.get(), 2);
+
+        spawn_with(&count, |count| async move { count.set(10) });
+        run_ready();
+        assert_eq!(count.get(), 10);
     }
 }
