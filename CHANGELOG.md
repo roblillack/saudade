@@ -110,7 +110,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
   `on_accept(cx, value)` hears the choice — "Save", "Don't Save", "Cancel" in
   one handler and a `match` — and `with_cancel_label`, `without_cancel`,
   `with_icon` and `with_default_button`; `show_confirm` is the one-choice box
-  (a `ConfirmHandle`, `ChoiceHandle<()>`). `show_modal` and `show_dialog`
+  (a `ConfirmHandle`, `ChoiceHandle<()>`). `with_details(widget)`, on the
+  handle of a message box or a box to choose in, shows any widget under the
+  message — a `Form` of labels, say — the box growing to fit it and Tab
+  reaching its controls. `show_modal` and `show_dialog`
   return a `ModalHandle<T = ()>` whose `on_accept(cx, value)` hears what a
   `DialogFrame<T>` produced, and `show_open(dialog)` and
   `show_save(dialog, name)` one whose `on_accept(cx, path)` hears the file

@@ -82,8 +82,12 @@ impl Container {
 
     /// Add `widget`, repainting where it shows.
     pub fn push(&mut self, widget: impl Widget + 'static) {
+        self.push_boxed(Box::new(widget));
+    }
+
+    pub(crate) fn push_boxed(&mut self, widget: Box<dyn Widget>) {
         self.redraw.request_rect(widget.paint_bounds());
-        self.children.push(Box::new(widget));
+        self.children.push(widget);
     }
 
     /// How big the container is.

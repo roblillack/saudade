@@ -992,7 +992,8 @@ impl EventCtx {
     /// or confirmation box is on top waits its turn — see
     /// [`dialogs`](crate::dialogs), which also opens boxes where there is no
     /// handler. The [`DialogHandle`] it hands back sets what runs when it
-    /// closes.
+    /// closes, and shows a widget under the message with
+    /// [`with_details`](DialogHandle::with_details).
     pub fn show_info(
         &mut self,
         title: impl Into<String>,

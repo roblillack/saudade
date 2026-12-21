@@ -177,7 +177,9 @@ fn main() {
     shoot(&out, "scaling", scaling::window(), |_| {});
     shoot(&out, "credit_card", credit_card::window(), |_| {});
     shoot(&out, "svg", svg::window(), |_| {});
-    shoot(&out, "dialogs", dialogs::window(), |_| {});
+    shoot_dialog(&out, "dialogs", dialogs::window(), |w| {
+        w.alt_key('d'); // Message with details
+    });
     shoot_dialog(&out, "preferences", preferences::window(), |w| {
         w.click(80, 52); // Preferences…
     });
@@ -512,6 +514,17 @@ impl Driver<'_> {
         self.send(Event::KeyDown {
             key: Key::Char(ch),
             modifiers: Modifiers::default(),
+        });
+    }
+
+    /// Alt and `ch`: a mnemonic.
+    fn alt_key(&mut self, ch: char) {
+        self.send(Event::KeyDown {
+            key: Key::Char(ch),
+            modifiers: Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
         });
     }
 

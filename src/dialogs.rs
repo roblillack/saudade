@@ -310,6 +310,31 @@ impl DialogHandle {
         })
     }
 
+    /// Show `details` under a message box's message: any widget — a
+    /// [`Form`](crate::Form) of labels and values, a list, a link — laid out
+    /// across the room right of the icon, the box growing to fit it. Its
+    /// controls take the focus with Tab, as the buttons do. For the boxes of
+    /// [`show_info`] and its siblings; [`ChoiceHandle::with_details`] for those
+    /// of [`show_choice`] and [`show_confirm`].
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let about = Button::fit("&Contact…").on_click(|_, cx| {
+    ///     let card = Form::new()
+    ///         .row_natural("Phone:", Label::fit("+49 30 1234567"))
+    ///         .row_natural("E-mail:", Label::fit("ada@example.com"));
+    ///     cx.show_info("Address", "Ada Lovelace").with_details(card);
+    /// });
+    /// # let _ = about;
+    /// ```
+    pub fn with_details(self, details: impl Widget + 'static) -> Self {
+        self.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_details(Box::new(details));
+            }
+        })
+    }
+
     /// Run `handler` when the dialog closes, however it closes — telling it
     /// whether it was `Accepted`, `Cancelled`, or `Dismissed` (a message box's
     /// OK, a [`DialogFrame::close`]'s Close) — after `on_accept` or
@@ -648,6 +673,16 @@ impl<C: 'static> ChoiceHandle<C> {
         self.configure(|request| {
             if let Request::Message(m) = request {
                 m.set_cancel_label(None);
+            }
+        })
+    }
+
+    /// Show `details` under the message — see
+    /// [`DialogHandle::with_details`].
+    pub fn with_details(self, details: impl Widget + 'static) -> Self {
+        self.configure(|request| {
+            if let Request::Message(m) = request {
+                m.set_details(Box::new(details));
             }
         })
     }

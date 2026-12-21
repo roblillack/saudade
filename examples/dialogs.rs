@@ -6,6 +6,8 @@
 //!
 //! * **Message boxes** — [`EventCtx::show_info`], [`show_warning`],
 //!   [`show_error`] and [`show_message`] (a plain notice without an icon).
+//! * **A message box with details** — a [`Form`] of labels under the message,
+//!   with [`DialogHandle::with_details`](saudade::dialogs::DialogHandle::with_details).
 //! * **A confirmation** — [`EventCtx::show_confirm`]: one action, and Cancel.
 //! * **A choice** — [`EventCtx::show_choice`]: Save, Don't Save or Cancel, the
 //!   one chosen handed to a single handler as a value of the app's own.
@@ -102,6 +104,12 @@ fn build_app() -> (Shared<i32>, Shared<String>, Column) {
             })),
         )
         .add(
+            Button::fit("Message with &details").on_click(clone!(status, move |_, cx| {
+                show_contact(cx);
+                status.set("Showed a box with details.".into());
+            })),
+        )
+        .add(
             Button::fit("&Confirmation…")
                 .on_click(clone!(status, move |_, cx| confirm(cx, &status))),
         )
@@ -117,6 +125,21 @@ fn build_app() -> (Shared<i32>, Shared<String>, Column) {
         .add(Label::from(clone!(status, move || status.get())).with_color(Color::MID_GRAY));
 
     (value, status, root)
+}
+
+/// A contact's card: the name as the message, the rest as a form of labels
+/// under it.
+fn show_contact(cx: &mut EventCtx) {
+    let card = Form::new()
+        .row_natural("Phone:", Label::fit("+44 20 7946 0018"))
+        .row_natural("E-mail:", Label::fit("ada@analytical-engine.example"))
+        .row_natural(
+            "Address:",
+            Label::fit("12 St James's Square\nLondon SW1Y 4JH"),
+        )
+        .row_natural("Birthday:", Label::fit("10 December 1815"));
+    cx.show_info("Address", "Ada Lovelace\nAnalytical Engine Ltd.")
+        .with_details(card);
 }
 
 fn confirm(cx: &mut EventCtx, status: &Shared<String>) {
