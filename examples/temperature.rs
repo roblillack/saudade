@@ -169,7 +169,7 @@ mod tests {
         }
 
         fn shown(&self) -> (String, String) {
-            let text = |f: &Shared<Updating<TextInput>>| f.with(|f| f.widget().text());
+            let text = |f: &Shared<Updating<TextInput>>| f.with(|f| f.text());
             (text(&self.celsius), text(&self.fahrenheit))
         }
     }
