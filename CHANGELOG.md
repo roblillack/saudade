@@ -12,6 +12,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Form::row_parts(label, parts)` puts several controls beside one caption,
+  each a `Part` that fills, keeps its natural width or has a fixed one.
+  `MockBackend::find(root, caption, read)` reads the control a caption
+  names — the first of its type after a form row's caption, or a checkbox
+  or button with that label — through `Widget::as_any`, which the built-in
+  controls implement; `FocusLabel::text` is a caption as it shows. (#187)
 - Edit menus that follow the focus: `MenuItem::edit(EditCommand::Cut)` is
   an Edit menu's item with its standard label and accelerator, handed to
   the widget with the keyboard focus (`EventCtx::request_edit`,
