@@ -477,9 +477,10 @@ pub trait Widget {
         false
     }
 
-    /// Text label if this widget is a push button, used by
-    /// [`MockBackend::click_dialog_button`](crate::mock::MockBackend::click_dialog_button).
-    /// Default: `None`.
+    /// The label of a button or a checkbox — what
+    /// [`MockBackend::click`](crate::mock::MockBackend::click) and
+    /// [`click_dialog_button`](crate::mock::MockBackend::click_dialog_button)
+    /// find it by. Default: `None`.
     fn button_label(&self) -> Option<&str> {
         None
     }

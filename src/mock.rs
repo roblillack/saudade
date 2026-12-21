@@ -265,7 +265,91 @@ impl MockBackend {
         let Some(rect) = self.dialogs.borrow_mut().top_button_rect(label) else {
             return false;
         };
-        let pos = Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2);
+        self.click_at(root, Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2));
+        true
+    }
+
+    /// Click the button or the checkbox labeled `label` — with or without
+    /// its `&` — as the user would: in the topmost dialog, if one is open,
+    /// and in `root` otherwise. Whether there was one to click.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # use saudade::mock::MockBackend;
+    /// let sync = shared(false);
+    /// let mut root = Form::new().unlabeled(Checkbox::fit("&Sync").bind(&sync, |s| s));
+    /// let backend = MockBackend::new(200, 60);
+    /// backend.render(&mut root);
+    /// assert!(backend.click(&mut root, "Sync"));
+    /// assert!(sync.get());
+    /// ```
+    pub fn click(&self, root: &mut dyn Widget, label: &str) -> bool {
+        if !self.dialogs().is_empty() {
+            return self.click_dialog_button(root, label);
+        }
+        let Some(rect) = find_button_rect(root, label) else {
+            return false;
+        };
+        self.click_at(root, Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2));
+        true
+    }
+
+    /// Focus the field the caption `caption` names, with the Alt and the
+    /// letter its `&` marks, as the user would: `"&Name:"` presses Alt+N.
+    /// Whether the caption has a letter to press.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # use saudade::mock::MockBackend;
+    /// #[derive(Clone, Default)]
+    /// struct Contact { name: String, email: String }
+    ///
+    /// let draft = shared(Contact::default());
+    /// let mut root = Form::new()
+    ///     .row("&Name:", TextInput::fit(12).bind(&draft, |c| &mut c.name))
+    ///     .row("&Email:", TextInput::fit(12).bind(&draft, |c| &mut c.email));
+    /// let backend = MockBackend::new(300, 80);
+    /// backend.render(&mut root);
+    /// backend.focus(&mut root, "&Email:");
+    /// backend.type_text(&mut root, "ada@example.com");
+    /// assert_eq!(draft.with(|c| c.email.clone()), "ada@example.com");
+    /// ```
+    pub fn focus(&self, root: &mut dyn Widget, caption: &str) -> bool {
+        let Some(letter) = crate::widgets::mnemonic::parse_label(caption).mnemonic_char else {
+            return false;
+        };
+        let alt = Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        };
+        self.keystroke(root, Key::Char(letter.to_ascii_lowercase()), alt);
+        true
+    }
+
+    /// Type `text` into whatever has the focus, a [keystroke](Self::keystroke)
+    /// at a time: `'\n'` presses Enter and `'\t'` Tab.
+    pub fn type_text(&self, root: &mut dyn Widget, text: &str) {
+        let modifiers = self.modifiers.get();
+        for ch in text.chars() {
+            let key = match ch {
+                '\n' => Key::Named(NamedKey::Enter),
+                '\t' => Key::Named(NamedKey::Tab),
+                ' ' => Key::Named(NamedKey::Space),
+                ch => Key::Char(ch),
+            };
+            self.keystroke(root, key, modifiers);
+        }
+    }
+
+    /// Click in the middle of `widget` — a handle on a widget in `root`, a
+    /// field with no label to find it by, say.
+    pub fn click_on(&self, root: &mut dyn Widget, widget: &dyn Widget) {
+        let b = widget.bounds();
+        self.click_at(root, Point::new(b.x + b.w / 2, b.y + b.h / 2));
+    }
+
+    /// Press the left button at `pos`, and let go.
+    pub fn click_at(&self, root: &mut dyn Widget, pos: Point) {
         let button = MouseButton::Left;
         let modifiers = self.modifiers.get();
         self.dispatch(
@@ -284,7 +368,6 @@ impl MockBackend {
                 modifiers,
             },
         );
-        true
     }
 
     /// Cancel the topmost open dialog by dispatching Escape.
@@ -1179,6 +1262,31 @@ impl Snapshot {
         }
         buf
     }
+}
+
+/// The bounds of the button or checkbox labeled `label` — with or without its
+/// `&` — in `widget`, among what shows.
+pub(crate) fn find_button_rect(widget: &mut dyn Widget, label: &str) -> Option<Rect> {
+    let wanted = crate::widgets::mnemonic::parse_label(label).display;
+    fn search(widget: &mut dyn Widget, label: &str) -> Option<Rect> {
+        if !widget.is_visible() {
+            return None;
+        }
+        if widget
+            .button_label()
+            .is_some_and(|l| crate::widgets::mnemonic::parse_label(l).display == label)
+        {
+            return Some(widget.bounds());
+        }
+        let mut found = None;
+        widget.for_each_child(&mut |child| {
+            if found.is_none() {
+                found = search(child, label);
+            }
+        });
+        found
+    }
+    search(widget, &wanted)
 }
 
 #[cfg(test)]

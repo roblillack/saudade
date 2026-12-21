@@ -93,7 +93,7 @@ fn fmt_temp(v: f64) -> String {
 mod tests {
     use super::*;
     use saudade::mock::MockBackend;
-    use saudade::{Event, Key, Modifiers, MouseButton, NamedKey, Point};
+    use saudade::{Key, Modifiers, NamedKey};
 
     /// The two fields side by side, each behind a handle to read it with.
     struct Converter {
@@ -128,40 +128,17 @@ mod tests {
                 Scale::Celsius => &self.celsius,
                 Scale::Fahrenheit => &self.fahrenheit,
             };
-            let b = field.bounds();
-            let pos = Point::new(b.x + b.w / 2, b.y + b.h / 2);
-            for event in [
-                Event::PointerDown {
-                    pos,
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::default(),
-                },
-                Event::PointerUp {
-                    pos,
-                    button: MouseButton::Left,
-                    modifiers: Modifiers::default(),
-                },
-            ] {
-                self.backend.dispatch(&mut self.root, &event);
-            }
+            self.backend.click_on(&mut self.root, field);
         }
 
         fn type_text(&mut self, text: &str) {
-            for ch in text.chars() {
-                let event = Event::Char {
-                    ch,
-                    modifiers: Modifiers::default(),
-                };
-                self.backend.dispatch(&mut self.root, &event);
-            }
+            self.backend.type_text(&mut self.root, text);
         }
 
         fn key(&mut self, key: NamedKey) {
-            let event = Event::KeyDown {
-                key: Key::Named(key),
-                modifiers: Modifiers::default(),
-            };
-            self.backend.dispatch(&mut self.root, &event);
+            let modifiers = Modifiers::default();
+            self.backend
+                .keystroke(&mut self.root, Key::Named(key), modifiers);
         }
 
         fn backspace(&mut self) {
