@@ -166,7 +166,7 @@ impl ColorDialog {
                 move |c, v| *c = with_channel(*c, i, v.clamp(0, 255) as u8),
             );
             let number = NumberInput::fit(3)
-                .with_range(0.0, 255.0)
+                .with_range(0.0..=255.0)
                 .with_step(1.0)
                 .with_precision(0)
                 .bind_with(

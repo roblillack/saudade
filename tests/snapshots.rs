@@ -1306,12 +1306,12 @@ fn number_input() {
                 .with_background(Color::LIGHT_GRAY)
                 .add(
                     NumberInput::new(Rect::new(8, 6, 80, 20))
-                        .with_range(0.0, 100.0)
+                        .with_range(0.0..=100.0)
                         .with_value(42.0),
                 )
                 .add(
                     NumberInput::new(Rect::new(104, 6, 88, 20))
-                        .with_range(-10.0, 10.0)
+                        .with_range(-10.0..=10.0)
                         .with_precision(2)
                         .with_value(-3.5),
                 ),

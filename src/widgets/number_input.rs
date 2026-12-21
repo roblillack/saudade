@@ -7,6 +7,7 @@ use crate::widget::Widget;
 use crate::widgets::scrollbar::SCROLLBAR_THICKNESS;
 use crate::widgets::spin_button::SpinButton;
 use crate::widgets::text_input::TextInput;
+use std::ops::RangeInclusive;
 
 type ChangeHandler = Box<dyn FnMut(&mut NumberInput, &mut EventCtx, f64)>;
 
@@ -20,6 +21,85 @@ const PAGE_STEPS: i32 = 10;
 /// Logical pixels from the field's border to where its text starts, which
 /// the unit keeps from the arrows and the text from the unit.
 const UNIT_PAD: i32 = 4;
+
+/// How a [`NumberInput`] shows its number — its unit, range, step,
+/// precision and scale — as a constant several fields share:
+///
+/// ```
+/// # use saudade::*;
+/// /// Points, from 0 to 200, in halves.
+/// const PT: NumberFormat = NumberFormat::new()
+///     .with_unit("pt")
+///     .with_range(0.0..=200.0)
+///     .with_step(0.5)
+///     .with_precision(1);
+///
+/// let form = Form::new()
+///     .row("&Blur:", NumberInput::fit(5).with_format(PT))
+///     .row("&Distance:", NumberInput::fit(5).with_format(PT));
+/// # let _ = form;
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NumberFormat {
+    unit: &'static str,
+    min: f64,
+    max: f64,
+    step: f64,
+    precision: usize,
+    scale: f64,
+}
+
+impl NumberFormat {
+    /// What a new [`NumberInput`] has: no unit, any number, stepped by 1,
+    /// without decimals, unscaled.
+    pub const fn new() -> Self {
+        Self {
+            unit: "",
+            min: f64::MIN,
+            max: f64::MAX,
+            step: 1.0,
+            precision: 0,
+            scale: 1.0,
+        }
+    }
+
+    /// See [`NumberInput::set_unit`].
+    pub const fn with_unit(mut self, unit: &'static str) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// See [`NumberInput::set_range`].
+    pub const fn with_range(mut self, range: RangeInclusive<f64>) -> Self {
+        self.min = *range.start();
+        self.max = *range.end();
+        self
+    }
+
+    /// See [`NumberInput::set_step`].
+    pub const fn with_step(mut self, step: f64) -> Self {
+        self.step = step;
+        self
+    }
+
+    /// See [`NumberInput::set_precision`].
+    pub const fn with_precision(mut self, decimals: usize) -> Self {
+        self.precision = decimals;
+        self
+    }
+
+    /// See [`NumberInput::set_scale`].
+    pub const fn with_scale(mut self, scale: f64) -> Self {
+        self.scale = scale;
+        self
+    }
+}
+
+impl Default for NumberFormat {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// A text field for a number, with spin buttons to step it: the sunken field
 /// of a [`TextInput`] with an up / down [`SpinButton`] pair along its right
@@ -123,8 +203,17 @@ impl NumberInput {
         self
     }
 
-    pub fn with_range(mut self, min: f64, max: f64) -> Self {
-        self.set_range(min, max);
+    /// Keep the value within `range`, as [`set_range`](Self::set_range)
+    /// does: `NumberInput::fit(4).with_range(0.0..=200.0)`.
+    pub fn with_range(mut self, range: RangeInclusive<f64>) -> Self {
+        self.set_range(range);
+        self
+    }
+
+    /// Take the unit, range, step, precision and scale of `format`, a
+    /// [`NumberFormat`] several fields share.
+    pub fn with_format(mut self, format: NumberFormat) -> Self {
+        self.set_format(format);
         self
     }
 
@@ -226,7 +315,8 @@ impl NumberInput {
     /// The ends are best given at the precision: the value is clamped after
     /// it is rounded, so it never leaves the range, but an end with more
     /// decimals than the field shows would show rounded.
-    pub fn set_range(&mut self, min: f64, max: f64) {
+    pub fn set_range(&mut self, range: RangeInclusive<f64>) {
+        let (min, max) = range.into_inner();
         if min.is_nan() || max.is_nan() {
             return;
         }
@@ -263,6 +353,15 @@ impl NumberInput {
     pub fn set_precision(&mut self, decimals: usize) {
         self.precision = decimals.min(MAX_PRECISION);
         self.refit();
+    }
+
+    /// Take the unit, range, step, precision and scale of `format`.
+    pub fn set_format(&mut self, format: NumberFormat) {
+        self.set_unit(format.unit);
+        self.set_range(format.min..=format.max);
+        self.set_step(format.step);
+        self.set_precision(format.precision);
+        self.set_scale(format.scale);
     }
 
     pub fn is_focused(&self) -> bool {
@@ -732,7 +831,7 @@ mod tests {
     #[test]
     fn a_scaled_value_shows_multiplied_and_keeps_to_the_shown_range() {
         let mut input = NumberInput::new(RECT)
-            .with_range(0.0, 100.0)
+            .with_range(0.0..=100.0)
             .with_scale(100.0)
             .with_value(0.25);
         assert_eq!(input.field.text(), "25");
@@ -780,7 +879,7 @@ mod tests {
 
     #[test]
     fn typing_keeps_only_what_reads_as_a_number() {
-        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0, 1000.0));
+        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0..=1000.0));
         type_text(&mut input, "4x2 e+");
         assert_eq!(text(&input), "42");
         assert_eq!(input.value(), 42.0);
@@ -788,7 +887,7 @@ mod tests {
 
     #[test]
     fn the_value_follows_the_text_as_it_is_typed() {
-        let (mut input, changes) = editing(NumberInput::new(RECT).with_range(0.0, 1000.0));
+        let (mut input, changes) = editing(NumberInput::new(RECT).with_range(0.0..=1000.0));
         type_text(&mut input, "125");
         key(&mut input, NamedKey::Backspace);
         assert_eq!(*changes.borrow(), [1.0, 12.0, 125.0, 12.0]);
@@ -808,11 +907,11 @@ mod tests {
 
     #[test]
     fn a_minus_sign_needs_a_range_below_zero() {
-        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0, 10.0));
+        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0..=10.0));
         type_text(&mut input, "-5");
         assert_eq!(text(&input), "5");
 
-        let (mut input, _) = editing(NumberInput::new(RECT).with_range(-10.0, 10.0));
+        let (mut input, _) = editing(NumberInput::new(RECT).with_range(-10.0..=10.0));
         type_text(&mut input, "5-");
         assert_eq!(text(&input), "5", "only in front");
         input.select_all();
@@ -830,7 +929,7 @@ mod tests {
 
     #[test]
     fn a_value_typed_outside_the_range_is_clamped() {
-        let (mut input, changes) = editing(NumberInput::new(RECT).with_range(10.0, 100.0));
+        let (mut input, changes) = editing(NumberInput::new(RECT).with_range(10.0..=100.0));
         type_text(&mut input, "250");
         // "2" clamps to the 10 the field already holds, which is no change.
         assert_eq!(*changes.borrow(), [25.0, 100.0]);
@@ -841,7 +940,7 @@ mod tests {
 
     #[test]
     fn enter_shows_the_value() {
-        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0, 100.0));
+        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0..=100.0));
         type_text(&mut input, "250");
         key(&mut input, NamedKey::Enter);
         assert_eq!(text(&input), "100");
@@ -851,7 +950,7 @@ mod tests {
     fn leaving_unfinished_text_shows_the_value_again() {
         let (mut input, changes) = editing(
             NumberInput::new(RECT)
-                .with_range(-10.0, 10.0)
+                .with_range(-10.0..=10.0)
                 .with_value(7.0),
         );
         type_text(&mut input, "-");
@@ -865,7 +964,7 @@ mod tests {
     fn a_negative_zero_shows_as_zero() {
         let (mut input, _) = editing(
             NumberInput::new(RECT)
-                .with_range(-1.0, 1.0)
+                .with_range(-1.0..=1.0)
                 .with_precision(1)
                 .with_value(0.5),
         );
@@ -878,7 +977,7 @@ mod tests {
     fn keys_step_the_value_within_the_range() {
         let (mut input, changes) = editing(
             NumberInput::new(RECT)
-                .with_range(0.0, 10.0)
+                .with_range(0.0..=10.0)
                 .with_step(2.0)
                 .with_value(9.0),
         );
@@ -901,7 +1000,7 @@ mod tests {
 
     #[test]
     fn a_step_replaces_what_was_being_typed() {
-        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0, 100.0));
+        let (mut input, _) = editing(NumberInput::new(RECT).with_range(0.0..=100.0));
         type_text(&mut input, "250");
         key(&mut input, NamedKey::Down);
         assert_eq!(text(&input), "99");
@@ -995,7 +1094,7 @@ mod tests {
         let (mut input, changes) = editing(NumberInput::new(RECT).with_precision(2));
         input.set_value(1.23456);
         assert_eq!(text(&input), "1.23");
-        input.set_range(0.0, 1.0);
+        input.set_range(0.0..=1.0);
         assert_eq!(text(&input), "1.00");
         input.set_precision(0);
         assert_eq!(text(&input), "1");
@@ -1012,5 +1111,34 @@ mod tests {
         wheel_up(&mut input, up_arrow());
         assert_eq!(input.value(), 0.0);
         assert!(changes.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_format_sets_unit_range_step_precision_and_scale() {
+        const PERCENT: NumberFormat = NumberFormat::new()
+            .with_unit("%")
+            .with_range(0.0..=100.0)
+            .with_step(5.0)
+            .with_precision(1)
+            .with_scale(100.0);
+        let input = NumberInput::new(RECT).with_format(PERCENT).with_value(2.0);
+        assert_eq!(input.unit(), "%");
+        // The range and the step are the shown number's.
+        assert_eq!((input.min(), input.max()), (0.0, 100.0));
+        assert_eq!(input.step(), 5.0);
+        assert_eq!(input.precision(), 1);
+        assert_eq!(input.scale(), 100.0);
+        assert_eq!(input.value(), 1.0, "kept to the range");
+    }
+
+    #[test]
+    fn a_typed_field_takes_its_range_in_its_own_type() {
+        use crate::ValueWidget;
+        let mut port = NumberInput::new(RECT).typed::<u16>().with_range(1..=65535);
+        assert_eq!((port.min(), port.max()), (1.0, 65535.0));
+        port.set_value(65000);
+        assert_eq!(port.value(), 65000);
+        port.widget_mut().set_value(2.6);
+        assert_eq!(port.value(), 3, "rounded to a whole number");
     }
 }

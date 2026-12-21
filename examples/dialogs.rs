@@ -234,8 +234,9 @@ fn account_dialog() -> DialogFrameBuilder<Account> {
         .row_natural(
             "&Port:",
             NumberInput::fit(5)
-                .with_range(1.0, 65535.0)
-                .bind_num(&draft, |a| &mut a.port),
+                .typed::<u16>()
+                .with_range(1..=65535)
+                .bind(&draft, |a| &mut a.port),
         )
         .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls))
         .note("The port is usually 993 with TLS, and 143 without.");
