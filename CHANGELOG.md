@@ -416,6 +416,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- **Breaking:** `Form`'s `push_*` methods are gone. `enabled_group` and
+  `visible_group` take a closure that gets the form and hands it back with
+  the group's rows added (`|form| form.row(…).unlabeled(…)`), and a form
+  built in a loop is reassigned: `form = form.row(…)`. (#181)
 - Numeric controls edit any number type: `ValueWidget::typed::<N>()` makes
   a `NumberInput` or a `Slider` edit a `u16`, a `u8` or an `f32` — any
   `Number` — as a `Typed` control that binds to such a field with `bind`,
