@@ -240,6 +240,215 @@ pub trait ValueWidget: Widget + Sized + 'static {
     ) -> Updating<Self> {
         bind_to(self, get, set)
     }
+
+    /// Bind a numeric control — a [`NumberInput`], a [`Slider`] — to a
+    /// field of any [`Number`] type: an `f32`, a `u8`, a `u16` port. The
+    /// field is converted to the control's own type to be shown, and the
+    /// user's changes back to the field's, rounded to a whole number for an
+    /// integer field and kept to its range.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Default)]
+    /// struct Account { port: u16, timeout: f32 }
+    ///
+    /// let draft = shared(Account { port: 993, timeout: 2.5 });
+    /// let port = NumberInput::fit(5).with_range(1.0, 65535.0).bind_num(&draft, |a| &mut a.port);
+    /// let timeout = NumberInput::fit(4).with_precision(1).bind_num(&draft, |a| &mut a.timeout);
+    /// # let _ = (port, timeout);
+    /// ```
+    fn bind_num<M: 'static, N: Number>(
+        self,
+        model: &Shared<M>,
+        field: impl Fn(&mut M) -> &mut N + 'static,
+    ) -> Updating<Self>
+    where
+        Self::Value: Number,
+    {
+        let field = Rc::new(field);
+        let read = field.clone();
+        let (read_model, write_model) = (model.clone(), model.clone());
+        self.bind_fn(
+            move || read_model.read_through(|m| Self::Value::from_f64(read(m).to_f64())),
+            move |value| {
+                let field = field.clone();
+                write_model.update(move |m| *field(m) = N::from_f64(value.to_f64()));
+            },
+        )
+    }
+}
+
+/// A primitive number a numeric control can be [bound](ValueWidget::bind_num)
+/// to: every integer and float type.
+pub trait Number: Copy + PartialEq + 'static {
+    /// The number as an `f64`.
+    fn to_f64(self) -> f64;
+
+    /// `value` as this type: rounded to the nearest whole number for an
+    /// integer type, and kept to the type's range (a NaN is 0).
+    fn from_f64(value: f64) -> Self;
+}
+
+macro_rules! impl_number {
+    (int: $($t:ty),*) => {$(
+        impl Number for $t {
+            fn to_f64(self) -> f64 {
+                self as f64
+            }
+            fn from_f64(value: f64) -> Self {
+                // `as` saturates at the type's ends, and makes a NaN 0.
+                value.round() as $t
+            }
+        }
+    )*};
+    (float: $($t:ty),*) => {$(
+        impl Number for $t {
+            fn to_f64(self) -> f64 {
+                self as f64
+            }
+            fn from_f64(value: f64) -> Self {
+                value as $t
+            }
+        }
+    )*};
+}
+
+impl_number!(int: i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+impl_number!(float: f32, f64);
+
+/// A control choosing one of a few values of the app's own type — an enum,
+/// say — out of a [`Dropdown`] or a [`ButtonGroup`], which choose by index:
+/// made by their `with_choices`, it [binds](ValueWidget::bind) to a field of
+/// that type.
+///
+/// ```
+/// # use saudade::*;
+/// #[derive(Clone, Copy, PartialEq)]
+/// enum Every { Minute, Quarter, Hour }
+/// #[derive(Clone)]
+/// struct Prefs { every: Every }
+///
+/// let prefs = shared(Prefs { every: Every::Quarter });
+/// let every = Dropdown::fit()
+///     .with_choices([
+///         (Every::Minute, "minute"),
+///         (Every::Quarter, "15 minutes"),
+///         (Every::Hour, "hour"),
+///     ])
+///     .bind(&prefs, |p| &mut p.every);
+/// # let _ = every;
+/// ```
+///
+/// A value that isn't among the choices leaves the control showing what it
+/// did.
+pub struct Choice<W, T> {
+    widget: W,
+    values: Rc<[T]>,
+}
+
+impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> Choice<W, T> {
+    /// `widget`, choosing by index, choosing `values` instead: the first
+    /// value for its first item, and so on.
+    ///
+    /// # Panics
+    ///
+    /// If `values` is empty.
+    pub fn new(widget: W, values: impl IntoIterator<Item = T>) -> Self {
+        let values: Rc<[T]> = values.into_iter().collect();
+        assert!(!values.is_empty(), "a Choice needs a value to choose");
+        Self { widget, values }
+    }
+
+    /// The control inside, choosing by index.
+    pub fn widget(&self) -> &W {
+        &self.widget
+    }
+
+    /// The control inside, to change.
+    pub fn widget_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+
+    /// The values to choose from, in the order of the control's items.
+    pub fn values(&self) -> &[T] {
+        &self.values
+    }
+}
+
+impl<W: Widget, T> crate::decorator::Decorator for Choice<W, T> {
+    type Inner = W;
+    fn inner(&self) -> &W {
+        &self.widget
+    }
+    fn inner_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> ValueWidget for Choice<W, T> {
+    type Value = T;
+
+    fn value(&self) -> T {
+        let index = self.widget.value().min(self.values.len() - 1);
+        self.values[index].clone()
+    }
+
+    fn set_value(&mut self, value: T) {
+        if let Some(index) = self.values.iter().position(|v| *v == value) {
+            self.widget.set_value(index);
+        }
+    }
+
+    fn on_edit(self, mut handler: impl FnMut(&mut EventCtx, &T) + 'static) -> Self {
+        let values = self.values.clone();
+        Self {
+            widget: self.widget.on_edit(move |cx, index| {
+                if let Some(value) = values.get(*index) {
+                    handler(cx, value);
+                }
+            }),
+            values: self.values,
+        }
+    }
+
+    fn is_editing(&self) -> bool {
+        self.widget.is_editing()
+    }
+}
+
+impl Dropdown {
+    /// List `choices` — each a value of the app's own and the label it shows
+    /// as — to choose a value from rather than an index: see [`Choice`].
+    ///
+    /// # Panics
+    ///
+    /// If there are no choices.
+    pub fn with_choices<T: Clone + PartialEq + 'static, S: Into<String>>(
+        self,
+        choices: impl IntoIterator<Item = (T, S)>,
+    ) -> Choice<Dropdown, T> {
+        let (values, labels): (Vec<T>, Vec<String>) =
+            choices.into_iter().map(|(v, l)| (v, l.into())).unzip();
+        Choice::new(self.with_items(labels), values)
+    }
+}
+
+impl ButtonGroup {
+    /// A button for each of `choices` — each a value of the app's own and the
+    /// button's label — to choose a value from rather than an index: see
+    /// [`Choice`].
+    ///
+    /// # Panics
+    ///
+    /// If there are no choices.
+    pub fn with_choices<T: Clone + PartialEq + 'static, S: Into<String>>(
+        self,
+        choices: impl IntoIterator<Item = (T, S)>,
+    ) -> Choice<ButtonGroup, T> {
+        let (values, labels): (Vec<T>, Vec<String>) =
+            choices.into_iter().map(|(v, l)| (v, l.into())).unzip();
+        Choice::new(self.with_buttons(labels), values)
+    }
 }
 
 /// Show what `read` reads, now and whenever what it read changes while the
@@ -455,6 +664,7 @@ mod tests {
     use crate::mock::MockBackend;
     use crate::shared::shared;
     use crate::widgets::{Column, Form};
+    use crate::{ButtonGroup, Dropdown};
 
     #[derive(Clone, Debug, Default, PartialEq)]
     struct Draft {
@@ -574,6 +784,95 @@ mod tests {
         model.set_name("Grace".into());
         backend.dispatch(&mut root, &Event::Tick);
         assert_eq!(name.with(|n| n.widget().text()), "Grace");
+    }
+
+    #[test]
+    fn numbers_of_any_type_bind_to_numeric_controls() {
+        #[derive(Clone, Default)]
+        struct Shadow {
+            port: u16,
+            blur: f32,
+            alpha: u8,
+            opacity: f32,
+        }
+        let shadow = shared(Shadow {
+            port: 443,
+            blur: 2.5,
+            alpha: 128,
+            opacity: 0.25,
+        });
+        let port = NumberInput::fit(5)
+            .bind_num(&shadow, |s| &mut s.port)
+            .shared();
+        let blur = NumberInput::fit(5)
+            .with_precision(1)
+            .bind_num(&shadow, |s| &mut s.blur)
+            .shared();
+        let alpha = Slider::fit(0, 255)
+            .bind_num(&shadow, |s| &mut s.alpha)
+            .shared();
+        let opacity = NumberInput::fit(4)
+            .with_unit("%")
+            .with_scale(100.0)
+            .bind_num(&shadow, |s| &mut s.opacity)
+            .shared();
+        let mut root = Column::new()
+            .add(port.clone())
+            .add(blur.clone())
+            .add(alpha.clone())
+            .add(opacity.clone());
+        let backend = MockBackend::new(300, 200);
+        backend.render(&mut root);
+        assert_eq!(port.with(|p| p.widget().value()), 443.0);
+        assert_eq!(blur.with(|b| b.widget().value()), 2.5);
+        assert_eq!(alpha.with(|a| a.widget().value()), 128);
+        assert_eq!(opacity.with(|o| o.widget().value()), 0.25);
+
+        // Up on each writes the field back, in its own type.
+        let up = |root: &mut Column| {
+            backend.keystroke(root, Key::Named(NamedKey::Up), Modifiers::default())
+        };
+        root.focus_first();
+        up(&mut root);
+        assert_eq!(shadow.with(|s| s.port), 444);
+        root.focus_child(3);
+        up(&mut root);
+        assert_eq!(shadow.with(|s| s.opacity), 0.26);
+    }
+
+    #[test]
+    fn a_choice_binds_a_value_of_the_apps_own_type() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Side {
+            Outside,
+            Inside,
+        }
+        #[derive(Clone)]
+        struct Shadow {
+            side: Side,
+        }
+        let shadow = shared(Shadow { side: Side::Inside });
+        let side = ButtonGroup::fit_horizontal()
+            .with_choices([(Side::Outside, "Outside"), (Side::Inside, "Inside")])
+            .bind(&shadow, |s| &mut s.side)
+            .shared();
+        let dropdown = Dropdown::fit()
+            .with_choices([(Side::Outside, "Outside"), (Side::Inside, "Inside")])
+            .bind(&shadow, |s| &mut s.side)
+            .shared();
+        let mut root = Column::new().add(side.clone()).add(dropdown.clone());
+        let backend = MockBackend::new(300, 200);
+        backend.render(&mut root);
+        assert_eq!(side.with(|s| s.widget().widget().selected()), Some(1));
+        assert_eq!(dropdown.with(|d| d.widget().value()), Side::Inside);
+
+        root.focus_first();
+        backend.keystroke(&mut root, Key::Named(NamedKey::Left), Modifiers::default());
+        assert_eq!(shadow.with(|s| s.side), Side::Outside);
+        assert_eq!(
+            dropdown.with(|d| d.widget().widget().selected_text().map(str::to_owned)),
+            Some("Outside".into())
+        );
     }
 
     #[test]

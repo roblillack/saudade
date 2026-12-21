@@ -56,6 +56,8 @@ pub struct NumberInput {
     max: f64,
     step: f64,
     precision: usize,
+    /// What the value is multiplied by to be shown: see [`Self::set_scale`].
+    scale: f64,
     /// Shown after the number, inside the field; empty for none.
     unit: String,
     fit_chars: Option<usize>,
@@ -78,6 +80,7 @@ impl NumberInput {
             max: f64::MAX,
             step: 1.0,
             precision: 0,
+            scale: 1.0,
             unit: String::new(),
             fit_chars: None,
             on_change: None,
@@ -140,6 +143,11 @@ impl NumberInput {
         self
     }
 
+    pub fn with_scale(mut self, scale: f64) -> Self {
+        self.set_scale(scale);
+        self
+    }
+
     /// Call `handler` with the new value whenever the user changes it — by
     /// typing, with the arrows or keys, or with the wheel. Never for
     /// [`set_value`](Self::set_value) or the other setters, so two inputs
@@ -169,18 +177,39 @@ impl NumberInput {
         self.on_change.take()
     }
 
+    /// The value: the number shown, divided by the [scale](Self::set_scale).
     pub fn value(&self) -> f64 {
-        self.value
+        self.value / self.scale
     }
 
-    /// Set the value, rounded to the precision and clamped to the range, and
-    /// show it. A NaN is ignored.
+    /// Set the value, rounded to the precision and clamped to the range as it
+    /// is shown, and show it. A NaN is ignored.
     pub fn set_value(&mut self, value: f64) {
         if value.is_nan() {
             return;
         }
-        self.value = self.round_and_clamp(value);
+        self.value = self.round_and_clamp(value * self.scale);
         self.show_value();
+    }
+
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// Show the value multiplied by `scale`: a fraction stored as `0.25`
+    /// shown as `25` with a scale of 100 and a `"%"` [unit](Self::set_unit).
+    /// [`value`](Self::value), [`set_value`](Self::set_value) and
+    /// [`on_change`](Self::on_change) are in the value's terms; the range,
+    /// the step and the precision are the shown number's. 1 until set;
+    /// anything but a finite scale other than 0 is ignored. The value is
+    /// kept.
+    pub fn set_scale(&mut self, scale: f64) {
+        if scale == 0.0 || !scale.is_finite() {
+            return;
+        }
+        let value = self.value();
+        self.scale = scale;
+        self.set_value(value);
     }
 
     pub fn min(&self) -> f64 {
@@ -202,7 +231,7 @@ impl NumberInput {
             return;
         }
         (self.min, self.max) = if min <= max { (min, max) } else { (max, min) };
-        self.set_value(self.value);
+        self.refit();
     }
 
     pub fn step(&self) -> f64 {
@@ -233,7 +262,7 @@ impl NumberInput {
     /// at, so `.with_value(2.5).with_precision(1)` shows `3.0`.
     pub fn set_precision(&mut self, decimals: usize) {
         self.precision = decimals.min(MAX_PRECISION);
-        self.set_value(self.value);
+        self.refit();
     }
 
     pub fn is_focused(&self) -> bool {
@@ -255,6 +284,13 @@ impl NumberInput {
     /// Select the whole text, so whatever is typed next replaces it.
     pub fn select_all(&mut self) {
         self.field.select_all();
+    }
+
+    /// Round and clamp the value as it is shown anew, after the precision or
+    /// the range changed, and show it.
+    fn refit(&mut self) {
+        self.value = self.round_and_clamp(self.value);
+        self.show_value();
     }
 
     /// `value` rounded to the precision and clamped to the range.
@@ -313,7 +349,7 @@ impl NumberInput {
         }
         self.value = value;
         if let Some(mut handler) = self.on_change.take() {
-            handler(self, ctx, value);
+            handler(self, ctx, value / self.scale);
             // A handler that set another one in its place keeps that.
             self.on_change.get_or_insert(handler);
             ctx.note_handler_ran();
@@ -691,6 +727,24 @@ mod tests {
 
     fn moved(pos: Point) -> Event {
         Event::PointerMove { pos }
+    }
+
+    #[test]
+    fn a_scaled_value_shows_multiplied_and_keeps_to_the_shown_range() {
+        let mut input = NumberInput::new(RECT)
+            .with_range(0.0, 100.0)
+            .with_scale(100.0)
+            .with_value(0.25);
+        assert_eq!(input.field.text(), "25");
+        assert_eq!(input.value(), 0.25);
+        // The range is the shown number's.
+        input.set_value(3.0);
+        assert_eq!(input.field.text(), "100");
+        assert_eq!(input.value(), 1.0);
+        // A new scale keeps the value.
+        input.set_scale(10.0);
+        assert_eq!(input.field.text(), "10");
+        assert_eq!(input.value(), 1.0);
     }
 
     #[test]
