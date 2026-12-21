@@ -133,13 +133,12 @@ pub trait ValueWidget: Widget + Sized + 'static {
     ) -> Updating<Self> {
         let field = Rc::new(field);
         let read = field.clone();
-        bind_to(
-            self,
-            model,
-            move |model| model.read_through(|m| read(m).clone()),
-            move |model, value| {
+        let (read_model, write_model) = (model.clone(), model.clone());
+        self.bind_fn(
+            move || read_model.read_through(|m| read(m).clone()),
+            move |value| {
                 let field = field.clone();
-                model.update(move |m| *field(m) = value);
+                write_model.update(move |m| *field(m) = value);
             },
         )
     }
@@ -183,34 +182,78 @@ pub trait ValueWidget: Widget + Sized + 'static {
         set: impl FnMut(&mut M, Self::Value) + 'static,
     ) -> Updating<Self> {
         let set = Rc::new(RefCell::new(set));
-        bind_to(
-            self,
-            model,
-            move |model| model.with(|m| get(m)),
-            move |model, value| {
+        let (read_model, write_model) = (model.clone(), model.clone());
+        self.bind_fn(
+            move || read_model.with(|m| get(m)),
+            move |value| {
                 let set = set.clone();
-                model.update(move |m| (set.borrow_mut())(m, value));
+                write_model.update(move |m| (set.borrow_mut())(m, value));
             },
         )
     }
+
+    /// Bind the control to a value that `get` reads and `set` writes, kept
+    /// wherever the app keeps it — in its own `RefCell`s, behind methods of
+    /// its model — rather than in a [`Shared`]: the control shows what `get`
+    /// reads, hands what the user changes to `set`, and shows `get` anew when
+    /// what it read has changed. [`bind`](Self::bind) and
+    /// [`bind_with`](Self::bind_with) are this for a `Shared` model.
+    ///
+    /// "What it read" is the [`Shared`] values and the
+    /// [`Revision`](crate::Revision)s `get` reads: a model of the app's own
+    /// tracks a `Revision` where it is read and touches it where it changes,
+    /// so the control follows it.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// use std::cell::RefCell;
+    /// use std::rc::Rc;
+    ///
+    /// #[derive(Default)]
+    /// struct Page {
+    ///     title: RefCell<String>,
+    ///     changed: Revision,
+    /// }
+    ///
+    /// impl Page {
+    ///     fn title(&self) -> String {
+    ///         self.changed.track();
+    ///         self.title.borrow().clone()
+    ///     }
+    ///     fn set_title(&self, title: String) {
+    ///         *self.title.borrow_mut() = title;
+    ///         self.changed.touch();
+    ///     }
+    /// }
+    ///
+    /// let page = Rc::new(Page::default());
+    /// let title = TextInput::fit(24).bind_fn(
+    ///     clone!(page, move || page.title()),
+    ///     clone!(page, move |title| page.set_title(title)),
+    /// );
+    /// # let _ = title;
+    /// ```
+    fn bind_fn(
+        self,
+        get: impl FnMut() -> Self::Value + 'static,
+        set: impl FnMut(Self::Value) + 'static,
+    ) -> Updating<Self> {
+        bind_to(self, get, set)
+    }
 }
 
-/// Show what `read` reads off `model` in `widget`, now and whenever it
-/// changes while the user isn't busy with the widget, and `write` what the
-/// user changes.
-fn bind_to<W: ValueWidget, M: 'static>(
+/// Show what `read` reads, now and whenever what it read changes while the
+/// user isn't busy with the widget, and `write` what the user changes.
+fn bind_to<W: ValueWidget>(
     mut widget: W,
-    model: &Shared<M>,
-    mut read: impl FnMut(&Shared<M>) -> W::Value + 'static,
-    mut write: impl FnMut(&Shared<M>, W::Value) + 'static,
+    mut read: impl FnMut() -> W::Value + 'static,
+    mut write: impl FnMut(W::Value) + 'static,
 ) -> Updating<W> {
-    widget.set_value(read(model));
-    let write_model = model.clone();
-    let read_model = model.clone();
+    widget.set_value(read());
     widget
-        .on_edit(move |_, value| write(&write_model, value.clone()))
+        .on_edit(move |_, value| write(value.clone()))
         .update_with(move |widget, _| {
-            let target = read(&read_model);
+            let target = read();
             if !widget.is_editing() && widget.value() != target {
                 widget.set_value(target);
             }
@@ -464,6 +507,61 @@ mod tests {
             "Ada!",
             "the focused field keeps what the user is typing"
         );
+    }
+
+    #[test]
+    fn a_control_binds_to_state_kept_outside_a_shared() {
+        use crate::shared::Revision;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        #[derive(Default)]
+        struct Model {
+            name: RefCell<String>,
+            changed: Revision,
+        }
+        impl Model {
+            fn name(&self) -> String {
+                self.changed.track();
+                self.name.borrow().clone()
+            }
+            fn set_name(&self, name: String) {
+                *self.name.borrow_mut() = name;
+                self.changed.touch();
+            }
+        }
+
+        let model = Rc::new(Model::default());
+        model.set_name("Ada".into());
+        // Something else in the window reads a `Shared` value, so the
+        // field's closure isn't simply run after every event: only the
+        // `Revision` tells it the model changed.
+        let other = shared(0);
+        let name = TextInput::fit(12)
+            .bind_fn(
+                crate::clone!(model, other, move || {
+                    other.get();
+                    model.name()
+                }),
+                crate::clone!(model, move |name| model.set_name(name)),
+            )
+            .shared();
+        let field = TextInput::fit(12);
+        let mut root = Column::new().add(field).add(name.clone());
+        let backend = MockBackend::new(300, 200);
+        backend.render(&mut root);
+        assert_eq!(name.with(|n| n.widget().text()), "Ada");
+
+        // Typing in the bound field hands the text to `set`.
+        root.focus_child(1);
+        type_char(&backend, &mut root, '!');
+        assert_eq!(*model.name.borrow(), "Ada!");
+
+        // A change the model makes itself shows once the field is let go.
+        root.focus_child(0);
+        model.set_name("Grace".into());
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(name.with(|n| n.widget().text()), "Grace");
     }
 
     #[test]

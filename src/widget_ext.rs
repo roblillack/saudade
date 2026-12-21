@@ -39,8 +39,11 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// [`get`](Shared::get)), or the widget itself, by an event the runtime
     /// handed it. An event elsewhere that changes neither leaves it be. If it
     /// read no `Shared` value, nothing tells what it depends on, and it runs
-    /// after every event. State it reads some other way — a `Cell` of its
-    /// own, the clock — isn't watched, so keep that in a `Shared`.
+    /// after every event. State it reads some other way — a `RefCell` of the
+    /// app's, a `Cell` of its own — isn't watched: if `update` also reads a
+    /// `Shared` value, it misses changes to that state. Keep such state in a
+    /// `Shared`, or give it a [`Revision`](crate::Revision) that it
+    /// [tracks](crate::Revision::track) where it is read.
     ///
     /// The built-in widgets' setters repaint them only when what they show
     /// changes, so `update` can set the same value each time. See

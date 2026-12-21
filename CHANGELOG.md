@@ -12,6 +12,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Revision`, a mark that state kept outside a `Shared` has changed: a model
+  of the app's own tracks it where it is read and touches it where it
+  changes, and the closures following it (`update_with`, `Label::from`,
+  `enabled_when`, `repaint_on_change`, bindings) run again after whatever
+  changed it. `ValueWidget::bind_fn(get, set)` binds a control to such a
+  model; `bind` and `bind_with` are it for a `Shared` one. (#169)
 - The Color dialog, after the Windows 3.1 common dialog: a grid of the basic
   colors — and of the app's own, with `ColorDialog::with_custom_colors` — a
   sample of the color picked, and its red, green and blue as sliders,
