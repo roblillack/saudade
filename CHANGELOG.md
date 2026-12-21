@@ -113,7 +113,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
   (a `ConfirmHandle`, `ChoiceHandle<()>`). `with_details(widget)`, on the
   handle of a message box or a box to choose in, shows any widget under the
   message — a `Form` of labels, say — the box growing to fit it and Tab
-  reaching its controls. `show_modal` and `show_dialog`
+  reaching its controls. `Label::with_wrap_width(w)` makes a fit label wrap
+  at `w` — for a paragraph of notes among them. `show_modal` and `show_dialog`
   return a `ModalHandle<T = ()>` whose `on_accept(cx, value)` hears what a
   `DialogFrame<T>` produced, and `show_open(dialog)` and
   `show_save(dialog, name)` one whose `on_accept(cx, path)` hears the file
