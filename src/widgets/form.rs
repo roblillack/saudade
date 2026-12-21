@@ -338,7 +338,7 @@ impl Form {
     /// let outside = shared(true);
     /// let form = Form::new()
     ///     .row("&Blur:", Slider::fit(0, 40))
-    ///     .enabled_group(clone!(outside, move || outside.get()), |form| {
+    ///     .enabled_group(outside.map(|o| *o), |form| {
     ///         form.row_natural(
     ///             "&Scale:",
     ///             Row::new()
@@ -390,7 +390,7 @@ impl Form {
     ///             .with_choices([(Repeat::Never, "Never"), (Repeat::Weekly, "Every week")])
     ///             .bind(&repeat, |r| r),
     ///     )
-    ///     .visible_group(clone!(repeat, move || repeat.get() == Repeat::Weekly), |form| {
+    ///     .visible_group(repeat.map(|r| *r == Repeat::Weekly), |form| {
     ///         form.row_natural("&Until:", TextInput::fit(10))
     ///     });
     /// # let _ = form;

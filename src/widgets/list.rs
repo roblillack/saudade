@@ -368,9 +368,7 @@ impl List {
     /// let names = shared(vec!["Ada".to_string(), "Grace".to_string()]);
     /// let picked = shared(None::<usize>);
     /// let list = List::fit(20, 6)
-    ///     .with_items_from(clone!(names, move || {
-    ///         names.with(|n| n.iter().cloned().enumerate().collect::<Vec<_>>())
-    ///     }))
+    ///     .with_items_from(names.map(|n| n.iter().cloned().enumerate().collect::<Vec<_>>()))
     ///     .bind_selection(&picked);
     /// let remove = Button::fit("&Remove")
     ///     .on_click(clone!(names, picked, move |_, _| {
@@ -378,7 +376,7 @@ impl List {
     ///             names.update(move |n| { n.remove(i); });
     ///         }
     ///     }))
-    ///     .enabled_when(clone!(picked, move || picked.get().is_some()));
+    ///     .enabled_when(picked.map(Option::is_some));
     /// # let _ = (list, remove);
     /// ```
     pub fn bind_selection<K: Clone + PartialEq + 'static>(
@@ -468,9 +466,7 @@ impl List {
     /// # use saudade::*;
     /// let names = shared(vec!["Ada".to_string()]);
     /// let list = List::new(Rect::sized(200, 120))
-    ///     .with_items_from(clone!(names, move || {
-    ///         names.with(|n| n.iter().cloned().enumerate().collect::<Vec<_>>())
-    ///     }))
+    ///     .with_items_from(names.map(|n| n.iter().cloned().enumerate().collect::<Vec<_>>()))
     ///     .shared();
     /// let add = Button::fit("Add").on_click(clone!(names, list, move |_, _| {
     ///     names.update(|n| n.push("Grace".to_string()));

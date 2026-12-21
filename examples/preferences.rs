@@ -103,7 +103,7 @@ fn build_app() -> (Shared<Prefs>, Column) {
     let root = Column::new()
         .with_padding(16)
         .with_spacing(8)
-        .add(Label::from(clone!(prefs, move || summary(&prefs.get()))))
+        .add(Label::from(prefs.map(summary)))
         .add(
             Button::fit("&Preferences…")
                 .with_default(true)
@@ -133,14 +133,12 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
     // The account selected, by its place in the list.
     let selected = shared(None::<usize>);
     let list = List::new(Rect::sized(220, 96))
-        .with_items_from(clone!(prefs, move || {
-            prefs.with(|p| {
-                p.accounts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| (i, a.name.clone()))
-                    .collect::<Vec<_>>()
-            })
+        .with_items_from(prefs.map(|p| {
+            p.accounts
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (i, a.name.clone()))
+                .collect::<Vec<_>>()
         }))
         .bind_selection(&selected);
 
@@ -162,7 +160,7 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
                             prefs.update(move |p| p.accounts[i] = account)
                         }));
                 }))
-                .enabled_when(clone!(selected, move || selected.get().is_some())),
+                .enabled_when(selected.map(Option::is_some)),
         )
         .add(
             Button::fit("&Remove")
@@ -180,10 +178,10 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
                         }),
                     );
                 }))
-                .enabled_when(clone!(selected, move || selected.get().is_some())),
+                .enabled_when(selected.map(Option::is_some)),
         );
 
-    let sync_on = clone!(prefs, move || prefs.with(|p| p.sync));
+    let sync_on = prefs.map(|p| p.sync);
     let form = Form::new()
         .row_top(
             "Acc&ounts:",

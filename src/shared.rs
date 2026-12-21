@@ -105,6 +105,35 @@ impl<T: 'static> Shared<T> {
         self.update(move |v| *v = value);
     }
 
+    /// A closure that reads `f` of the value each time it runs, holding a
+    /// handle of its own: what [`enabled_when`](crate::WidgetExt::enabled_when),
+    /// [`visible_when`](crate::WidgetExt::visible_when),
+    /// [`Label::from`](crate::Label) or a menu item's
+    /// [`with_enabled`](crate::MenuItem::with_enabled) take, without a
+    /// [`clone!`](crate::clone) to move a handle into it.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Default)]
+    /// struct Booking { round_trip: bool, back: String }
+    ///
+    /// let booking = shared(Booking::default());
+    /// let back = TextInput::fit(10)
+    ///     .bind(&booking, |b| &mut b.back)
+    ///     .enabled_when(booking.map(|b| b.round_trip));
+    /// let selected = shared(None::<usize>);
+    /// let remove = Button::fit("&Remove").enabled_when(selected.map(Option::is_some));
+    /// let count = Label::from(selected.map(|s| format!("{s:?}")));
+    /// # let _ = (back, remove, count);
+    /// ```
+    ///
+    /// It reads the value as [`with`](Self::with) does, so whatever runs it
+    /// runs again once the value changes.
+    pub fn map<R>(&self, f: impl Fn(&T) -> R + 'static) -> impl Fn() -> R + 'static {
+        let value = self.clone();
+        move || value.with(&f)
+    }
+
     /// Whether both handles share one value.
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)

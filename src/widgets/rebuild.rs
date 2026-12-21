@@ -26,7 +26,7 @@ type Builder<K> = Box<dyn FnMut(&K) -> Box<dyn Widget>>;
 ///
 /// let selected = shared(Selected::Nothing);
 /// let inspector = Rebuild::new(
-///     clone!(selected, move || selected.get()),
+///     selected.map(Selected::clone),
 ///     |selected| -> Box<dyn Widget> {
 ///         match selected {
 ///             Selected::Nothing => Box::new(Label::fit("Nothing selected.")),

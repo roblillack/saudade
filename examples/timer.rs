@@ -63,11 +63,8 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // across it.
     let gauge = ProgressBar::new(Rect::sized(268, 16))
         .update_with(clone!(clock, move |g, _| g.set_fraction(clock.get().fraction())));
-    let elapsed = Label::from(clone!(clock, move || format!(
-        "{:.1} s",
-        clock.get().elapsed
-    )));
-    let duration = Label::from(clone!(clock, move || format!("{} s", clock.get().duration)));
+    let elapsed = Label::from(clock.map(|c| format!("{:.1} s", c.elapsed)));
+    let duration = Label::from(clock.map(|c| format!("{} s", c.duration)));
 
     // Stops itself once the clock is done, and starts again once the slider
     // or Reset give it time to run.
