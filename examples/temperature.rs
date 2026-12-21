@@ -5,21 +5,39 @@
 //! updated and vice versa. A non-numerical string leaves the other field
 //! untouched."
 //!
-//! The model is what was last typed, and into which field. Each field writes
-//! it as the user types, and shows it converted with
-//! [`update_with`](WidgetExt::update_with) when it was typed into the other —
-//! so neither field needs to know the other is there. `TextInput::set_text`
-//! doesn't fire `on_change`, so showing a conversion types nothing.
+//! The model is the temperature, once one was typed. Both fields are
+//! [bound](ValueWidget::bind_with) to it, each in its own scale: a field shows
+//! the temperature converted, and sets it to what is typed as long as that is
+//! a number — so neither field needs to know the other is there. A bound field
+//! isn't rewritten while the user is typing in it, so what they type stays as
+//! they typed it.
 
 use saudade::{
-    Align, App, Label, Row, Shared, TextInput, Updating, Widget, WidgetExt, WindowConfig, clone,
-    shared,
+    Align, App, Label, Row, Shared, TextInput, Updating, ValueWidget, Widget, WindowConfig, shared,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum Scale {
     Celsius,
     Fahrenheit,
+}
+
+impl Scale {
+    /// `celsius` in this scale.
+    fn of_celsius(self, celsius: f64) -> f64 {
+        match self {
+            Scale::Celsius => celsius,
+            Scale::Fahrenheit => celsius * 9.0 / 5.0 + 32.0,
+        }
+    }
+
+    /// `degrees` in this scale, in Celsius.
+    fn to_celsius(self, degrees: f64) -> f64 {
+        match self {
+            Scale::Celsius => degrees,
+            Scale::Fahrenheit => (degrees - 32.0) * 5.0 / 9.0,
+        }
+    }
 }
 
 fn main() {
@@ -30,7 +48,7 @@ fn main() {
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let typed = shared(None);
+    let celsius = shared(None);
 
     // A row of the two fields and their labels, centered on one line; the
     // window is as big as the row.
@@ -38,44 +56,32 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .with_padding(16)
         .with_spacing(8)
         .with_align(Align::Center)
-        .add(field(&typed, Scale::Celsius))
+        .add(field(&celsius, Scale::Celsius))
         .add(Label::fit("Celsius ="))
-        .add(field(&typed, Scale::Fahrenheit))
+        .add(field(&celsius, Scale::Fahrenheit))
         .add(Label::fit("Fahrenheit"));
 
     (WindowConfig::new("TempConv"), root)
 }
 
-/// What was last typed, and into which field.
-type Typed = Shared<Option<(Scale, String)>>;
+/// The temperature in degrees Celsius, once one was typed.
+type Temperature = Shared<Option<f64>>;
 
-/// A field in `scale`: it says what is typed into it, and shows what was typed
-/// into the other one, converted, as long as that is a number.
-fn field(typed: &Typed, scale: Scale) -> Updating<TextInput> {
-    TextInput::fit(9)
-        .on_change(clone!(typed, move |_, _, text| {
-            typed.set(Some((scale, text.to_string())))
-        }))
-        .update_with(clone!(typed, move |field, _| {
-            let shown = typed.with(|typed| match typed {
-                Some((from, text)) if *from != scale => convert(*from, text),
-                _ => None,
-            });
-            if let Some(shown) = shown {
-                field.set_text(&shown);
+/// A field showing the temperature in `scale`, and setting it to what is
+/// typed into it, as long as that is a number.
+fn field(celsius: &Temperature, scale: Scale) -> Updating<TextInput> {
+    TextInput::fit(9).bind_with(
+        celsius,
+        move |c| {
+            c.map(|c| fmt_temp(scale.of_celsius(c)))
+                .unwrap_or_default()
+        },
+        move |c, text| {
+            if let Ok(degrees) = text.trim().parse::<f64>() {
+                *c = Some(scale.to_celsius(degrees));
             }
-        }))
-}
-
-/// `text`, typed in degrees `from`, in the other scale — or `None` if it isn't
-/// a number.
-fn convert(from: Scale, text: &str) -> Option<String> {
-    let t: f64 = text.trim().parse().ok()?;
-    let converted = match from {
-        Scale::Celsius => t * 9.0 / 5.0 + 32.0,
-        Scale::Fahrenheit => (t - 32.0) * 5.0 / 9.0,
-    };
-    Some(fmt_temp(converted))
+        },
+    )
 }
 
 /// Format a converted temperature: round to one decimal, then drop a trailing
@@ -93,7 +99,7 @@ fn fmt_temp(v: f64) -> String {
 mod tests {
     use super::*;
     use saudade::mock::MockBackend;
-    use saudade::{Key, Modifiers, NamedKey};
+    use saudade::{Key, Modifiers, NamedKey, WidgetExt};
 
     /// The two fields side by side, each behind a handle to read it with.
     struct Converter {
@@ -105,9 +111,9 @@ mod tests {
 
     impl Converter {
         fn new() -> Self {
-            let typed = shared(None);
-            let celsius = field(&typed, Scale::Celsius).shared();
-            let fahrenheit = field(&typed, Scale::Fahrenheit).shared();
+            let temperature = shared(None);
+            let celsius = field(&temperature, Scale::Celsius).shared();
+            let fahrenheit = field(&temperature, Scale::Fahrenheit).shared();
             let mut root = Row::new()
                 .with_spacing(10)
                 .add(celsius.clone())

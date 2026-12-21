@@ -16,18 +16,18 @@
 //! `Dropdown` / `Button` instead grow a proper *disabled* state, which is what
 //! the return field and the Book button toggle through here.
 //!
-//! Nothing pushes the form's state into the widgets. The dropdown and the two
-//! fields are the state; the return field, the two markers and the Book button
-//! each pull what they show from them with
-//! [`update_with`](WidgetExt::update_with), whenever they change.
+//! The model is the booking as it is being filled in. The dropdown and the
+//! two fields are [bound](ValueWidget::bind) to it — the dropdown choosing a
+//! [`Kind`] rather than an index — and everything else follows it: the
+//! return field and the Book button are [enabled
+//! while](WidgetExt::enabled_when) the booking says so, and the markers show
+//! [what it says](Label::from) about each date.
 
 use saudade::{
-    Align, App, Button, Color, Column, Dropdown, Label, Row, Shared, TextInput, Widget, WidgetExt,
-    WindowConfig, clone,
+    Align, App, Button, Color, Column, Dropdown, Label, Row, TextInput, ValueWidget, Widget,
+    WidgetExt, WindowConfig, clone, shared,
 };
 
-/// Index of the "return flight" entry in the dropdown.
-const RETURN: usize = 1;
 const INITIAL_DATE: &str = "27.03.2014";
 
 fn main() {
@@ -35,122 +35,119 @@ fn main() {
     App::new(config, root).run();
 }
 
+/// One-way, or there and back.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    OneWay,
+    Return,
+}
+
+/// The booking, as the form has it.
+#[derive(Clone)]
+struct Booking {
+    kind: Kind,
+    start: String,
+    back: String,
+}
+
+impl Booking {
+    fn start(&self) -> Option<Date> {
+        parse_date(&self.start)
+    }
+
+    fn back(&self) -> Option<Date> {
+        parse_date(&self.back)
+    }
+
+    fn start_bad(&self) -> bool {
+        self.start().is_none()
+    }
+
+    /// The return date only counts for a return flight.
+    fn back_bad(&self) -> bool {
+        self.kind == Kind::Return && self.back().is_none()
+    }
+
+    fn can_book(&self) -> bool {
+        match (self.kind, self.start(), self.back()) {
+            (Kind::OneWay, Some(_), _) => true,
+            (Kind::Return, Some(start), Some(back)) => back >= start,
+            _ => false,
+        }
+    }
+
+    fn confirmation(&self) -> String {
+        match self.kind {
+            Kind::OneWay => format!("You have booked a one-way flight on {}.", self.start),
+            Kind::Return => format!(
+                "You have booked a return flight leaving {} and returning {}.",
+                self.start, self.back
+            ),
+        }
+    }
+}
+
 /// The window and the widget tree inside it, kept apart from `main` so
 /// `examples/screenshots.rs` can render the same window offscreen.
 pub fn window() -> (WindowConfig, impl Widget) {
-    let flight_type = Dropdown::fit()
-        .with_items(["one-way flight", "return flight"])
-        .shared();
-    let start = TextInput::fit(10).with_text(INITIAL_DATE).shared();
-    // The return field starts disabled — the dropdown defaults to one-way.
-    let back = TextInput::fit(10)
-        .with_text(INITIAL_DATE)
-        .with_enabled(false)
-        .shared();
-
-    // What the form says right now, read from the dropdown and the fields.
-    let form = clone!(flight_type, start, back, move || {
-        Form::check(&flight_type, &start, &back)
+    let booking = shared(Booking {
+        kind: Kind::OneWay,
+        start: INITIAL_DATE.into(),
+        back: INITIAL_DATE.into(),
     });
 
-    let start_err =
-        Label::from(clone!(form, move || invalid_text(form().start_bad))).with_color(Color::RED);
-    let back_err =
-        Label::from(clone!(form, move || invalid_text(form().back_bad))).with_color(Color::RED);
+    let kind = Dropdown::fit()
+        .with_choices([
+            (Kind::OneWay, "one-way flight"),
+            (Kind::Return, "return flight"),
+        ])
+        .bind(&booking, |b| &mut b.kind);
+    let start = TextInput::fit(10).bind(&booking, |b| &mut b.start);
+    let back = TextInput::fit(10)
+        .bind(&booking, |b| &mut b.back)
+        .enabled_when(clone!(booking, move || booking.with(|b| b.kind == Kind::Return)));
 
-    // Book button — the dialog's default action, so Enter books the flight.
-    // While the dropdown's list is open it owns the keyboard (the container
-    // suppresses the default-button accelerator), so Enter there commits the
-    // highlighted row instead; once the list closes Enter books again. A
-    // disabled Book button also gives up the accelerator, so Enter does
-    // nothing while the dates are invalid.
+    let marker = |bad: fn(&Booking) -> bool| {
+        Label::from(clone!(booking, move || {
+            if booking.with(bad) {
+                "invalid date"
+            } else {
+                ""
+            }
+            .to_string()
+        }))
+        .with_color(Color::RED)
+    };
+
     let book = Button::fit("Book")
         .with_default(true)
-        .on_click(clone!(flight_type, start, back, move |_, cx| {
-            let start_date = start.with(TextInput::text);
-            let message = if is_return(&flight_type) {
-                format!(
-                    "You have booked a return flight leaving {} and returning {}.",
-                    start_date,
-                    back.with(TextInput::text),
-                )
-            } else {
-                format!("You have booked a one-way flight on {}.", start_date)
-            };
-            cx.show_info("Flight booked", message);
+        .on_click(clone!(booking, move |_, cx| {
+            cx.show_info("Flight booked", booking.with(Booking::confirmation));
         }))
-        .update_with(move |b, _| b.set_enabled(form().can_book()));
+        .enabled_when(clone!(booking, move || booking.with(Booking::can_book)));
 
-    let back = back.update_with(clone!(flight_type, move |back, _| {
-        let enabled = is_return(&flight_type);
-        back.update(move |b| b.set_enabled(enabled))
-    }));
-
-    // The form top to bottom, each date beside where it says it's invalid;
-    // the window is as big as the form. The confirmation needs no place in
-    // it: Book shows it in the dialog the `App` keeps over the window.
     let root = Column::new()
         .with_padding(16)
         .with_spacing(10)
-        .add(flight_type)
-        .add(date_row(start, start_err))
-        .add(date_row(back, back_err))
+        .add(kind)
+        .add(date_row(start, marker(Booking::start_bad)))
+        .add(date_row(back, marker(Booking::back_bad)))
         .add(book);
     (WindowConfig::new("Flight Booker"), root)
 }
 
-/// A date field with the marker that says it's invalid beside it, which has
-/// room for its text even while it shows none.
-fn date_row(field: impl Widget + 'static, err: impl Widget + 'static) -> Row {
+fn date_row(field: impl Widget + 'static, marker: impl Widget + 'static) -> Row {
     Row::new()
         .with_spacing(6)
         .with_align(Align::Center)
         .add(field)
-        .add_fixed(err, 92)
+        .add_fixed(marker, 92)
 }
 
-fn is_return(flight_type: &Shared<Dropdown>) -> bool {
-    flight_type.with(Dropdown::selected_index) == Some(RETURN)
-}
+/// A date as `(year, month, day)`, which compares in time order.
+type Date = (u32, u32, u32);
 
-/// The form's validity: which date is ill-formatted, and whether the dates are
-/// in order.
-struct Form {
-    start_bad: bool,
-    /// The return date only matters — and can only be "invalid" — for a return
-    /// flight, when its field is enabled.
-    back_bad: bool,
-    out_of_order: bool,
-}
-
-impl Form {
-    fn check(
-        flight_type: &Shared<Dropdown>,
-        start: &Shared<TextInput>,
-        back: &Shared<TextInput>,
-    ) -> Self {
-        let is_return = is_return(flight_type);
-        let start_date = start.with(|s| parse_date(&s.text()));
-        let back_date = back.with(|b| parse_date(&b.text()));
-        Self {
-            start_bad: start_date.is_none(),
-            back_bad: is_return && back_date.is_none(),
-            out_of_order: matches!(
-                (is_return, start_date, back_date),
-                (true, Some(s), Some(b)) if b < s
-            ),
-        }
-    }
-
-    /// Every relevant date is well-formed and in order.
-    fn can_book(&self) -> bool {
-        !self.start_bad && !self.back_bad && !self.out_of_order
-    }
-}
-
-/// Parse a 7GUIs `D.M.YYYY` date into a `(year, month, day)` tuple that orders
-/// chronologically. Returns `None` for anything ill-formatted.
-fn parse_date(text: &str) -> Option<(u32, u32, u32)> {
+fn parse_date(text: &str) -> Option<Date> {
     let parts: Vec<&str> = text.trim().split('.').collect();
     if parts.len() != 3 {
         return None;
@@ -164,10 +161,37 @@ fn parse_date(text: &str) -> Option<(u32, u32, u32)> {
     Some((year, month, day))
 }
 
-fn invalid_text(bad: bool) -> String {
-    if bad {
-        "invalid date".to_string()
-    } else {
-        String::new()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use saudade::mock::MockBackend;
+    use saudade::{Key, Modifiers, NamedKey};
+
+    #[test]
+    fn a_return_flight_needs_a_return_date_no_earlier_than_the_start() {
+        let (config, mut root) = window();
+        let backend = MockBackend::new(0, 0).sized_for(&config, &mut root);
+        backend.render(&mut root);
+
+        // One-way, on the initial date: bookable.
+        assert!(backend.click(&mut root, "Book"));
+        assert_eq!(backend.dialogs().len(), 1);
+        assert!(backend.click(&mut root, "OK"));
+
+        // A return flight, back before it leaves: not.
+        let key = |root: &mut dyn Widget, key| {
+            backend.keystroke(root, Key::Named(key), Modifiers::default())
+        };
+        root.focus_first();
+        key(&mut root, NamedKey::Down);
+        key(&mut root, NamedKey::Tab);
+        key(&mut root, NamedKey::Tab);
+        key(&mut root, NamedKey::End);
+        for _ in 0..4 {
+            key(&mut root, NamedKey::Backspace);
+        }
+        backend.type_text(&mut root, "2013");
+        backend.click(&mut root, "Book");
+        assert!(backend.dialogs().is_empty(), "Book is disabled");
     }
 }

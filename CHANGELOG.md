@@ -421,6 +421,12 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- The temperature example binds both fields to the temperature with
+  `bind_with`, and the flight booker binds its dropdown and fields to a
+  draft of the booking, the dropdown choosing a kind of flight rather than
+  an index, with the return field and the Book button enabled from it.
+  (#177)
+
 - Enter presses the focused button rather than the default one: tab to
   Cancel and Enter cancels. While a button has the focus in a window or
   dialog with a default button, it shows as the default in that one's place,
