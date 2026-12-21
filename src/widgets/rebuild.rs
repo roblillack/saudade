@@ -40,8 +40,9 @@ type Builder<K> = Box<dyn FnMut(&K) -> Box<dyn Widget>>;
 /// ```
 ///
 /// The widget going away loses the focus first — an edit in it ends, and is
-/// [committed](crate::WidgetExt::on_commit) — and if it had the focus, the
-/// one built in its place takes it. The new widget takes the room the one
+/// [committed](crate::WidgetExt::on_commit) — and the one built in its place
+/// has none until the user gives it the focus. The new widget takes the room
+/// the one
 /// before it had, and the window is laid out again; a
 /// [`ScrollView`](crate::ScrollView) around it scrolls as far as the new
 /// widget needs, but a row or column keeps the room it worked out from the
@@ -118,7 +119,6 @@ impl<K: PartialEq + 'static> Decorator for Rebuild<K> {
         }
         // The widget going hears it loses the focus, and brings itself up to
         // date once more — so an edit in it ends, and is committed.
-        let had_focus = self.child.focus_rect().is_some();
         self.child.set_focused(false);
         crate::redraw::poll(self.child.as_mut(), ctx);
         let bounds = self.child.bounds();
@@ -127,9 +127,6 @@ impl<K: PartialEq + 'static> Decorator for Rebuild<K> {
         let b = child.bounds();
         self.natural = Size::new(b.w, b.h);
         child.layout(bounds);
-        if had_focus {
-            child.focus_first();
-        }
         self.child = child;
         self.built = key;
         ctx.request_layout();
@@ -218,5 +215,64 @@ mod tests {
         selected.set(2);
         mock.dispatch(&mut root, &Event::Tick);
         assert_eq!(commits.get(), 1);
+    }
+
+    #[test]
+    fn a_rebuilt_widget_takes_no_focus_away_from_where_it_is() {
+        use crate::{Modifiers, MouseButton, Point, Row, TextInput, WidgetExt};
+
+        let selected = shared(1);
+        let stage = TextInput::new(Rect::sized(80, 20)).shared();
+        let fields = shared(Vec::<Shared<TextInput>>::new());
+        let panel = Rebuild::new(
+            {
+                let selected = selected.clone();
+                move || selected.get()
+            },
+            {
+                let fields = fields.clone();
+                move |_: &i32| {
+                    let field = TextInput::new(Rect::sized(80, 20)).shared();
+                    fields.update({
+                        let field = field.clone();
+                        move |f| f.push(field)
+                    });
+                    Column::new().add(field)
+                }
+            },
+        );
+        let mut root = Row::new().add(stage.clone()).add(panel);
+        let mock = MockBackend::new(200, 20);
+        mock.render(&mut root);
+        let click = |root: &mut Row, x| {
+            let pos = Point::new(x, 10);
+            for event in [
+                Event::PointerDown {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                },
+                Event::PointerUp {
+                    pos,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                },
+            ] {
+                mock.dispatch(root, &event);
+            }
+        };
+        // Into the panel's field, then back to the stage.
+        click(&mut root, 120);
+        click(&mut root, 20);
+        assert!(stage.with(TextInput::is_focused));
+
+        selected.set(2);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert!(stage.with(TextInput::is_focused));
+        let newest = fields.with(|f| f.last().cloned()).expect("built");
+        assert!(
+            !newest.with(TextInput::is_focused),
+            "one widget has the focus"
+        );
     }
 }
