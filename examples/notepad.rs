@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use saudade::{
-    Accel, App, Column, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem, MenuRole,
-    NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
+    Accel, App, Column, EditCommand, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
+    MenuRole, NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
     close_window, dialogs, include_svg, shared, task,
 };
 
@@ -108,35 +108,12 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
         .add_menu(Menu::new(
             "&Edit",
             vec![
-                MenuItem::action("&Undo", clone!(editor, move |cx| {
-                    editor.update(TextEditor::undo);
-                    cx.request_paint();
-                }))
-                .with_accel(Accel::primary('z'))
-                .with_enabled(editor.map(TextEditor::can_undo)),
-                MenuItem::action("&Redo", clone!(editor, move |cx| {
-                    editor.update(TextEditor::redo);
-                    cx.request_paint();
-                }))
-                .with_accel(Accel::primary('z').shift())
-                .with_enabled(editor.map(TextEditor::can_redo)),
+                MenuItem::edit(EditCommand::Undo),
+                MenuItem::edit(EditCommand::Redo),
                 MenuItem::separator(),
-                MenuItem::action("Cu&t", clone!(editor, move |cx| {
-                    editor.update(TextEditor::cut);
-                    cx.request_paint();
-                }))
-                .with_accel(Accel::primary('x'))
-                .with_enabled(editor.map(TextEditor::has_selection)),
-                MenuItem::action("&Copy", clone!(editor, move |_cx| {
-                    editor.update(TextEditor::copy);
-                }))
-                .with_accel(Accel::primary('c'))
-                .with_enabled(editor.map(TextEditor::has_selection)),
-                MenuItem::action("&Paste", clone!(editor, move |cx| {
-                    editor.update(TextEditor::paste);
-                    cx.request_paint();
-                }))
-                .with_accel(Accel::primary('v')),
+                MenuItem::edit(EditCommand::Cut),
+                MenuItem::edit(EditCommand::Copy),
+                MenuItem::edit(EditCommand::Paste),
                 MenuItem::separator(),
                 MenuItem::action("&Find...", warn("Find", UNIMPL))
                     .with_accel(Accel::primary('f')),
@@ -145,11 +122,7 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                 MenuItem::action("&Replace...", warn("Replace", UNIMPL)),
                 MenuItem::action("&Go To...", warn("Go To Line", UNIMPL)),
                 MenuItem::separator(),
-                MenuItem::action("Select &All", clone!(editor, move |cx| {
-                    editor.update(TextEditor::select_all);
-                    cx.request_paint();
-                }))
-                .with_accel(Accel::primary('a')),
+                MenuItem::edit(EditCommand::SelectAll),
             ],
         ))
         .add_menu(Menu::new(

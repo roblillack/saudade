@@ -264,6 +264,14 @@ impl Widget for ScrollView {
         self.child.accepts_accelerators()
     }
 
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        self.child.edit(command, ctx)
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        self.child.edit_commands()
+    }
+
     fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
         self.child.takes_key(key, modifiers)
     }

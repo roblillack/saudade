@@ -1,5 +1,5 @@
 use crate::accel::{Accel, ModifierScheme};
-use crate::event::{Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
+use crate::event::{EditCommand, Event, EventCtx, Key, Modifiers, MouseButton, NamedKey};
 use crate::geometry::{Point, Rect};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -75,6 +75,44 @@ impl MenuItem {
             checked: None,
             role: None,
         }
+    }
+
+    /// An Edit menu's item for `command`, carried out by whichever widget
+    /// has the keyboard focus — the text field, the editor, a control of the
+    /// app's own that implements [`Widget::edit`](crate::Widget::edit) — and
+    /// enabled while that one can carry it out: Cut while something is
+    /// selected, Undo while there is something to undo. It has the standard
+    /// label and accelerator (Cu&t, Ctrl+X / ⌘X).
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let edit = Menu::new(
+    ///     "&Edit",
+    ///     vec![
+    ///         MenuItem::edit(EditCommand::Undo),
+    ///         MenuItem::edit(EditCommand::Redo),
+    ///         MenuItem::separator(),
+    ///         MenuItem::edit(EditCommand::Cut),
+    ///         MenuItem::edit(EditCommand::Copy),
+    ///         MenuItem::edit(EditCommand::Paste),
+    ///         MenuItem::separator(),
+    ///         MenuItem::edit(EditCommand::SelectAll),
+    ///     ],
+    /// );
+    /// # let _ = edit;
+    /// ```
+    pub fn edit(command: EditCommand) -> Self {
+        let (label, accel) = match command {
+            EditCommand::Undo => ("&Undo", Accel::primary('z')),
+            EditCommand::Redo => ("&Redo", Accel::primary('z').shift()),
+            EditCommand::Cut => ("Cu&t", Accel::primary('x')),
+            EditCommand::Copy => ("&Copy", Accel::primary('c')),
+            EditCommand::Paste => ("&Paste", Accel::primary('v')),
+            EditCommand::SelectAll => ("Select &All", Accel::primary('a')),
+        };
+        MenuItem::action(label, move |cx| cx.request_edit(command))
+            .with_accel(accel)
+            .with_enabled(move || crate::event::focused_edits().contains(command))
     }
 
     /// Mark the item as one of the standard commands a Mac keeps in its

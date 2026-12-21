@@ -100,6 +100,14 @@ impl Widget for MenuBarHost {
         self.content_mut().on_dialog_key(key, modifiers, ctx)
     }
 
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        self.content_mut().edit(command, ctx)
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        self.content().edit_commands()
+    }
+
     fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
         f(&mut self.column);
     }
@@ -270,6 +278,36 @@ mod tests {
             control: true,
             ..Modifiers::default()
         }
+    }
+
+    #[test]
+    fn an_edit_item_goes_to_the_focused_widget_and_is_enabled_from_it() {
+        use crate::WidgetExt;
+        use crate::event::{EditCommand, focused_edits};
+        use crate::widgets::{Column, Menu, TextEditor, TextInput};
+        let editor = TextEditor::new(Rect::sized(200, 80)).shared();
+        let content = Column::new().add(TextInput::fit(10)).add(editor.clone());
+        let menus = MenuBar::new(Rect::new(0, 0, 0, 20)).add_menu(Menu::new(
+            "&Edit",
+            vec![
+                MenuItem::edit(EditCommand::Undo),
+                MenuItem::edit(EditCommand::SelectAll),
+            ],
+        ));
+        let mut host = MenuBarHost::new(menus, Box::new(content));
+        let backend = MockBackend::new(300, 200);
+        backend.render(&mut host);
+        host.focus_next(1, &mut EventCtx::new());
+        host.focus_next(1, &mut EventCtx::new());
+        backend.type_text(&mut host, "abc");
+        assert_eq!(editor.with(|e| e.text()), "abc");
+        assert!(focused_edits().takes_text());
+        assert!(focused_edits().contains(EditCommand::Undo));
+
+        // Ctrl+Z fires Edit ▸ Undo, which the editor carries out.
+        backend.dispatch(&mut host, &key(Key::Char('z'), ctrl()));
+        assert_eq!(editor.with(|e| e.text()), "");
+        assert!(!focused_edits().contains(EditCommand::Undo));
     }
 
     fn alt() -> Modifiers {

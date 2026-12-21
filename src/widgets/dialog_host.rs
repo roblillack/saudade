@@ -616,6 +616,19 @@ where
         !self.dialogs.borrow().open.is_empty() || self.content.accepts_accelerators()
     }
 
+    /// The window's content's, while no dialog is open over it.
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        self.dialogs.borrow().open.is_empty() && self.content.edit(command, ctx)
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        if self.dialogs.borrow().open.is_empty() {
+            self.content.edit_commands()
+        } else {
+            crate::event::EditCommands::NONE
+        }
+    }
+
     fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
         self.content.takes_key(key, modifiers)
     }

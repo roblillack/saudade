@@ -710,6 +710,38 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    /// Carry out Cut, Copy, Paste and Select All as their shortcuts would,
+    /// so the field's handlers hear of a change.
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        use crate::event::EditCommand::*;
+        let key = match command {
+            Cut => 'x',
+            Copy => 'c',
+            Paste => 'v',
+            SelectAll => 'a',
+            Undo | Redo => return false,
+        };
+        let modifiers = self.scheme.primary_modifiers();
+        self.event(
+            &Event::KeyDown {
+                key: Key::Char(key),
+                modifiers,
+            },
+            ctx,
+        );
+        true
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        use crate::event::EditCommand::*;
+        let selected = self.selection_range().is_some() && !self.password;
+        crate::event::EditCommands::TEXT
+            .with(Cut, selected && self.enabled)
+            .with(Copy, selected)
+            .with(Paste, self.enabled)
+            .with(SelectAll, !self.chars.is_empty())
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         TextInput::set_enabled(self, enabled);
     }
