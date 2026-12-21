@@ -11,6 +11,15 @@ use crate::widget::{PopupRequest, Widget};
 use crate::widgets::{MenuItem, WithContextMenu};
 
 /// Methods every widget has, on top of [`Widget`]'s hooks.
+///
+/// The ones that keep a widget in step with a model —
+/// [`update_with`](Self::update_with), [`enabled_when`](Self::enabled_when),
+/// [`visible_when`](Self::visible_when), [`watch`](Self::watch),
+/// [`on_commit`](Self::on_commit), [`repaint_on_change`](Self::repaint_on_change),
+/// and the [bindings](crate::ValueWidget::bind) — wrap it in an [`Updating`],
+/// and called on an `Updating`, they add to it rather than wrap it again: a
+/// field bound, enabled from a model and heard committing is one
+/// `Updating<TextInput>`.
 pub trait WidgetExt: Widget + Sized + 'static {
     /// Put the widget behind a [`Shared`] handle, for the handlers that change
     /// it: add one clone to the tree and move the others into the handlers.
@@ -49,13 +58,7 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// changes, so `update` can set the same value each time. See
     /// [`Widget::on_update`].
     fn update_with(self, update: impl FnMut(&mut Self, &mut EventCtx) + 'static) -> Updating<Self> {
-        Updating {
-            widget: self,
-            update: Box::new(update),
-            redraw: Redraw::polling(),
-            reads: None,
-            touched: true,
-        }
+        Updating::new(self).update_with(update)
     }
 
     /// Enable the widget while `predicate` says so, and disable it
@@ -75,9 +78,8 @@ pub trait WidgetExt: Widget + Sized + 'static {
     ///     .enabled_when(clone!(active, move || active.get()));
     /// # let _ = (input, offsets);
     /// ```
-    fn enabled_when(mut self, mut predicate: impl FnMut() -> bool + 'static) -> Updating<Self> {
-        self.set_enabled(predicate());
-        self.update_with(move |w, _| w.set_enabled(predicate()))
+    fn enabled_when(self, predicate: impl FnMut() -> bool + 'static) -> Updating<Self> {
+        Updating::new(self).enabled_when(predicate)
     }
 
     /// Give the widget a right-click menu: on a right-press inside it, `items`
@@ -155,13 +157,9 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// the whole widget shows — [track](crate::Revision::track) the model's
     /// `Revision`, say — at the top of its own `paint`, not in a child's.
     /// What it changes itself in its own `event` it still asks to repaint
-    /// there. It wraps the widget in a [`Repainting`].
-    fn repaint_on_change(self) -> Repainting<Self> {
-        Repainting {
-            widget: self,
-            redraw: Redraw::polling(),
-            reads: None,
-        }
+    /// there.
+    fn repaint_on_change(self) -> Updating<Self> {
+        Updating::new(self).repaint_on_change()
     }
 
     /// Run `on_change` whenever `model` is updated after construction — for
@@ -175,14 +173,8 @@ pub trait WidgetExt: Widget + Sized + 'static {
         self,
         model: &Shared<M>,
         on_change: impl FnMut(&M, &mut EventCtx) + 'static,
-    ) -> Watching<Self, M> {
-        Watching {
-            widget: self,
-            model: model.clone(),
-            last_version: model.version(),
-            on_change: Box::new(on_change),
-            redraw: Redraw::polling(),
-        }
+    ) -> Updating<Self> {
+        Updating::new(self).watch(model, on_change)
     }
 
     /// Show the widget while `predicate` says so, and hide it otherwise: set
@@ -204,15 +196,8 @@ pub trait WidgetExt: Widget + Sized + 'static {
     ///     );
     /// # let _ = form;
     /// ```
-    fn visible_when(self, mut predicate: impl FnMut() -> bool + 'static) -> Shown<Self> {
-        let (visible, reads) = track(&mut predicate);
-        Shown {
-            widget: self,
-            predicate: Box::new(predicate),
-            visible,
-            reads: Some(reads),
-            redraw: Redraw::polling(),
-        }
+    fn visible_when(self, predicate: impl FnMut() -> bool + 'static) -> Updating<Self> {
+        Updating::new(self).visible_when(predicate)
     }
 
     /// Run `on_commit` each time the user is done editing a bound control in
@@ -244,30 +229,94 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// ```
     ///
     /// It runs after the event that ended the edit, before the next one.
-    fn on_commit(self, on_commit: impl FnMut(&mut EventCtx) + 'static) -> Committing<Self> {
-        Committing {
-            widget: self,
-            on_commit: Box::new(on_commit),
-            seen: 0,
-            redraw: Redraw::polling(),
-        }
+    fn on_commit(self, on_commit: impl FnMut(&mut EventCtx) + 'static) -> Updating<Self> {
+        Updating::new(self).on_commit(on_commit)
     }
 }
 
 impl<W: Widget + 'static> WidgetExt for W {}
 
-/// A widget shown only while a predicate says so: see
-/// [`WidgetExt::visible_when`].
-pub struct Shown<W> {
-    widget: W,
-    predicate: Box<dyn FnMut() -> bool>,
-    visible: bool,
-    /// What the predicate read the last time it ran; `None` before it has.
+type UpdateFn<W> = Box<dyn FnMut(&mut W, &mut EventCtx)>;
+type CtxFn = Box<dyn FnMut(&mut EventCtx)>;
+
+/// One of an [`Updating`]'s `update_with` closures, and what it read the last
+/// time it ran; `None` before it first has.
+struct Update<W> {
+    update: UpdateFn<W>,
     reads: Option<Reads>,
+}
+
+/// Whether an [`Updating`] is shown: see [`WidgetExt::visible_when`].
+struct Visibility {
+    predicate: Box<dyn FnMut() -> bool>,
+    /// What the predicate read the last time it ran.
+    reads: Reads,
+}
+
+/// A widget kept in step with a model: brought up to date after an event
+/// ([`update_with`](WidgetExt::update_with),
+/// [`enabled_when`](WidgetExt::enabled_when), a
+/// [binding](crate::ValueWidget::bind)), shown while the model says so
+/// ([`visible_when`](WidgetExt::visible_when)), running a side effect as it
+/// changes ([`watch`](WidgetExt::watch)), hearing edits end
+/// ([`on_commit`](WidgetExt::on_commit)), or repainted once what it painted
+/// from changed ([`repaint_on_change`](WidgetExt::repaint_on_change)).
+///
+/// Those methods make one, and called on one, add to it, so a widget has
+/// one `Updating` around it however many of them it uses:
+///
+/// ```
+/// # use saudade::*;
+/// #[derive(Clone, Default)]
+/// struct Account { name: String, active: bool }
+///
+/// let draft = shared(Account::default());
+/// let name: Updating<TextInput> = TextInput::fit(24)
+///     .bind(&draft, |a| &mut a.name)
+///     .enabled_when(clone!(draft, move || draft.with(|a| a.active)))
+///     .on_commit(|_| println!("Edited."));
+/// // It reads like the field inside:
+/// assert_eq!(name.text(), "");
+/// ```
+pub struct Updating<W> {
+    widget: W,
+    updates: Vec<Update<W>>,
+    /// Whether the runtime has handed the widget something since the
+    /// `update_with` closures last ran: an event, the focus, a new place in
+    /// the layout.
+    touched: bool,
+    watches: Vec<CtxFn>,
+    visibility: Option<Visibility>,
+    visible: bool,
+    commits: Vec<CtxFn>,
+    /// How many commits the context had seen before the widgets inside
+    /// brought themselves up to date.
+    seen: u64,
+    /// Whether to repaint once what the widget painted from changed.
+    repaints: bool,
+    /// What the widget read the last time it painted; `None` before it has,
+    /// and once a repaint has been asked for.
+    paint_reads: Option<Reads>,
     redraw: Redraw,
 }
 
-impl<W> Shown<W> {
+impl<W: Widget + 'static> Updating<W> {
+    fn new(widget: W) -> Self {
+        Self {
+            widget,
+            updates: Vec::new(),
+            touched: true,
+            watches: Vec::new(),
+            visibility: None,
+            visible: true,
+            commits: Vec::new(),
+            seen: 0,
+            repaints: false,
+            paint_reads: None,
+            redraw: Redraw::polling(),
+        }
+    }
+
     /// The widget inside.
     pub fn widget(&self) -> &W {
         &self.widget
@@ -277,9 +326,68 @@ impl<W> Shown<W> {
     pub fn widget_mut(&mut self) -> &mut W {
         &mut self.widget
     }
+
+    /// See [`WidgetExt::update_with`]; the closures run in the order they
+    /// were added.
+    pub fn update_with(mut self, update: impl FnMut(&mut W, &mut EventCtx) + 'static) -> Self {
+        self.updates.push(Update {
+            update: Box::new(update),
+            reads: None,
+        });
+        self.touched = true;
+        self
+    }
+
+    /// See [`WidgetExt::enabled_when`].
+    pub fn enabled_when(mut self, mut predicate: impl FnMut() -> bool + 'static) -> Self {
+        self.widget.set_enabled(predicate());
+        self.update_with(move |w, _| w.set_enabled(predicate()))
+    }
+
+    /// See [`WidgetExt::visible_when`]. A second predicate replaces the
+    /// first.
+    pub fn visible_when(mut self, mut predicate: impl FnMut() -> bool + 'static) -> Self {
+        let (visible, reads) = track(&mut predicate);
+        self.visible = visible;
+        self.visibility = Some(Visibility {
+            predicate: Box::new(predicate),
+            reads,
+        });
+        self
+    }
+
+    /// See [`WidgetExt::watch`].
+    pub fn watch<M: 'static>(
+        mut self,
+        model: &Shared<M>,
+        mut on_change: impl FnMut(&M, &mut EventCtx) + 'static,
+    ) -> Self {
+        let model = model.clone();
+        let mut last_version = model.version();
+        self.watches.push(Box::new(move |ctx| {
+            let version = model.version();
+            if version != last_version {
+                last_version = version;
+                model.with(|m| on_change(m, ctx));
+            }
+        }));
+        self
+    }
+
+    /// See [`WidgetExt::on_commit`].
+    pub fn on_commit(mut self, on_commit: impl FnMut(&mut EventCtx) + 'static) -> Self {
+        self.commits.push(Box::new(on_commit));
+        self
+    }
+
+    /// See [`WidgetExt::repaint_on_change`].
+    pub fn repaint_on_change(mut self) -> Self {
+        self.repaints = true;
+        self
+    }
 }
 
-impl<W: Widget> Decorator for Shown<W> {
+impl<W: Widget + 'static> Decorator for Updating<W> {
     type Inner = W;
     fn inner(&self) -> &W {
         &self.widget
@@ -291,24 +399,57 @@ impl<W: Widget> Decorator for Shown<W> {
         Some(&self.redraw)
     }
     fn on_update(&mut self, ctx: &mut EventCtx) {
-        if self.reads.as_ref().is_some_and(|r| !r.changed()) {
-            return;
-        }
-        let (visible, reads) = track(&mut self.predicate);
-        self.reads = Some(reads);
-        if visible != self.visible {
-            self.visible = visible;
-            if !visible {
-                self.widget.set_focused(false);
+        // Before the bindings run, which may end an edit.
+        self.seen = ctx.commits;
+        let touched = std::mem::take(&mut self.touched);
+        for u in &mut self.updates {
+            if !touched && u.reads.as_ref().is_some_and(|r| !r.changed()) {
+                continue;
             }
-            ctx.request_layout();
+            let widget = &mut self.widget;
+            let ((), reads) = track(|| (u.update)(widget, ctx));
+            u.reads = Some(reads);
+        }
+        for watch in &mut self.watches {
+            watch(ctx);
+        }
+        if let Some(v) = self.visibility.as_mut()
+            && v.reads.changed()
+        {
+            let (visible, reads) = track(&mut v.predicate);
+            v.reads = reads;
+            if visible != self.visible {
+                self.visible = visible;
+                if !visible {
+                    self.widget.set_focused(false);
+                }
+                ctx.request_layout();
+            }
+        }
+        if self.paint_reads.as_ref().is_some_and(Reads::any_changed) {
+            self.paint_reads = None;
+            self.redraw.request();
+        }
+    }
+    fn after_update(&mut self, ctx: &mut EventCtx) {
+        if ctx.commits != self.seen {
+            for on_commit in &mut self.commits {
+                on_commit(ctx);
+            }
         }
     }
     fn is_visible(&self) -> bool {
         self.visible && self.widget.is_visible()
     }
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        if self.visible {
+        if !self.visible {
+            return;
+        }
+        if self.repaints {
+            painter.track(&self.redraw, self.widget.paint_bounds());
+            let ((), reads) = track(|| self.widget.paint(painter, theme));
+            self.paint_reads = Some(reads);
+        } else {
             self.widget.paint(painter, theme);
         }
     }
@@ -326,9 +467,24 @@ impl<W: Widget> Decorator for Shown<W> {
         }
     }
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        if self.visible || matches!(event, Event::Tick) {
+        // Every widget gets the ticks while anything animates.
+        let tick = matches!(event, Event::Tick);
+        self.touched |= !tick;
+        if self.visible || tick {
             self.widget.event(event, ctx);
         }
+    }
+    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        self.touched = true;
+        self.widget.on_cancel(ctx);
+    }
+    fn set_focused(&mut self, focused: bool) {
+        self.touched = true;
+        self.widget.set_focused(focused);
+    }
+    fn layout(&mut self, bounds: Rect) {
+        self.touched = true;
+        self.widget.layout(bounds);
     }
     fn captures_pointer(&self) -> bool {
         self.visible && self.widget.captures_pointer()
@@ -371,209 +527,9 @@ impl<W: Widget> Decorator for Shown<W> {
     }
 }
 
-/// A widget that hears when the user is done editing a bound control in it:
-/// see [`WidgetExt::on_commit`].
-pub struct Committing<W> {
-    widget: W,
-    on_commit: Box<dyn FnMut(&mut EventCtx)>,
-    /// How many commits the context had seen before the widgets inside
-    /// brought themselves up to date.
-    seen: u64,
-    redraw: Redraw,
-}
-
-impl<W> Committing<W> {
-    /// The widget inside.
-    pub fn widget(&self) -> &W {
-        &self.widget
-    }
-
-    /// The widget inside, to change.
-    pub fn widget_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-}
-
-impl<W: Widget> Decorator for Committing<W> {
-    type Inner = W;
-    fn inner(&self) -> &W {
-        &self.widget
-    }
-    fn inner_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        self.seen = ctx.commits;
-    }
-    fn after_update(&mut self, ctx: &mut EventCtx) {
-        if ctx.commits != self.seen {
-            (self.on_commit)(ctx);
-        }
-    }
-}
-
-/// A widget repainted once a shared value it painted from has changed: see
-/// [`WidgetExt::repaint_on_change`].
-pub struct Repainting<W> {
-    widget: W,
-    redraw: Redraw,
-    /// What the widget read the last time it painted; `None` before it has, and
-    /// once a repaint has been asked for.
-    reads: Option<Reads>,
-}
-
-impl<W> Repainting<W> {
-    /// The widget inside.
-    pub fn widget(&self) -> &W {
-        &self.widget
-    }
-
-    /// The widget inside, to change.
-    pub fn widget_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-}
-
-impl<W: Widget> Decorator for Repainting<W> {
-    type Inner = W;
-    fn inner(&self) -> &W {
-        &self.widget
-    }
-    fn inner_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        painter.track(&self.redraw, self.widget.paint_bounds());
-        let ((), reads) = track(|| self.widget.paint(painter, theme));
-        self.reads = Some(reads);
-    }
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
-        if self.reads.as_ref().is_some_and(Reads::any_changed) {
-            self.reads = None;
-            self.redraw.request();
-        }
-    }
-}
-
-type UpdateFn<W> = Box<dyn FnMut(&mut W, &mut EventCtx)>;
-
-/// A widget brought up to date after every event: see
-/// [`WidgetExt::update_with`].
-pub struct Updating<W> {
-    widget: W,
-    update: UpdateFn<W>,
-    redraw: Redraw,
-    /// What `update` read the last time it ran; `None` before it first has.
-    reads: Option<Reads>,
-    /// Whether the runtime has handed the widget something since `update`
-    /// last ran: an event, the focus, a new place in the layout.
-    touched: bool,
-}
-
-impl<W> Updating<W> {
-    /// The widget inside.
-    pub fn widget(&self) -> &W {
-        &self.widget
-    }
-
-    /// The widget inside, to change.
-    pub fn widget_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-}
-
-impl<W: Widget> Decorator for Updating<W> {
-    type Inner = W;
-    fn inner(&self) -> &W {
-        &self.widget
-    }
-    fn inner_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        // Every widget gets the ticks while anything animates.
-        self.touched |= !matches!(event, Event::Tick);
-        self.widget.event(event, ctx);
-    }
-    fn on_cancel(&mut self, ctx: &mut EventCtx) {
-        self.touched = true;
-        self.widget.on_cancel(ctx);
-    }
-    fn set_focused(&mut self, focused: bool) {
-        self.touched = true;
-        self.widget.set_focused(focused);
-    }
-    fn layout(&mut self, bounds: Rect) {
-        self.touched = true;
-        self.widget.layout(bounds);
-    }
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        if !self.touched && self.reads.as_ref().is_some_and(|r| !r.changed()) {
-            return;
-        }
-        self.touched = false;
-        let ((), reads) = track(|| (self.update)(&mut self.widget, ctx));
-        self.reads = Some(reads);
-    }
-}
-
-type WatchFn<M> = Box<dyn FnMut(&M, &mut EventCtx)>;
-
-/// A widget that invokes a side-effect callback whenever a [`Shared`] model
-/// changes: see [`WidgetExt::watch`].
-pub struct Watching<W, M> {
-    widget: W,
-    model: Shared<M>,
-    last_version: u64,
-    on_change: WatchFn<M>,
-    redraw: Redraw,
-}
-
-impl<W, M> Watching<W, M> {
-    /// The widget inside.
-    pub fn widget(&self) -> &W {
-        &self.widget
-    }
-
-    /// The widget inside, to change.
-    pub fn widget_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-}
-
-impl<W: Widget, M: 'static> Decorator for Watching<W, M> {
-    type Inner = W;
-    fn inner(&self) -> &W {
-        &self.widget
-    }
-    fn inner_mut(&mut self) -> &mut W {
-        &mut self.widget
-    }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        let version = self.model.version();
-        if version != self.last_version {
-            self.last_version = version;
-            self.model.with(|m| (self.on_change)(m, ctx));
-        }
-    }
-}
-
-impl<W, M, T> crate::dialogs::DialogContent<T> for Watching<W, M>
+impl<W, T> crate::dialogs::DialogContent<T> for Updating<W>
 where
-    W: crate::dialogs::DialogContent<T> + Widget,
-    M: 'static,
+    W: crate::dialogs::DialogContent<T> + Widget + 'static,
 {
     fn result_slot(&self) -> std::rc::Rc<std::cell::RefCell<Option<T>>> {
         self.widget.result_slot()
@@ -584,26 +540,20 @@ where
     }
 }
 
-/// The wrappers reach the widget inside as if it were them: `field.text()` on
-/// an [`Updating<TextInput>`](Updating) is the text field's.
-macro_rules! deref_to_widget {
-    ($($wrapper:ident<W $(, $extra:ident)*>),*) => {$(
-        impl<W $(, $extra)*> std::ops::Deref for $wrapper<W $(, $extra)*> {
-            type Target = W;
-            fn deref(&self) -> &W {
-                &self.widget
-            }
-        }
-
-        impl<W $(, $extra)*> std::ops::DerefMut for $wrapper<W $(, $extra)*> {
-            fn deref_mut(&mut self) -> &mut W {
-                &mut self.widget
-            }
-        }
-    )*};
+/// An [`Updating`] reaches the widget inside as if it were it:
+/// `field.text()` on an `Updating<TextInput>` is the text field's.
+impl<W> std::ops::Deref for Updating<W> {
+    type Target = W;
+    fn deref(&self) -> &W {
+        &self.widget
+    }
 }
 
-deref_to_widget!(Updating<W>, Repainting<W>, Watching<W, M>, Committing<W>, Shown<W>);
+impl<W> std::ops::DerefMut for Updating<W> {
+    fn deref_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -741,7 +691,45 @@ mod tests {
             .visible_when(|| true);
         assert_eq!(field.text(), "Ada");
         field.set_text("Grace");
-        assert_eq!(field.widget().widget().text(), "Grace");
+        assert_eq!(field.widget().text(), "Grace");
+    }
+
+    #[test]
+    fn one_wrapper_keeps_a_widget_in_step_however_many_ways() {
+        let name = shared(String::new());
+        let active = shared(false);
+        let shown = shared(true);
+        let commits = shared(0);
+        // Bound, enabled, shown, heard committing: still one `Updating`.
+        let field: Updating<TextInput> = TextInput::fit(8)
+            .bind(&name, |n| n)
+            .enabled_when(clone!(active, move || active.get()))
+            .visible_when(clone!(shown, move || shown.get()))
+            .on_commit(clone!(commits, move |_| commits.update(|c| *c += 1)));
+        let field = field.shared();
+        let mut root = Column::new()
+            .with_align(Align::Start)
+            .add(field.clone())
+            .add(TextInput::fit(8));
+        let mock = MockBackend::new(100, 60);
+        mock.render(&mut root);
+        assert!(!field.with(|f| f.is_enabled()));
+
+        active.set(true);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert!(field.with(|f| f.is_enabled()));
+        root.focus_first();
+        mock.type_text(&mut root, "Ada");
+        assert_eq!(name.get(), "Ada");
+        assert_eq!(commits.get(), 0, "still editing");
+        mock.keystroke(&mut root, Key::Named(NamedKey::Tab), Modifiers::default());
+        assert_eq!(commits.get(), 1, "the focus left the field");
+
+        name.set("Grace".into());
+        shown.set(false);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert!(!field.is_visible());
+        assert_eq!(field.with(|f| f.text()), "Grace");
     }
 
     #[test]

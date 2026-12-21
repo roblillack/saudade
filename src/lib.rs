@@ -128,7 +128,7 @@ pub use waker::Waker;
 #[doc(hidden)]
 pub use widget::DefaultShown;
 pub use widget::{Pane, PopupId, PopupKind, PopupRequest, Widget};
-pub use widget_ext::{Committing, Repainting, Shown, Updating, Watching, WidgetExt};
+pub use widget_ext::{Updating, WidgetExt};
 pub use widgets::{
     Align, Bevel, Button, ButtonGroup, Canvas, Checkbox, ColorButton, ColorDialog, ColorSwatches,
     Column, Container, ContextMenu, Dialog, DialogFrame, DialogFrameBuilder, DialogIcon, Drawing,
