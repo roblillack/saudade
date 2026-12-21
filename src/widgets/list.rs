@@ -147,6 +147,7 @@ impl From<&str> for ListItem {
 type ItemSource = Box<dyn FnMut(&mut List)>;
 type SelectHandler = Box<dyn FnMut(&mut List, &mut EventCtx, Option<usize>)>;
 type ActivateHandler = Box<dyn FnMut(&mut List, &mut EventCtx, usize)>;
+type SelectionBinding = Box<dyn FnMut(&mut List)>;
 
 /// A vertically-scrolling list of labeled rows with optional icons.
 ///
@@ -204,6 +205,12 @@ pub struct List {
     wanted_key: Option<Box<dyn Any>>,
     on_select: Option<SelectHandler>,
     on_activate: Option<ActivateHandler>,
+    /// Keeps the selection and a model of it in step: see
+    /// [`List::bind_selection`].
+    selection_binding: Option<SelectionBinding>,
+    /// Characters wide and rows tall, to size the list to when it is
+    /// [fit](Widget::fit), until it is first laid out.
+    fit_size: Option<(usize, usize)>,
     redraw: Redraw,
 }
 
@@ -238,7 +245,24 @@ impl List {
             wanted_key: None,
             on_select: None,
             on_activate: None,
+            selection_binding: None,
+            fit_size: None,
             redraw: Redraw::new(),
+        }
+    }
+
+    /// A list `chars` digits wide and `rows` rows tall, beside its scroll
+    /// bar, measured with the font it is painted with as the window opens
+    /// (see [`Widget::fit`]). A row or column places it, and may stretch it.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let files = List::fit(30, 8);
+    /// ```
+    pub fn fit(chars: usize, rows: usize) -> Self {
+        Self {
+            fit_size: Some((chars, rows)),
+            ..Self::new(Rect::sized(0, 0))
         }
     }
 
@@ -330,6 +354,93 @@ impl List {
         // Brought up to date after every event: see `on_update`.
         self.redraw = Redraw::polling();
         self
+    }
+
+    /// Keep the selected row in step with `selection`, the key of the row
+    /// selected in a model, for a list [filled from a
+    /// model](Self::with_items_from) with keys of type `K`: the user selecting
+    /// a row writes its key into `selection`, and a handler setting
+    /// `selection` selects the row with that key. A row that goes away takes
+    /// its key out of `selection` with it.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let names = shared(vec!["Ada".to_string(), "Grace".to_string()]);
+    /// let picked = shared(None::<usize>);
+    /// let list = List::fit(20, 6)
+    ///     .with_items_from(clone!(names, move || {
+    ///         names.with(|n| n.iter().cloned().enumerate().collect::<Vec<_>>())
+    ///     }))
+    ///     .bind_selection(&picked);
+    /// let remove = Button::fit("&Remove")
+    ///     .on_click(clone!(names, picked, move |_, _| {
+    ///         if let Some(i) = picked.get() {
+    ///             names.update(move |n| { n.remove(i); });
+    ///         }
+    ///     }))
+    ///     .enabled_when(clone!(picked, move || picked.get().is_some()));
+    /// # let _ = (list, remove);
+    /// ```
+    pub fn bind_selection<K: Clone + PartialEq + 'static>(
+        mut self,
+        selection: &crate::Shared<Option<K>>,
+    ) -> Self {
+        let mut before = self.on_select.take();
+        let write = selection.clone();
+        self.on_select = Some(Box::new(move |list, cx, index| {
+            if let Some(before) = before.as_mut() {
+                before(list, cx, index);
+            }
+            let key = list.selected_key::<K>();
+            if write.with(|k| *k != key) {
+                write.set(key);
+            }
+        }));
+        let read = selection.clone();
+        self.selection_binding = Some(Box::new(move |list| {
+            let wanted = read.get();
+            if list.selected_key::<K>() == wanted {
+                return;
+            }
+            let has_row = |list: &List| {
+                list.keys
+                    .as_ref()
+                    .and_then(|keys| keys.downcast_ref::<Vec<K>>())
+                    .is_some_and(|keys| keys.iter().any(|k| Some(k) == wanted.as_ref()))
+            };
+            let present = has_row(list);
+            if wanted.is_some() && !present {
+                // The row selected is gone.
+                read.set(None);
+            }
+            list.set_selected_key(if present { wanted } else { None });
+        }));
+        // Brought up to date after every event: see `on_update`.
+        self.redraw = Redraw::polling();
+        self
+    }
+
+    /// Do what `key` does in the focused list — Up and Down move the
+    /// selection a row, Page Up and Page Down a page — for a widget that
+    /// drives the list from outside it, as a search field moves through the
+    /// matches with the arrows: see
+    /// [`TextInput::drives`](crate::TextInput::drives). Whether the key is
+    /// one of these.
+    pub fn navigate(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        let target = match key {
+            Key::Named(NamedKey::Up) => self.nav_target(-1),
+            Key::Named(NamedKey::Down) => self.nav_target(1),
+            Key::Named(NamedKey::PageUp) => self.nav_target(-self.page_step()),
+            Key::Named(NamedKey::PageDown) => self.nav_target(self.page_step()),
+            _ => return false,
+        };
+        let before = self.view();
+        if let Some(t) = target {
+            self.apply_nav(t, modifiers.shift);
+        }
+        self.repaint_since(&before, ctx);
+        self.tell_selection_since(&before.selection, ctx);
+        true
     }
 
     /// The key of the selected row — the [lead](Self::selected_index) one —
@@ -711,6 +822,21 @@ impl List {
         }
     }
 
+    /// Tell the [`on_select`](List::on_select) handler about the selection,
+    /// if it isn't `before` any more.
+    fn tell_selection_since(&mut self, before: &[usize], ctx: &mut EventCtx) {
+        if self.selection != before
+            && let Some(mut handler) = self.on_select.take()
+        {
+            let selected = self.selected_index();
+            handler(self, ctx, selected);
+            if self.on_select.is_none() {
+                self.on_select = Some(handler);
+            }
+            ctx.note_handler_ran();
+        }
+    }
+
     fn activate_selected(&mut self) {
         if let Some(idx) = self.lead {
             self.activated = Some(idx);
@@ -946,16 +1072,29 @@ impl Widget for List {
     /// A list filled from a model fills itself anew once what it read from
     /// the model changed.
     fn on_update(&mut self, _ctx: &mut EventCtx) {
-        let Some((mut fill, reads)) = self.source.take() else {
+        if let Some((mut fill, reads)) = self.source.take() {
+            let reads = if reads.as_ref().is_some_and(|r| !r.changed()) {
+                reads
+            } else {
+                let ((), read) = track(|| fill(self));
+                Some(read)
+            };
+            self.source = Some((fill, reads));
+        }
+        if let Some(mut bind) = self.selection_binding.take() {
+            bind(self);
+            self.selection_binding = Some(bind);
+        }
+    }
+
+    fn fit(&mut self, painter: &Painter, theme: &Theme) {
+        let Some((chars, rows)) = self.fit_size else {
             return;
         };
-        let reads = if reads.as_ref().is_some_and(|r| !r.changed()) {
-            reads
-        } else {
-            let ((), read) = track(|| fill(self));
-            Some(read)
-        };
-        self.source = Some((fill, reads));
+        let digit = painter.measure_text("0", theme.font_size).w;
+        let w = digit * chars as i32 + 2 * TEXT_PAD_X + SCROLLBAR_THICKNESS + 2;
+        let h = rows as i32 * ROW_HEIGHT + 2 * TEXT_PAD_Y + 2;
+        self.rect = Rect::new(self.rect.x, self.rect.y, w, h);
     }
 
     fn redraw_handle(&self) -> Option<&Redraw> {
@@ -1085,16 +1224,7 @@ impl Widget for List {
         let prev_selection = self.selection.clone();
         let was_activated = self.activated.is_some();
         self.handle_event(event, ctx);
-        if self.selection != prev_selection
-            && let Some(mut handler) = self.on_select.take()
-        {
-            let selected = self.selected_index();
-            handler(self, ctx, selected);
-            if self.on_select.is_none() {
-                self.on_select = Some(handler);
-            }
-            ctx.note_handler_ran();
-        }
+        self.tell_selection_since(&prev_selection, ctx);
         if !was_activated && self.activated.is_some() {
             if let Some(mut handler) = self.on_activate.take() {
                 let row = self.activated.take().expect("checked is_some");
@@ -1126,6 +1256,7 @@ impl Widget for List {
     }
 
     fn layout(&mut self, bounds: Rect) {
+        self.fit_size = None;
         if self.rect != bounds {
             self.redraw.request_moved();
         }
@@ -1167,6 +1298,69 @@ fn draw_icon(painter: &mut Painter, icon: &ListIcon, x: i32, y: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bound_selection_follows_the_list_and_the_list_it() {
+        use crate::mock::MockBackend;
+        use crate::{Column, TextInput, WidgetExt, clone, shared};
+
+        let names = shared(vec!["Ada", "Grace", "Edsger"]);
+        let picked = shared(None::<usize>);
+        let list = List::fit(20, 5)
+            .with_items_from(clone!(names, move || {
+                names.with(|n| {
+                    n.iter()
+                        .map(|s| s.to_string())
+                        .enumerate()
+                        .collect::<Vec<_>>()
+                })
+            }))
+            .bind_selection(&picked)
+            .shared();
+        let search = TextInput::fit(10).drives(&list).shared();
+        let mut root = Column::new().add(search.clone()).add(list.clone());
+        let mock = MockBackend::new(300, 300);
+        mock.render(&mut root);
+        let down = |root: &mut Column| {
+            mock.keystroke(root, Key::Named(NamedKey::Down), Modifiers::default())
+        };
+
+        // Sized in characters and rows.
+        assert_eq!(list.bounds().h, 5 * ROW_HEIGHT + 2 * TEXT_PAD_Y + 2);
+
+        // The arrows in the search field move through the list, which writes
+        // the selection; the field keeps the focus and its text.
+        root.focus_first();
+        down(&mut root);
+        assert_eq!(picked.get(), Some(1));
+        down(&mut root);
+        assert_eq!(picked.get(), Some(2));
+        assert!(search.with(TextInput::is_focused));
+        mock.dispatch(
+            &mut root,
+            &Event::Char {
+                ch: 'g',
+                modifiers: Modifiers::default(),
+            },
+        );
+        assert_eq!(search.with(TextInput::text), "g");
+
+        // Setting the selection selects the row.
+        picked.set(Some(0));
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(list.with(List::selected_index), Some(0));
+        picked.set(Some(2));
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(list.with(List::selected_index), Some(2));
+
+        // A row that goes takes its key out of the selection.
+        names.update(|n| {
+            n.pop();
+        });
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(picked.get(), None);
+        assert_eq!(list.with(List::selected_index), None);
+    }
 
     #[test]
     fn a_list_filled_from_a_model_keeps_its_selection_by_key() {

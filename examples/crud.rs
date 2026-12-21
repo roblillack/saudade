@@ -22,8 +22,9 @@
 //! selected by that key, wherever the filter moves their row.
 //!
 //! The filter field and the name fields are [bound](ValueWidget::bind) to
-//! their model — the prefix, and a draft of the person to create — so the
-//! handlers read plain values rather than widgets.
+//! their model — the prefix, and a draft of the person to create — and the
+//! list's selection [to the key](List::bind_selection) of the person selected,
+//! so the handlers read and set plain values rather than widgets.
 //!
 //! The three action buttons enable themselves reactively. Rather than pushing
 //! `set_enabled` into them from every place that could change their state, each
@@ -55,18 +56,18 @@ pub fn window() -> (WindowConfig, impl Widget) {
     ]);
     let prefix = shared(String::new());
     let draft = shared(Person::new("", ""));
-    // Nothing is selected initially, so Update / Delete start disabled.
-    let list = people_list(&people, &prefix).shared();
-    let selected = clone!(list, move || list.with(List::selected_key::<usize>));
+    // The person selected, by their place in the database: nobody at first,
+    // so Update / Delete start disabled.
+    let selected = shared(None);
+    let list = people_list(&people, &prefix).bind_selection(&selected);
 
     // BC — append a fresh person built from the two name fields, then select it
     // (it lands in the view only if it matches the current filter).
     let create = Button::fit("&Create")
-        .on_click(clone!(people, list, draft, move |_, _| {
+        .on_click(clone!(people, selected, draft, move |_, _| {
             let person = draft.with(Person::trimmed);
             people.update(move |p| p.push(person));
-            let new = people.with(Vec::len) - 1;
-            list.update(move |l| l.set_selected_key(Some(new)));
+            selected.set(Some(people.with(Vec::len) - 1));
         }))
         .enabled_when(clone!(draft, move || draft.with(Person::has_name)));
 
@@ -74,26 +75,26 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // if their new surname still matches the filter.
     let update = Button::fit("&Update")
         .on_click(clone!(people, draft, selected, move |_, _| {
-            if let Some(i) = selected() {
+            if let Some(i) = selected.get() {
                 let person = draft.with(Person::trimmed);
                 people.update(move |p| p[i] = person);
             }
         }))
         .enabled_when(clone!(draft, selected, move || {
-            selected().is_some() && draft.with(Person::has_name)
+            selected.get().is_some() && draft.with(Person::has_name)
         }));
 
     // BD — remove the selected person and clear the selection (which disables
     // Update / Delete again until the user picks another row). The people
     // after them move up a place, and with them the keys of their rows.
     let delete = Button::fit("&Delete")
-        .on_click(clone!(people, list, selected, move |_, _| {
-            if let Some(i) = selected() {
-                list.update(|l| l.set_selected(None));
+        .on_click(clone!(people, selected, move |_, _| {
+            if let Some(i) = selected.get() {
+                selected.set(None);
                 people.update(move |p| p.remove(i));
             }
         }))
-        .enabled_when(clone!(selected, move || selected().is_some()));
+        .enabled_when(clone!(selected, move || selected.get().is_some()));
 
     // The filter on top; the list with the name fields beside it; the buttons
     // underneath. The window is as big as that.
@@ -111,7 +112,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             Row::new()
                 .with_spacing(12)
                 .with_align(Align::Start)
-                .add(list.clone())
+                .add(list)
                 .add(
                     Form::new()
                         .row("&Name:", TextInput::fit(12).bind(&draft, |p| &mut p.name))

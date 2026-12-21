@@ -80,6 +80,8 @@ pub struct TextInput {
     /// Mask displayed characters with bullets and block clipboard Copy/Cut.
     password: bool,
     redraw: Redraw,
+    /// The list the arrows move through: see [`TextInput::drives`].
+    drives: Option<crate::Shared<crate::widgets::List>>,
 }
 
 impl TextInput {
@@ -110,6 +112,7 @@ impl TextInput {
             preedit_cursor: None,
             preedit_w: 0,
             redraw: Redraw::new(),
+            drives: None,
         }
     }
 
@@ -154,6 +157,22 @@ impl TextInput {
 
     pub fn with_text(mut self, text: impl AsRef<str>) -> Self {
         self.set_text(text.as_ref());
+        self
+    }
+
+    /// Move through `list` with Up, Down, Page Up and Page Down while the
+    /// field has the focus, as a search field does through its matches: the
+    /// field keeps the focus and the typing, and the list moves its
+    /// selection.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let matches = List::fit(30, 8).shared();
+    /// let search = TextInput::fit(20).drives(&matches);
+    /// # let _ = search;
+    /// ```
+    pub fn drives(mut self, list: &crate::Shared<crate::widgets::List>) -> Self {
+        self.drives = Some(list.clone());
         self
     }
 
@@ -833,6 +852,18 @@ impl Widget for TextInput {
 
     fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
         if !self.enabled {
+            return;
+        }
+        if let (Event::KeyDown { key, modifiers }, Some(list), true) =
+            (event, &self.drives, self.focused)
+            && !modifiers.has_command()
+            && matches!(
+                key,
+                Key::Named(NamedKey::Up | NamedKey::Down | NamedKey::PageUp | NamedKey::PageDown)
+            )
+            && list.with_mut(true, |list| list.navigate(*key, *modifiers, ctx))
+        {
+            ctx.consume_event();
             return;
         }
         self.handle(event, ctx);

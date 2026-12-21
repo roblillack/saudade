@@ -130,6 +130,8 @@ fn summary(prefs: &Prefs) -> String {
 
 /// The Preferences dialog: it changes `prefs` as its controls are used.
 fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
+    // The account selected, by its place in the list.
+    let selected = shared(None::<usize>);
     let list = List::new(Rect::sized(220, 96))
         .with_items_from(clone!(prefs, move || {
             prefs.with(|p| {
@@ -140,8 +142,7 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
                     .collect::<Vec<_>>()
             })
         }))
-        .shared();
-    let selected = clone!(list, move || list.with(List::selected_key::<usize>));
+        .bind_selection(&selected);
 
     let buttons = Column::new()
         .with_spacing(6)
@@ -154,19 +155,19 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
         .add(
             Button::fit("&Edit…")
                 .on_click(clone!(prefs, selected, move |_, cx| {
-                    let Some(i) = selected() else { return };
+                    let Some(i) = selected.get() else { return };
                     let account = prefs.with(|p| p.accounts[i].clone());
                     cx.show_dialog("Edit Account", account_form(account))
                         .on_accept(clone!(prefs, move |_, account| {
                             prefs.update(move |p| p.accounts[i] = account)
                         }));
                 }))
-                .enabled_when(clone!(selected, move || selected().is_some())),
+                .enabled_when(clone!(selected, move || selected.get().is_some())),
         )
         .add(
             Button::fit("&Remove")
                 .on_click(clone!(prefs, selected, move |_, cx| {
-                    let Some(i) = selected() else { return };
+                    let Some(i) = selected.get() else { return };
                     let name = prefs.with(|p| p.accounts[i].name.clone());
                     cx.show_confirm(
                         "Remove Account",
@@ -179,7 +180,7 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
                         }),
                     );
                 }))
-                .enabled_when(clone!(selected, move || selected().is_some())),
+                .enabled_when(clone!(selected, move || selected.get().is_some())),
         );
 
     let sync_on = clone!(prefs, move || prefs.with(|p| p.sync));
