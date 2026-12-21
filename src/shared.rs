@@ -416,6 +416,9 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     fn focus_rect(&self) -> Option<Rect> {
         self.read(|w| w.focus_rect())
     }
+    fn natural_size(&self) -> Option<crate::geometry::Size> {
+        self.read(|w| w.natural_size())
+    }
     fn focusable(&self) -> bool {
         self.read(|w| w.focusable())
     }

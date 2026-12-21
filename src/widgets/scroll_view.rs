@@ -17,10 +17,13 @@ const LINE: i32 = 16;
 /// within the room the view is given, with a scroll bar at its right: for a
 /// long [`Form`](crate::Form) in a panel or an inspector, say.
 ///
-/// The child is as wide as the view, less the scroll bar, and as tall as it
-/// is built — or as the view, if that is taller. The wheel scrolls it, and so
-/// does moving the keyboard focus to a control out of sight, which scrolls
-/// it into view.
+/// The child is as wide as the view, and as tall as it needs to be — or as
+/// the view, if that is taller. Only a child taller than the view has a
+/// scroll bar beside it, which it is that much narrower for. The wheel
+/// scrolls it — once a control under the pointer that scrolls by itself, a
+/// list or a text editor, has scrolled as far as it goes — and so does
+/// moving the keyboard focus to a control out of sight, which scrolls it
+/// into view.
 ///
 /// ```
 /// # use saudade::*;
@@ -32,15 +35,21 @@ const LINE: i32 = 16;
 /// # let _ = inspector;
 /// ```
 ///
-/// Until it is laid out, the view is as big as the child, beside the scroll
-/// bar; a [`Column`](crate::Column) usually gives it what is left
-/// ([`add_fill`](crate::Column::add_fill)).
+/// Until it is laid out, the view is as big as the child; a
+/// [`Column`](crate::Column) usually gives it what is left
+/// ([`add_fill`](crate::Column::add_fill)). A child that changes size — a
+/// [`Rebuild`](crate::Rebuild) building another form — scrolls as far as its
+/// new size takes it once the window is laid out again.
 pub struct ScrollView {
     bounds: Rect,
     child: Box<dyn Widget>,
-    /// The child's size as it was built: its height is what scrolls.
+    /// The child's size as it was built: its height is what scrolls, unless
+    /// the child [says](Widget::natural_size) otherwise.
     natural: Size,
     bar: ScrollBar,
+    /// Whether the child is taller than the view, and has the scroll bar
+    /// beside it.
+    overflows: bool,
     /// Where the focus was inside the child after the last event, to scroll
     /// to it when it moves.
     focus: Option<Rect>,
@@ -55,10 +64,11 @@ impl ScrollView {
         let mut bar = ScrollBar::vertical(Rect::new(0, 0, 0, 0));
         bar.set_line_step(LINE);
         Self {
-            bounds: Rect::new(0, 0, b.w + SCROLLBAR_THICKNESS, b.h),
+            bounds: Rect::new(0, 0, b.w, b.h),
             child: Box::new(child),
             natural: Size::new(b.w, b.h),
             bar,
+            overflows: false,
             focus: None,
             laid_out: false,
             redraw: Redraw::polling(),
@@ -77,14 +87,24 @@ impl ScrollView {
         self.place_child();
     }
 
-    /// Where the child shows: the view, less the scroll bar.
+    /// Where the child shows: the view, less the scroll bar if it has one.
     fn viewport(&self) -> Rect {
+        let bar = if self.overflows {
+            SCROLLBAR_THICKNESS
+        } else {
+            0
+        };
         Rect::new(
             self.bounds.x,
             self.bounds.y,
-            (self.bounds.w - SCROLLBAR_THICKNESS).max(0),
+            (self.bounds.w - bar).max(0),
             self.bounds.h,
         )
+    }
+
+    /// How tall the child would be.
+    fn content_height(&self) -> i32 {
+        self.child.natural_size().map_or(self.natural.h, |s| s.h)
     }
 
     /// Lay the child out where the scroll bar has scrolled it to.
@@ -93,7 +113,7 @@ impl ScrollView {
             return;
         }
         let view = self.viewport();
-        let height = self.natural.h.max(view.h);
+        let height = self.content_height().max(view.h);
         self.child
             .layout(Rect::new(view.x, view.y - self.bar.value(), view.w, height));
         self.redraw.request();
@@ -133,7 +153,7 @@ impl Widget for ScrollView {
         if !self.laid_out {
             let b = self.child.bounds();
             self.natural = Size::new(b.w, b.h);
-            self.bounds = Rect::new(0, 0, b.w + SCROLLBAR_THICKNESS, b.h);
+            self.bounds = Rect::new(0, 0, b.w, b.h);
         }
     }
 
@@ -143,14 +163,20 @@ impl Widget for ScrollView {
         }
         self.bounds = bounds;
         self.laid_out = true;
+        let content = self.content_height();
+        self.overflows = content > bounds.h;
         let view = self.viewport();
-        let height = self.natural.h.max(view.h);
-        self.bar.set_rect(Rect::new(
-            bounds.right() - SCROLLBAR_THICKNESS,
-            bounds.y,
-            SCROLLBAR_THICKNESS,
-            bounds.h,
-        ));
+        let height = content.max(view.h);
+        self.bar.set_rect(if self.overflows {
+            Rect::new(
+                bounds.right() - SCROLLBAR_THICKNESS,
+                bounds.y,
+                SCROLLBAR_THICKNESS,
+                bounds.h,
+            )
+        } else {
+            Rect::new(bounds.right(), bounds.y, 0, 0)
+        });
         self.bar.set_range(view.h, height - view.h);
         self.bar.set_content_rect(Some(bounds));
         self.place_child();
@@ -175,7 +201,9 @@ impl Widget for ScrollView {
             self.child.paint(painter, theme);
         }
         painter.restore_clip(saved);
-        self.bar.paint(painter, theme);
+        if self.overflows {
+            self.bar.paint(painter, theme);
+        }
     }
 
     fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
@@ -186,7 +214,13 @@ impl Widget for ScrollView {
         let before = self.bar.value();
         match event {
             Event::Scroll { pos, .. } if self.bounds.contains(*pos) => {
-                self.bar.event(event, ctx);
+                // What is under the pointer scrolls first, if it can.
+                if self.viewport().contains(*pos) {
+                    self.child.event(event, ctx);
+                }
+                if !ctx.is_consumed() && self.overflows {
+                    self.bar.event(event, ctx);
+                }
             }
             _ if self.bar.captures_pointer() => self.bar.event(event, ctx),
             _ => match event.position() {
@@ -212,6 +246,10 @@ impl Widget for ScrollView {
 
     fn focus_rect(&self) -> Option<Rect> {
         self.child.focus_rect()
+    }
+
+    fn natural_size(&self) -> Option<Size> {
+        self.child.natural_size()
     }
 
     fn focusable(&self) -> bool {
@@ -346,5 +384,57 @@ mod tests {
             mock.dispatch(&mut root, &event);
         }
         assert!(fields[19].with(TextInput::is_focused));
+    }
+
+    #[test]
+    fn a_child_that_fits_has_no_scroll_bar_and_the_wheel_scrolls_a_list_first() {
+        use crate::{List, Rebuild, shared};
+
+        // Short enough: no bar, and the field as wide as the view.
+        let (form, fields) = form_of(2);
+        let mut root = Column::new().add_fill(ScrollView::vertical(form));
+        let mock = MockBackend::new(200, 200);
+        mock.render(&mut root);
+        assert_eq!(fields[0].bounds().right(), 200);
+
+        // A list inside scrolls with the wheel before the view does.
+        let list = List::new(Rect::sized(150, 60))
+            .with_items_from(|| (0..20).map(|i| (i, format!("Row {i}"))).collect::<Vec<_>>())
+            .shared();
+        let (mut form, _) = form_of(10);
+        form.push_row("List:", list.clone());
+        let view = ScrollView::vertical(form).shared();
+        let mut root = Column::new().add_fill(view.clone());
+        mock.render(&mut root);
+        let b = list.bounds();
+        let wheel = Event::Scroll {
+            pos: Point::new(b.x + 10, b.y + 10),
+            delta_x: 0.0,
+            delta_y: 3.0,
+        };
+        mock.dispatch(&mut root, &wheel);
+        assert!(list.with(|l| l.selected_index().is_none()));
+        assert_eq!(view.with(ScrollView::offset), 0, "the list took the wheel");
+
+        // A rebuilt child that grows scrolls as far as its new size.
+        let rows = shared(2);
+        let view = ScrollView::vertical(Rebuild::new(
+            {
+                let rows = rows.clone();
+                move || rows.get()
+            },
+            |n: &usize| form_of(*n).0,
+        ))
+        .shared();
+        let mut root = Column::new().add_fill(view.clone());
+        let mock = MockBackend::new(200, 100);
+        mock.render(&mut root);
+        rows.set(30);
+        mock.dispatch(&mut root, &Event::Tick);
+        view.update(|v| v.set_offset(10_000));
+        assert!(
+            view.with(ScrollView::offset) > 500,
+            "it scrolls the new form's length"
+        );
     }
 }

@@ -2,6 +2,7 @@
 
 use crate::decorator::Decorator;
 use crate::event::EventCtx;
+use crate::geometry::Size;
 use crate::redraw::Redraw;
 use crate::shared::{Reads, track};
 use crate::widget::Widget;
@@ -38,11 +39,15 @@ type Builder<K> = Box<dyn FnMut(&K) -> Box<dyn Widget>>;
 /// # let _ = panel;
 /// ```
 ///
-/// A widget built anew takes the room the one before it had: the window is
-/// laid out again, but the room the container gives the rebuilt part is
-/// worked out from the first widget it built. Give it the room to fill — as
-/// [`add_fill`](crate::Column::add_fill) does, or a
-/// [`ScrollView`](crate::ScrollView) — when its widgets differ in size.
+/// The widget going away loses the focus first — an edit in it ends, and is
+/// [committed](crate::WidgetExt::on_commit) — and if it had the focus, the
+/// one built in its place takes it. The new widget takes the room the one
+/// before it had, and the window is laid out again; a
+/// [`ScrollView`](crate::ScrollView) around it scrolls as far as the new
+/// widget needs, but a row or column keeps the room it worked out from the
+/// first widget built — so give the rebuilt part the room to fill, as
+/// [`add_fill`](crate::Column::add_fill) does, when its widgets differ in
+/// size.
 pub struct Rebuild<K> {
     child: Box<dyn Widget>,
     key: Box<dyn FnMut() -> K>,
@@ -51,6 +56,8 @@ pub struct Rebuild<K> {
     built: K,
     /// What `key` read the last time it ran.
     reads: Reads,
+    /// The size the widget was built at, before it was laid out.
+    natural: Size,
     redraw: Redraw,
 }
 
@@ -63,7 +70,9 @@ impl<K: PartialEq + 'static> Rebuild<K> {
     ) -> Self {
         let (built, reads) = track(&mut key);
         let child: Box<dyn Widget> = Box::new(build(&built));
+        let b = child.bounds();
         Self {
+            natural: Size::new(b.w, b.h),
             child,
             key: Box::new(key),
             build: Box::new(move |key| Box::new(build(key))),
@@ -94,6 +103,10 @@ impl<K: PartialEq + 'static> Decorator for Rebuild<K> {
         Some(&self.redraw)
     }
 
+    fn natural_size(&self) -> Option<Size> {
+        Some(self.child.natural_size().unwrap_or(self.natural))
+    }
+
     fn on_update(&mut self, ctx: &mut EventCtx) {
         if !self.reads.changed() {
             return;
@@ -103,10 +116,20 @@ impl<K: PartialEq + 'static> Decorator for Rebuild<K> {
         if key == self.built {
             return;
         }
+        // The widget going hears it loses the focus, and brings itself up to
+        // date once more — so an edit in it ends, and is committed.
+        let had_focus = self.child.focus_rect().is_some();
+        self.child.set_focused(false);
+        crate::redraw::poll(self.child.as_mut(), ctx);
         let bounds = self.child.bounds();
         let mut child = (self.build)(&key);
         crate::widget::fit_with_system_fonts(child.as_mut());
+        let b = child.bounds();
+        self.natural = Size::new(b.w, b.h);
         child.layout(bounds);
+        if had_focus {
+            child.focus_first();
+        }
         self.child = child;
         self.built = key;
         ctx.request_layout();
@@ -160,5 +183,40 @@ mod tests {
         selected.set(2);
         mock.dispatch(&mut root, &Event::Tick);
         assert_eq!(builds.get(), 2);
+    }
+
+    #[test]
+    fn an_edit_in_the_widget_going_away_is_committed() {
+        use crate::{Form, Key, Modifiers, TextInput, ValueWidget, WidgetExt};
+
+        let selected = shared(1);
+        let name = shared(String::new());
+        let commits = shared(0);
+        let inspector = Rebuild::new(
+            {
+                let selected = selected.clone();
+                move || selected.get()
+            },
+            {
+                let name = name.clone();
+                move |_: &i32| Form::new().row("&Name:", TextInput::fit(10).bind(&name, |n| n))
+            },
+        )
+        .on_commit({
+            let commits = commits.clone();
+            move |_| commits.update(|c| *c += 1)
+        });
+        let mut root = Column::new().add_fill(inspector);
+        let mock = MockBackend::new(200, 60);
+        mock.render(&mut root);
+        root.focus_first();
+        mock.keystroke(&mut root, Key::Char('a'), Modifiers::default());
+        assert_eq!(name.get(), "a");
+        assert_eq!(commits.get(), 0);
+
+        // The form is built anew while the field is still being typed in.
+        selected.set(2);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(commits.get(), 1);
     }
 }

@@ -640,6 +640,42 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_child_catches_no_clicks_where_it_was() {
+        let shown = shared(true);
+        let clicks = shared(0);
+        let mut root = Row::new()
+            .add_fill(
+                Button::new(Rect::sized(50, 20), "Wide")
+                    .on_click(clone!(clicks, move |_, _| { clicks.update(|c| *c += 1) })),
+            )
+            .add(
+                Label::new(Rect::sized(50, 20), "Side")
+                    .visible_when(clone!(shown, move || shown.get())),
+            );
+        let mock = MockBackend::new(100, 20);
+        mock.render(&mut root);
+        shown.set(false);
+        mock.dispatch(&mut root, &Event::Tick);
+        // Where the label was, the button is now.
+        let pos = Point::new(75, 10);
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+            Event::PointerUp {
+                pos,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            mock.dispatch(&mut root, &event);
+        }
+        assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
     fn a_row_tells_a_child_the_pointer_left_it() {
         let left = shared(0);
         struct Hover(Rect, Shared<i32>);

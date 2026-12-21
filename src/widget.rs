@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::event::{Event, EventCtx, Key, Modifiers, NamedKey};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
@@ -245,6 +245,15 @@ pub trait Widget {
     /// if the cursor leaves the widget's bounds.
     fn captures_pointer(&self) -> bool {
         false
+    }
+
+    /// The size the widget would take if it had the room — for a row or a
+    /// column, what its children need — even once it has been laid out at
+    /// another: what a [`ScrollView`](crate::ScrollView) scrolls. `None`
+    /// by default, for a widget whose bounds as it was built are its size.
+    #[doc(hidden)]
+    fn natural_size(&self) -> Option<Size> {
+        None
     }
 
     /// Where the widget holding the keyboard focus is, inside this one: a
@@ -581,6 +590,9 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn focus_rect(&self) -> Option<Rect> {
         self.borrow().focus_rect()
     }
+    fn natural_size(&self) -> Option<Size> {
+        self.borrow().natural_size()
+    }
     fn focusable(&self) -> bool {
         self.borrow().focusable()
     }
@@ -674,6 +686,9 @@ impl Widget for Box<dyn Widget> {
     }
     fn focus_rect(&self) -> Option<Rect> {
         (**self).focus_rect()
+    }
+    fn natural_size(&self) -> Option<Size> {
+        (**self).natural_size()
     }
     fn focusable(&self) -> bool {
         (**self).focusable()

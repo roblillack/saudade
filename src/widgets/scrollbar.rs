@@ -579,7 +579,13 @@ impl Widget for ScrollBar {
                     Orientation::Vertical => *delta_y,
                     Orientation::Horizontal => *delta_x,
                 };
+                let before = self.value;
                 self.scroll_lines(lines);
+                // A wheel turn that scrolled is this bar's; one at the end of
+                // its travel is left for a view around it to scroll.
+                if self.value != before {
+                    ctx.consume_event();
+                }
             }
             _ => {}
         }

@@ -1,5 +1,5 @@
 use crate::event::{Event, EventCtx};
-use crate::geometry::{Color, Rect};
+use crate::geometry::{Color, Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
 use crate::theme::Theme;
@@ -200,9 +200,10 @@ impl Row {
             return Some(idx);
         }
         let pos = event.position()?;
-        (0..self.children.len())
-            .rev()
-            .find(|&i| self.children[i].widget.bounds().contains(pos))
+        (0..self.children.len()).rev().find(|&i| {
+            let child = &self.children[i].widget;
+            child.is_visible() && child.bounds().contains(pos)
+        })
     }
 
     /// Whether the focused child takes `event`'s key itself — see
@@ -262,6 +263,12 @@ impl Default for Row {
 }
 
 impl Widget for Row {
+    fn natural_size(&self) -> Option<Size> {
+        let w = flex::natural_length(&self.children, |s| s.w, self.spacing, self.padding);
+        let h = flex::natural_breadth(&self.children, |s| s.h, self.padding);
+        Some(Size::new(w, h))
+    }
+
     fn focus_rect(&self) -> Option<Rect> {
         focus::rect(&self.children, self.focused)
     }

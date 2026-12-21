@@ -562,7 +562,7 @@ fn take(widget: &dyn Widget, node: &Node, out: &mut Collected) {
     node.painted.set(Some(now));
 }
 
-fn poll(widget: &mut dyn Widget, ctx: &mut EventCtx) {
+pub(crate) fn poll(widget: &mut dyn Widget, ctx: &mut EventCtx) {
     let wants = widget
         .redraw_handle()
         .map(|redraw| (redraw.0.polls, redraw.0.poll_child.get()));

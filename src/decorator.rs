@@ -119,6 +119,10 @@ pub trait Decorator {
     fn focus_rect(&self) -> Option<Rect> {
         self.inner().focus_rect()
     }
+    #[doc(hidden)]
+    fn natural_size(&self) -> Option<crate::geometry::Size> {
+        self.inner().natural_size()
+    }
     /// See [`Widget::focusable`].
     fn focusable(&self) -> bool {
         self.inner().focusable()
@@ -235,6 +239,9 @@ impl<D: Decorator> Widget for D {
     }
     fn focus_rect(&self) -> Option<Rect> {
         Decorator::focus_rect(self)
+    }
+    fn natural_size(&self) -> Option<crate::geometry::Size> {
+        Decorator::natural_size(self)
     }
     fn focusable(&self) -> bool {
         Decorator::focusable(self)
