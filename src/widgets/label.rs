@@ -48,6 +48,10 @@ pub struct Label {
     /// The width a [fit](Widget::fit) label wraps at — see
     /// [`with_wrap_width`](Label::with_wrap_width).
     wrap_width: Option<i32>,
+    /// At least this many characters wide and lines tall when fit — see
+    /// [`with_chars`](Label::with_chars) and [`with_lines`](Label::with_lines).
+    min_chars: usize,
+    min_lines: usize,
     /// Where the text comes from, for a label made from a closure, and what
     /// the closure read the last time it ran: `None` before it has.
     source: Option<(TextSource, Option<Reads>)>,
@@ -73,6 +77,8 @@ impl Label {
             sunken: false,
             fit: false,
             wrap_width: None,
+            min_chars: 0,
+            min_lines: 0,
             source: None,
             enabled: true,
             redraw: Redraw::new(),
@@ -117,6 +123,28 @@ impl Label {
     /// ```
     pub fn with_wrap_width(mut self, width: i32) -> Self {
         self.wrap_width = Some(width);
+        self
+    }
+
+    /// Fit at least `chars` characters wide, whatever the text: for a label
+    /// whose text changes ([`Label::from`]), which is measured from its
+    /// first.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let status = shared(String::new());
+    /// let line = Label::from(status.map(String::clone)).with_chars(40).with_lines(2);
+    /// # let _ = line;
+    /// ```
+    pub fn with_chars(mut self, chars: usize) -> Self {
+        self.min_chars = chars;
+        self
+    }
+
+    /// Fit at least `lines` lines tall, whatever the text: see
+    /// [`with_chars`](Self::with_chars).
+    pub fn with_lines(mut self, lines: usize) -> Self {
+        self.min_lines = lines;
         self
     }
 
@@ -322,8 +350,9 @@ impl Widget for Label {
             .iter()
             .map(|l| painter.measure_text(l, size).w)
             .max()
-            .unwrap_or(0);
-        let h = lines.len() as i32 * line_height(painter, size);
+            .unwrap_or(0)
+            .max(painter.measure_text(&"0".repeat(self.min_chars), size).w);
+        let h = lines.len().max(self.min_lines) as i32 * line_height(painter, size);
         let (w, h) = if self.sunken {
             (w + 2 * SUNKEN_PAD_X, h + 2 * SUNKEN_PAD_Y)
         } else {

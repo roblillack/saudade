@@ -37,8 +37,8 @@
 //! record. Surname filtering is case-insensitive.
 
 use saudade::{
-    Align, App, Button, Column, Form, Label, List, Rect, Row, Shared, TextInput, ValueWidget,
-    Widget, WidgetExt, WindowConfig, clone, shared,
+    Align, App, Button, Column, Form, Label, List, Row, Shared, TextInput, ValueWidget, Widget,
+    WidgetExt, WindowConfig, clone, shared,
 };
 
 fn main() {
@@ -170,7 +170,7 @@ impl Person {
 /// The list of the `people` whose surname starts with `prefix`, ignoring
 /// case, each keyed by their index in `people`.
 fn people_list(people: &Shared<Vec<Person>>, prefix: &Shared<String>) -> List {
-    List::new(Rect::sized(230, 174)).with_items_from(clone!(people, prefix, move || {
+    List::fit(28, 10).with_items_from(clone!(people, prefix, move || {
         let prefix = prefix.with(|p| p.to_lowercase());
         people.with(|people| {
             people
