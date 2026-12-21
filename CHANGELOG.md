@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
+  `with_lines` fit a label whose text changes to more room than its first
+  text needs. The crud and preferences examples size their lists with
+  `List::fit`. (#189)
 - Time, threads, hints and closing: `sleep(duration)` is a future a task
   awaits to wait, which `MockBackend::advance` lets a test move on;
   `channel()` hands values from any thread to a task awaiting
@@ -465,6 +469,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- A dialog's `with_preview` applies the model as it changes rather than also
+  as the dialog opens, when it is shown already, and Cancel takes back a
+  preview only if something was applied. (#189)
 - **Breaking:** `Form`'s `push_*` methods are gone. `enabled_group` and
   `visible_group` take a closure that gets the form and hands it back with
   the group's rows added (`|form| form.row(…).unlabeled(…)`), and a form
