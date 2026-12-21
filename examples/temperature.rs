@@ -72,10 +72,7 @@ type Temperature = Shared<Option<f64>>;
 fn field(celsius: &Temperature, scale: Scale) -> Updating<TextInput> {
     TextInput::fit(9).bind_with(
         celsius,
-        move |c| {
-            c.map(|c| fmt_temp(scale.of_celsius(c)))
-                .unwrap_or_default()
-        },
+        move |c| c.map(|c| fmt_temp(scale.of_celsius(c))).unwrap_or_default(),
         move |c, text| {
             if let Ok(degrees) = text.trim().parse::<f64>() {
                 *c = Some(scale.to_celsius(degrees));
