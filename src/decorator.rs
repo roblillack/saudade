@@ -94,6 +94,13 @@ use crate::widget::{Pane, PopupRequest, Widget};
 /// let form = Form::new().row("&Due:", DateField::new());
 /// ```
 ///
+/// Two things to mind there. The inner widget's type is named by
+/// [`Inner`](Self::Inner), so a public decorator needs a public inner type.
+/// And it is the [`Widget`] hooks that are passed on: a method of the inner
+/// widget's own that has a hook's name — an inherent `set_enabled`, say —
+/// isn't called by the decorator's hook of that name, so it belongs in the
+/// inner widget's `impl Widget`.
+///
 /// The inner widget is the decorator's one child (see
 /// [`Widget::for_each_child`]), so its setters repaint it, and the widget
 /// lays out, paints, takes the focus and opens popups as it would on its own.

@@ -346,6 +346,12 @@ impl<V> Handlers<V> {
         }
     }
 
+    /// Forget every handler: for a setter that puts a handler in place of
+    /// the ones before, as `clear` and then [`push`](Self::push).
+    pub fn clear(&mut self) {
+        self.handlers.clear();
+    }
+
     /// Whether there are no handlers.
     pub fn is_empty(&self) -> bool {
         self.handlers.is_empty()
