@@ -569,6 +569,9 @@ fn poll(widget: &mut dyn Widget, ctx: &mut EventCtx) {
             if poll_child {
                 widget.for_each_child(&mut |child| poll(child, ctx));
             }
+            if polls {
+                widget.after_update(ctx);
+            }
         }
         None => widget.for_each_child(&mut |child| poll(child, ctx)),
     }

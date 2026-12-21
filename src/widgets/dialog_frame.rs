@@ -5,9 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::decorator::Decorator;
-use crate::event::{Event, EventCtx, Ime, Key, NamedKey};
+use crate::event::{CloseRequest, Event, EventCtx, Ime, Key, NamedKey};
 use crate::geometry::{Color, Rect};
 use crate::painter::Painter;
+use crate::redraw::Redraw;
 use crate::shared::Shared;
 use crate::theme::Theme;
 use crate::widget::Widget;
@@ -119,6 +120,9 @@ pub struct DialogFrame<T = ()> {
     error_mounted: bool,
     padding: i32,
     result: Rc<RefCell<Option<T>>>,
+    /// Takes back what the dialog previewed, once it is cancelled: see
+    /// [`DialogFrameBuilder::with_preview`].
+    revert: Option<Box<dyn FnOnce()>>,
 }
 
 impl DialogFrame<()> {
@@ -221,6 +225,13 @@ impl<T> DialogFrame<T> {
     pub(crate) fn result_slot(&self) -> Rc<RefCell<Option<T>>> {
         self.result.clone()
     }
+
+    /// Take back what the dialog previewed, if it previews.
+    fn revert_preview(&mut self) {
+        if let Some(revert) = self.revert.take() {
+            revert();
+        }
+    }
 }
 
 impl<T: 'static> Decorator for DialogFrame<T> {
@@ -238,6 +249,9 @@ impl<T: 'static> Decorator for DialogFrame<T> {
         let had_error = self.error_mounted && !self.error.is_empty();
         let content_bounds = self.inner.child(0).map(Widget::bounds);
         self.inner.event(event, ctx);
+        if matches!(ctx.close_request, Some(CloseRequest::Cancel)) {
+            self.revert_preview();
+        }
         // What the content's handlers asked of the dialog through the context.
         if let Some(value) = ctx.accept_value.take() {
             match value.downcast::<T>() {
@@ -262,6 +276,11 @@ impl<T: 'static> Decorator for DialogFrame<T> {
             self.clear_error();
             ctx.request_paint();
         }
+    }
+
+    fn on_cancel(&mut self, ctx: &mut EventCtx) {
+        self.inner.on_cancel(ctx);
+        self.revert_preview();
     }
 
     fn fit(&mut self, painter: &Painter, theme: &Theme) {
@@ -298,6 +317,7 @@ pub struct DialogFrameBuilder<T = ()> {
     reserve_error: bool,
     error: ErrorLine,
     result: Rc<RefCell<Option<T>>>,
+    preview: Option<Preview>,
 }
 
 impl DialogFrameBuilder<()> {
@@ -328,6 +348,7 @@ impl<T: 'static> DialogFrameBuilder<T> {
             reserve_error: false,
             error: ErrorLine::new(),
             result: Rc::new(RefCell::new(None)),
+            preview: None,
         }
     }
 
@@ -408,6 +429,46 @@ impl<T: 'static> DialogFrameBuilder<T> {
     /// content on OK keeps it anyway.
     pub fn with_error_line(mut self) -> Self {
         self.reserve_error = true;
+        self
+    }
+
+    /// Preview what the dialog edits while it is open: `apply` shows
+    /// `model` — on the page, the slide, the document — as the dialog opens,
+    /// and again each time the dialog's controls change it; and if the
+    /// dialog is cancelled (Cancel, Escape or the window's close box),
+    /// `revert` takes back what was shown. Accepted, it stays as it was last
+    /// applied.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # use std::rc::Rc;
+    /// # #[derive(Clone, PartialEq)] struct Shadow { blur: f64 }
+    /// # struct Slide; impl Slide {
+    /// #     fn set_shadow(&self, _: &Shadow) {}
+    /// #     fn undo_shadow_change(&self) {}
+    /// # }
+    /// # let slide = Rc::new(Slide);
+    /// let shadow = shared(Shadow { blur: 4.0 });
+    /// let form = Form::new().row("&Blur:", NumberInput::fit(5).bind(&shadow, |s| &mut s.blur));
+    /// let frame = DialogFrame::ok_cancel(form).with_preview(
+    ///     &shadow,
+    ///     clone!(slide, move |s| slide.set_shadow(s)),
+    ///     clone!(slide, move || slide.undo_shadow_change()),
+    /// );
+    /// dialogs::show_dialog("Shadow", frame);
+    /// ```
+    pub fn with_preview<M: 'static>(
+        mut self,
+        model: &Shared<M>,
+        mut apply: impl FnMut(&M) + 'static,
+        revert: impl FnOnce() + 'static,
+    ) -> Self {
+        let (read, version) = (model.clone(), model.clone());
+        self.preview = Some(Preview {
+            apply: Box::new(move || read.with(|m| apply(m))),
+            version: Box::new(move || version.version()),
+            revert: Box::new(revert),
+        });
         self
     }
 
@@ -500,7 +561,23 @@ impl<T: 'static> DialogFrameBuilder<T> {
         let mut col = Column::new()
             .with_padding(self.padding)
             .with_spacing(self.spacing);
-        col.push_fill_boxed(self.content);
+        let mut revert = None;
+        let content = match self.preview {
+            Some(preview) => {
+                revert = Some(preview.revert);
+                let mut inner = Column::new();
+                inner.push_fill_boxed(self.content);
+                Box::new(Previewing {
+                    content: inner,
+                    apply: preview.apply,
+                    version: preview.version,
+                    shown: None,
+                    redraw: Redraw::polling(),
+                }) as Box<dyn Widget>
+            }
+            None => self.content,
+        };
+        col.push_fill_boxed(content);
         if has_validate {
             col.push(error.label.clone());
         }
@@ -514,6 +591,44 @@ impl<T: 'static> DialogFrameBuilder<T> {
             error_mounted: has_validate,
             padding: self.padding,
             result,
+            revert,
+        }
+    }
+}
+
+/// What [`DialogFrameBuilder::with_preview`] was handed.
+struct Preview {
+    apply: Box<dyn FnMut()>,
+    version: Box<dyn Fn() -> u64>,
+    revert: Box<dyn FnOnce()>,
+}
+
+/// A dialog's content, applying the model it edits as it changes.
+struct Previewing {
+    content: Column,
+    apply: Box<dyn FnMut()>,
+    version: Box<dyn Fn() -> u64>,
+    /// The model's version as it was last applied; `None` before it was.
+    shown: Option<u64>,
+    redraw: Redraw,
+}
+
+impl Decorator for Previewing {
+    type Inner = Column;
+    fn inner(&self) -> &Column {
+        &self.content
+    }
+    fn inner_mut(&mut self) -> &mut Column {
+        &mut self.content
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        let version = (self.version)();
+        if self.shown != Some(version) {
+            self.shown = Some(version);
+            (self.apply)();
         }
     }
 }
@@ -530,7 +645,7 @@ mod tests {
     use crate::bindings::ValueWidget;
     use crate::event::{Event, Key, NamedKey};
     use crate::mock::MockBackend;
-    use crate::widgets::TextInput;
+    use crate::widgets::{NumberInput, TextInput};
 
     fn press_enter(backend: &MockBackend, root: &mut dyn Widget) {
         let modifiers = Default::default();
@@ -655,6 +770,53 @@ mod tests {
 
         assert_eq!(ok.bounds().w, cancel.bounds().w);
         assert!(ok.bounds().w > 72, "widened to fit longer label");
+    }
+
+    #[test]
+    fn a_preview_applies_the_model_and_cancel_takes_it_back() {
+        use crate::shared::shared;
+
+        let blur = shared(4.0);
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let reverted = Rc::new(std::cell::Cell::new(0));
+        let open = |blur: &Shared<f64>| {
+            let (s, r) = (shown.clone(), reverted.clone());
+            let form = NumberInput::fit(5).bind(blur, |b| b);
+            let frame = DialogFrame::ok_cancel(form).with_preview(
+                blur,
+                move |b| s.borrow_mut().push(*b),
+                move || r.set(r.get() + 1),
+            );
+            crate::dialogs::show_dialog("Shadow", frame);
+        };
+        let backend = MockBackend::new(320, 200);
+        let mut root = Container::new(320, 200);
+
+        // Shown as it opens, and again as the model changes.
+        open(&blur);
+        backend.render(&mut root);
+        assert_eq!(*shown.borrow(), [4.0]);
+        blur.set(6.0);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(*shown.borrow(), [4.0, 6.0]);
+
+        // Cancel takes it back.
+        assert!(backend.click_dialog_button(&mut root, "Cancel"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(reverted.get(), 1);
+
+        // So does Escape…
+        open(&blur);
+        backend.render(&mut root);
+        backend.cancel_dialog(&mut root);
+        assert_eq!(reverted.get(), 2);
+
+        // …but OK keeps it.
+        open(&blur);
+        backend.render(&mut root);
+        assert!(backend.click_dialog_button(&mut root, "OK"));
+        assert!(backend.dialogs().is_empty());
+        assert_eq!(reverted.get(), 2);
     }
 
     #[test]

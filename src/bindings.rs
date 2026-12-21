@@ -243,19 +243,31 @@ pub trait ValueWidget: Widget + Sized + 'static {
 }
 
 /// Show what `read` reads, now and whenever what it read changes while the
-/// user isn't busy with the widget, and `write` what the user changes.
+/// user isn't busy with the widget, and `write` what the user changes; note
+/// a commit once the user is done changing it.
 fn bind_to<W: ValueWidget>(
     mut widget: W,
     mut read: impl FnMut() -> W::Value + 'static,
     mut write: impl FnMut(W::Value) + 'static,
 ) -> Updating<W> {
     widget.set_value(read());
+    // Whether the user changed the value since their last edit ended: once
+    // they are done with the control, the edit is committed.
+    let edited = Rc::new(std::cell::Cell::new(false));
+    let edits = edited.clone();
     widget
-        .on_edit(move |_, value| write(value.clone()))
-        .update_with(move |widget, _| {
+        .on_edit(move |_, value| {
+            edits.set(true);
+            write(value.clone());
+        })
+        .update_with(move |widget, ctx| {
+            let editing = widget.is_editing();
             let target = read();
-            if !widget.is_editing() && widget.value() != target {
+            if !editing && widget.value() != target {
                 widget.set_value(target);
+            }
+            if !editing && edited.replace(false) {
+                ctx.note_commit();
             }
         })
 }

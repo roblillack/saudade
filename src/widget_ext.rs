@@ -180,9 +180,91 @@ pub trait WidgetExt: Widget + Sized + 'static {
             redraw: Redraw::polling(),
         }
     }
+
+    /// Run `on_commit` each time the user is done editing a bound control in
+    /// the widget — a [bound](crate::ValueWidget::bind) field, slider,
+    /// checkbox, list or control of the app's own, anywhere inside it: when
+    /// the focus leaves the field they typed in, they let go of the slider,
+    /// the dropdown's list closes, or at once for a control that is changed
+    /// in one go, like a checkbox.
+    ///
+    /// A binding writes the model as the user goes — a keystroke at a time,
+    /// as the slider moves — so that the rest of the window can follow; a
+    /// commit is where an edit ends, to close an undo step there, say, or
+    /// save:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, Default)]
+    /// struct Shape { x: f64, y: f64 }
+    /// # struct History; impl History { fn seal(&self) {} }
+    /// # let history = std::rc::Rc::new(History);
+    ///
+    /// let shape = shared(Shape::default());
+    /// let form = Form::new()
+    ///     .row("&X:", NumberInput::fit(5).bind(&shape, |s| &mut s.x))
+    ///     .row("&Y:", NumberInput::fit(5).bind(&shape, |s| &mut s.y))
+    ///     // Each field's edit is one undo step, however many keys it took.
+    ///     .on_commit(clone!(history, move |_| history.seal()));
+    /// # let _ = form;
+    /// ```
+    ///
+    /// It runs after the event that ended the edit, before the next one.
+    fn on_commit(self, on_commit: impl FnMut(&mut EventCtx) + 'static) -> Committing<Self> {
+        Committing {
+            widget: self,
+            on_commit: Box::new(on_commit),
+            seen: 0,
+            redraw: Redraw::polling(),
+        }
+    }
 }
 
 impl<W: Widget + 'static> WidgetExt for W {}
+
+/// A widget that hears when the user is done editing a bound control in it:
+/// see [`WidgetExt::on_commit`].
+pub struct Committing<W> {
+    widget: W,
+    on_commit: Box<dyn FnMut(&mut EventCtx)>,
+    /// How many commits the context had seen before the widgets inside
+    /// brought themselves up to date.
+    seen: u64,
+    redraw: Redraw,
+}
+
+impl<W> Committing<W> {
+    /// The widget inside.
+    pub fn widget(&self) -> &W {
+        &self.widget
+    }
+
+    /// The widget inside, to change.
+    pub fn widget_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W: Widget> Decorator for Committing<W> {
+    type Inner = W;
+    fn inner(&self) -> &W {
+        &self.widget
+    }
+    fn inner_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        Some(&self.redraw)
+    }
+    fn on_update(&mut self, ctx: &mut EventCtx) {
+        self.seen = ctx.commits;
+    }
+    fn after_update(&mut self, ctx: &mut EventCtx) {
+        if ctx.commits != self.seen {
+            (self.on_commit)(ctx);
+        }
+    }
+}
 
 /// A widget repainted once a shared value it painted from has changed: see
 /// [`WidgetExt::repaint_on_change`].
@@ -357,6 +439,53 @@ where
 mod tests {
     use crate::mock::MockBackend;
     use crate::*;
+
+    #[test]
+    fn a_commit_is_heard_once_an_edit_ends() {
+        #[derive(Clone, Default)]
+        struct Draft {
+            name: String,
+            tls: bool,
+        }
+        let draft = shared(Draft::default());
+        let commits = shared(Vec::new());
+        let mut root = Form::new()
+            .row("&Name:", TextInput::fit(12).bind(&draft, |d| &mut d.name))
+            .unlabeled(Checkbox::fit("&TLS").bind(&draft, |d| &mut d.tls))
+            .on_commit(clone!(draft, commits, move |_| {
+                let name = draft.with(|d| d.name.clone());
+                commits.update(move |c| c.push(name));
+            }));
+        let mock = MockBackend::new(300, 100);
+        mock.render(&mut root);
+        root.focus_first();
+
+        // Typing writes the model a key at a time, but is one edit…
+        for ch in "Ada".chars() {
+            mock.dispatch(
+                &mut root,
+                &Event::Char {
+                    ch,
+                    modifiers: Modifiers::default(),
+                },
+            );
+        }
+        assert_eq!(draft.with(|d| d.name.clone()), "Ada");
+        assert!(commits.with(Vec::is_empty));
+
+        // …which ends as the focus leaves the field.
+        mock.keystroke(&mut root, Key::Named(NamedKey::Tab), Modifiers::default());
+        assert_eq!(commits.get(), ["Ada"]);
+
+        // A checkbox is done as soon as it is toggled.
+        mock.keystroke(&mut root, Key::Named(NamedKey::Space), Modifiers::default());
+        assert!(draft.with(|d| d.tls));
+        assert_eq!(commits.with(Vec::len), 2);
+
+        // Moving the focus without editing commits nothing.
+        mock.keystroke(&mut root, Key::Named(NamedKey::Tab), Modifiers::default());
+        assert_eq!(commits.with(Vec::len), 2);
+    }
 
     #[test]
     fn update_with_runs_after_an_event_elsewhere_in_the_tree() {
