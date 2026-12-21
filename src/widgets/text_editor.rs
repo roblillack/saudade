@@ -1753,6 +1753,10 @@ impl TextEditor {
 }
 
 impl Widget for TextEditor {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     /// Carry out the Edit menu's commands as their shortcuts would, so the
     /// editor's handlers hear of a change.
     fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {

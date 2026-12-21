@@ -565,6 +565,10 @@ fn is_toggle_key(key: &Key, modifiers: &Modifiers) -> bool {
 }
 
 impl Widget for Dropdown {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         Dropdown::set_enabled(self, enabled);
     }

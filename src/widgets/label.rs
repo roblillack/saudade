@@ -271,6 +271,10 @@ where
 }
 
 impl Widget for Label {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         Label::set_enabled(self, enabled);
     }

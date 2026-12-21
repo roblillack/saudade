@@ -296,6 +296,10 @@ impl ButtonGroup {
 }
 
 impl Widget for ButtonGroup {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         ButtonGroup::set_enabled(self, enabled);
     }

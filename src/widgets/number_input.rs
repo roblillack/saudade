@@ -537,6 +537,10 @@ fn spin_rect(rect: Rect) -> Rect {
 }
 
 impl Widget for NumberInput {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     /// Carry out Cut, Copy, Paste and Select All as their shortcuts would,
     /// so the number follows and the handlers hear of it.
     fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {

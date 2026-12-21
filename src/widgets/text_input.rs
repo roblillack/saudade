@@ -710,6 +710,10 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     /// Carry out Cut, Copy, Paste and Select All as their shortcuts would,
     /// so the field's handlers hear of a change.
     fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {

@@ -326,6 +326,67 @@ impl MockBackend {
         true
     }
 
+    /// Read the control of type `T` that `caption` names — the first after
+    /// a [`Form`](crate::Form) row's caption, or a checkbox or button with
+    /// that label — with `read`, and hand back what it says; `None` if there
+    /// is none. The caption matches with or without its `&`.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # use saudade::mock::MockBackend;
+    /// let open = shared(false);
+    /// let mut root = Form::new()
+    ///     .row("&Name:", TextInput::fit(12).with_text("Ada"))
+    ///     .row("&Port:", NumberInput::fit(5).enabled_when(open.map(|o| *o)))
+    ///     .unlabeled(Checkbox::fit("&Secure"));
+    /// let backend = MockBackend::new(300, 100);
+    /// backend.render(&mut root);
+    /// assert_eq!(backend.find(&mut root, "Name:", |f: &TextInput| f.text()), Some("Ada".into()));
+    /// assert_eq!(backend.find(&mut root, "&Port:", NumberInput::is_enabled), Some(false));
+    /// assert_eq!(backend.find(&mut root, "Secure", Checkbox::is_checked), Some(false));
+    /// ```
+    pub fn find<T: 'static, R>(
+        &self,
+        root: &mut dyn Widget,
+        caption: &str,
+        read: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        let wanted = crate::widgets::mnemonic::parse_label(caption).display;
+        let mut read = Some(read);
+        let mut result = None;
+        let mut after_caption = false;
+        fn search<T: 'static, R>(
+            widget: &mut dyn Widget,
+            wanted: &str,
+            after_caption: &mut bool,
+            read: &mut Option<impl FnOnce(&T) -> R>,
+            result: &mut Option<R>,
+        ) {
+            if result.is_some() || !widget.is_visible() {
+                return;
+            }
+            let labelled = widget
+                .button_label()
+                .is_some_and(|l| crate::widgets::mnemonic::parse_label(l).display == wanted);
+            if let Some(any) = widget.as_any() {
+                if let Some(t) = any.downcast_ref::<T>()
+                    && (*after_caption || labelled)
+                    && let Some(read) = read.take()
+                {
+                    *result = Some(read(t));
+                    return;
+                }
+                if let Some(label) = any.downcast_ref::<crate::widgets::FocusLabel>() {
+                    *after_caption = label.text() == wanted;
+                    return;
+                }
+            }
+            widget.for_each_child(&mut |child| search(child, wanted, after_caption, read, result));
+        }
+        search(root, &wanted, &mut after_caption, &mut read, &mut result);
+        result
+    }
+
     /// Type `text` into whatever has the focus, a [keystroke](Self::keystroke)
     /// at a time: `'\n'` presses Enter and `'\t'` Tab.
     pub fn type_text(&self, root: &mut dyn Widget, text: &str) {

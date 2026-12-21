@@ -387,6 +387,10 @@ where
 }
 
 impl Widget for Button {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         Button::set_enabled(self, enabled);
     }
