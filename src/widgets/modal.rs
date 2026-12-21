@@ -473,6 +473,19 @@ impl Widget for Modal {
             .is_some_and(|c| c.takes_key(key, modifiers))
     }
 
+    /// The dialog's default button is its own, not the window's it is over.
+    fn has_default_button(&mut self) -> bool {
+        false
+    }
+
+    /// The dialog shows its own default button, whatever the window it is
+    /// over does.
+    fn show_default(&mut self, _shown: crate::widget::DefaultShown) {
+        if let Some(content) = self.content.as_mut() {
+            crate::widget::show_default_button(content.as_mut());
+        }
+    }
+
     fn popup_request(&self) -> Option<PopupRequest> {
         if !self.open {
             return None;

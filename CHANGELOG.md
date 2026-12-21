@@ -358,6 +358,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- Enter presses the focused button rather than the default one: tab to
+  Cancel and Enter cancels. While a button has the focus in a window or
+  dialog with a default button, it shows as the default in that one's place,
+  and the default button shows as such again once the focus leaves the
+  buttons. Each dialog settles its own default.
 - A `Dialog` measures its message as it is shown, and asks for its window at
   once, rather than at the next paint; until then it took no keys. (#151)
 - A `Modal` bigger than the window it opens over is put at that window's
