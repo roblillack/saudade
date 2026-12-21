@@ -13,6 +13,7 @@
 //!   one chosen handed to a single handler as a value of the app's own.
 //! * **A prompt** — [`EventCtx::show_prompt`], a line of text checked before
 //!   it is taken.
+//! * **A color** — [`EventCtx::show_color`], the Color dialog.
 //! * **A custom dialog** — a [`DialogFrame`] around a slider bound to the
 //!   value it sets: it previews the value live in the launcher, keeps it on
 //!   OK, and takes it back on Cancel, Escape or the window's close button.
@@ -115,6 +116,7 @@ fn build_app() -> (Shared<i32>, Shared<String>, Column) {
         )
         .add(Button::fit("C&hoice…").on_click(clone!(status, move |_, cx| choose(cx, &status))))
         .add(Button::fit("P&rompt…").on_click(clone!(status, move |_, cx| rename(cx, &status))))
+        .add(Button::fit("C&olor…").on_click(clone!(status, move |_, cx| pick_color(cx, &status))))
         .add(
             Button::fit("C&ustom dialog…").on_click(clone!(value, status, move |_, cx| {
                 open_custom(cx, &value, &status)
@@ -176,6 +178,18 @@ fn rename(cx: &mut EventCtx, status: &Shared<String>) {
         .with_ok_label("&Rename")
         .on_accept(clone!(status, move |_, name| {
             status.set(format!("Renamed to “{name}”."))
+        }));
+}
+
+fn pick_color(cx: &mut EventCtx, status: &Shared<String>) {
+    cx.show_color("Color", Color::rgb(0x00, 0x80, 0x80))
+        .on_accept(clone!(status, move |_, color| {
+            status.set(format!(
+                "Picked #{:02x}{:02x}{:02x}.",
+                color.red(),
+                color.green(),
+                color.blue()
+            ))
         }));
 }
 

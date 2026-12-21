@@ -919,6 +919,14 @@ pub fn show_dialog<T: 'static>(
     }
 }
 
+/// Ask for a color, starting out at `initial`, in the [`ColorDialog`]. See
+/// [`EventCtx::show_color`].
+///
+/// [`ColorDialog`]: crate::ColorDialog
+pub fn show_color(title: impl Into<String>, initial: crate::Color) -> ModalHandle<crate::Color> {
+    show_dialog(title, crate::ColorDialog::new(initial))
+}
+
 /// Open a single-line text prompt titled `title` with a mnemonic-capable
 /// `label` (e.g. `"&Name:"`) and pre-selected `initial` text;
 /// [`on_accept`](PromptHandle::on_accept) hears the text entered. Chain

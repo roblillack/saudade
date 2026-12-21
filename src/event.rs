@@ -1220,6 +1220,32 @@ impl EventCtx {
         dialogs::show_prompt_parsed(title, label, initial, parse)
     }
 
+    /// Ask for a color, in the [`ColorDialog`](crate::ColorDialog) — the
+    /// basic colors, a sample, and red, green and blue as sliders, numbers
+    /// and a hex code — starting out at `initial`:
+    /// [`on_accept`](ModalHandle::on_accept) hears the color picked, its
+    /// alpha as `initial` had it. For colors of the app's own besides the
+    /// basic ones, hand a [`ColorDialog`](crate::ColorDialog) to
+    /// [`show_dialog`](Self::show_dialog); for a control that shows a color
+    /// and opens the dialog, see [`ColorButton`](crate::ColorButton).
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let fill = shared(Color::WHITE);
+    /// let pick = Button::fit("&Fill…").on_click(clone!(fill, move |_, cx| {
+    ///     cx.show_color("Fill Color", fill.get())
+    ///         .on_accept(clone!(fill, move |_, color| fill.set(color)));
+    /// }));
+    /// # let _ = pick;
+    /// ```
+    pub fn show_color(
+        &mut self,
+        title: impl Into<String>,
+        initial: crate::Color,
+    ) -> ModalHandle<crate::Color> {
+        dialogs::show_color(title, initial)
+    }
+
     /// Ask for a file to open, in a file dialog with `dialog`'s filters and
     /// starting directory: [`on_accept`](ModalHandle::on_accept) hears the
     /// path the user picks. Cancel and Escape close it without.

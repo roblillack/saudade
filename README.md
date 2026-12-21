@@ -2522,6 +2522,27 @@ The picker lives in its own decorated window, so its title
 opens as a nested popup inside it. `examples/notepad.rs` wires it to File → Open
 and File → Save As.
 
+### The Color dialog
+
+`show_color(title, initial)` asks for a color in the Color dialog, after the
+Windows 3.1 one: the basic colors, a sample of the color picked, and its red,
+green and blue as sliders, numbers and a hex code, each reached with its
+mnemonic. The handle's `on_accept` hears the color picked, its alpha as it
+came in.
+
+```rust
+cx.show_color("Fill Color", fill.get())
+    .on_accept(clone!(fill, move |_, color| fill.set(color)));
+
+// With colors of the app's own under the basic ones:
+let picker = ColorDialog::new(fill.get()).with_custom_colors(theme_colors);
+cx.show_dialog("Fill Color", picker).on_accept(|_, color| { /* … */ });
+```
+
+A `ColorButton` shows a color on its face and opens the dialog when pressed;
+it binds to a model like any control:
+`ColorButton::new("Fill Color").bind(&style, |s| &mut s.fill)`.
+
 ### Disabled controls
 
 Every interactive widget — `Button`, `ButtonGroup`, `Checkbox`, `TextInput`,
