@@ -83,6 +83,11 @@ impl Slider {
         self
     }
 
+    /// Whether the slider has the keyboard focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }

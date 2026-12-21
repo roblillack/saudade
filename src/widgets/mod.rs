@@ -36,6 +36,15 @@ mod timer;
 use crate::event::{Event, Key, NamedKey};
 
 /// What focus cycling should do for a Tab-shaped event. Shared by
+/// Whether a container offers `event` to its children that aren't focused but
+/// take accelerators — mnemonics, a default button's Enter — before the
+/// focused one. Never Tab: no accelerator is Tab, and a container in a branch
+/// that hasn't the focus would take it for its own and move the focus about
+/// inside that branch, focusing a widget there beside the one that has it.
+pub(crate) fn offers_accelerators(event: &Event) -> bool {
+    tab_action(event).is_none()
+}
+
 /// `Container` and `Column`, both of which intercept Tab/Shift+Tab the same
 /// way before forwarding events to focused children.
 pub(crate) enum TabAction {

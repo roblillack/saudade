@@ -444,6 +444,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Fixed
 
+- Tab and Shift+Tab in a dialog with a form of several rows focus one
+  control: no longer one more row's controls beside it at each press.
+
 - Tab reaches every control behind a `Shared<W>`: `Shared` now passes on
   `focus_next`, `focus_last` and `focus_count`, so the second control of a
   `Form` row (`row_with`, a `Row` of fields) and every button of a

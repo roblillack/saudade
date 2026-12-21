@@ -274,3 +274,72 @@ fn a_widget_in_a_form_repaints_when_its_model_changes() {
     press(&backend, &mut root, NamedKey::End);
     assert_eq!(v.get(), 100);
 }
+
+/// Shift+Tab back from Cancel to OK leaves one control focused: none of the
+/// form's fields shows the focus with it.
+#[test]
+fn shift_tab_between_the_buttons_focuses_one_widget() {
+    let red_s = Slider::fit(0, 255).shared();
+    let red_n = NumberInput::fit(3).shared();
+    let blue_s = Slider::fit(0, 255).shared();
+    let blue_n = NumberInput::fit(3).shared();
+    let hex = TextInput::fit(7).shared();
+    let mut root = Column::new();
+    let backend = MockBackend::new(500, 400);
+    backend.render(&mut root);
+    dialogs::show_dialog(
+        "Color",
+        DialogFrame::ok_cancel(
+            Form::new()
+                .row_with("&Red:", red_s.clone(), red_n.clone())
+                .row_with("Bl&ue:", blue_s.clone(), blue_n.clone())
+                .row_natural("&Hex:", hex.clone()),
+        ),
+    );
+    backend.render(&mut root);
+    let focused = || {
+        [
+            ("red slider", red_s.with(Slider::is_focused)),
+            ("red number", red_n.with(NumberInput::is_focused)),
+            ("blue slider", blue_s.with(Slider::is_focused)),
+            ("blue number", blue_n.with(NumberInput::is_focused)),
+            ("hex", hex.with(TextInput::is_focused)),
+        ]
+        .into_iter()
+        .filter(|(_, f)| *f)
+        .map(|(n, _)| n)
+        .collect::<Vec<_>>()
+    };
+    alt(&backend, &mut root, 'h');
+    backend.render(&mut root);
+    assert_eq!(focused(), ["hex"]);
+    press(&backend, &mut root, NamedKey::Tab);
+    backend.render(&mut root);
+    assert_eq!(focused(), Vec::<&str>::new(), "Tab: OK");
+    press(&backend, &mut root, NamedKey::Tab);
+    backend.render(&mut root);
+    assert_eq!(focused(), Vec::<&str>::new(), "Tab: Cancel");
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    backend.dispatch(&mut root, &key_down(Key::Named(NamedKey::Tab), shift));
+    backend.dispatch(
+        &mut root,
+        &Event::KeyUp {
+            key: Key::Named(NamedKey::Tab),
+            modifiers: shift,
+        },
+    );
+    backend.render(&mut root);
+    assert_eq!(focused(), Vec::<&str>::new(), "Shift+Tab: back to OK");
+    backend.dispatch(&mut root, &key_down(Key::Named(NamedKey::Tab), shift));
+    backend.render(&mut root);
+    assert_eq!(focused(), ["hex"], "Shift+Tab again: the last field alone");
+    // And forward through the whole dialog, one widget at a time.
+    for _ in 0..8 {
+        press(&backend, &mut root, NamedKey::Tab);
+        backend.render(&mut root);
+        assert!(focused().len() <= 1, "{:?}", focused());
+    }
+}

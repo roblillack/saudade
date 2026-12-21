@@ -332,8 +332,9 @@ impl Widget for Container {
             // A child that took the focus somewhere inside it: a mnemonic in a
             // row or column of its own.
             let mut focus_entered_at: Option<usize> = None;
+            let offer = super::offers_accelerators(event);
             for (idx, child) in self.children.iter_mut().enumerate() {
-                if child.accepts_accelerators() && Some(idx) != self.focused {
+                if offer && child.accepts_accelerators() && Some(idx) != self.focused {
                     child.event(event, ctx);
                     if ctx.focus_next_requested {
                         ctx.focus_next_requested = false;

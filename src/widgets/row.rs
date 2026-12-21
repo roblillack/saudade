@@ -325,8 +325,9 @@ impl Widget for Row {
             // and act on it after the children borrow is released.
             let mut focus_next_from: Option<usize> = None;
             let mut focus_entered_at: Option<usize> = None;
+            let offer = super::offers_accelerators(event);
             for (idx, child) in self.children.iter_mut().enumerate() {
-                if child.widget.accepts_accelerators() && Some(idx) != self.focused {
+                if offer && child.widget.accepts_accelerators() && Some(idx) != self.focused {
                     child.widget.event(event, ctx);
                     if ctx.focus_next_requested {
                         ctx.focus_next_requested = false;
