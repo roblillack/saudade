@@ -17,6 +17,7 @@ use crate::widgets::{MenuItem, WithContextMenu};
 /// [`visible_when`](Self::visible_when), [`enabled_on`](Self::enabled_on),
 /// [`visible_on`](Self::visible_on), [`watch`](Self::watch),
 /// [`on_commit`](Self::on_commit), [`repaint_on_change`](Self::repaint_on_change),
+/// [`repaint_on`](Self::repaint_on),
 /// and the [bindings](crate::ValueWidget::bind) — wrap it in an [`Updating`],
 /// and called on an `Updating`, they add to it rather than wrap it again: a
 /// field bound, enabled from a model and heard committing is one
@@ -161,6 +162,27 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// there.
     fn repaint_on_change(self) -> Updating<Self> {
         Updating::new(self).repaint_on_change()
+    }
+
+    /// Repaint the widget whenever `revision` is touched — for a widget of
+    /// the app's own that paints a model which counts its changes with a
+    /// [`Revision`](crate::Revision), however much of it a paint happens to
+    /// read. Called again, it follows another revision too:
+    /// `.repaint_on(&deck.changed).repaint_on(&deck.selected)`.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// struct Stage { changed: Revision }
+    /// impl Widget for Stage {
+    ///     fn bounds(&self) -> Rect { Rect::new(0, 0, 320, 240) }
+    ///     fn paint(&mut self, _: &mut Painter, _: &Theme) { /* the slide */ }
+    /// }
+    /// let changed = Revision::new();
+    /// let stage = Stage { changed: changed.clone() }.repaint_on(&changed);
+    /// # let _ = stage;
+    /// ```
+    fn repaint_on(self, revision: &crate::Revision) -> Updating<Self> {
+        Updating::new(self).repaint_on(revision)
     }
 
     /// Run `on_change` whenever `model` is updated after construction — for
@@ -334,6 +356,8 @@ pub struct Updating<W> {
     /// What the widget read the last time it painted; `None` before it has,
     /// and once a repaint has been asked for.
     paint_reads: Option<Reads>,
+    /// The revisions to repaint on, and how often each had been touched.
+    revisions: Vec<(crate::Revision, u64)>,
     redraw: Redraw,
 }
 
@@ -350,6 +374,7 @@ impl<W: Widget + 'static> Updating<W> {
             seen: 0,
             repaints: false,
             paint_reads: None,
+            revisions: Vec::new(),
             redraw: Redraw::polling(),
         }
     }
@@ -442,6 +467,12 @@ impl<W: Widget + 'static> Updating<W> {
         self.repaints = true;
         self
     }
+
+    /// See [`WidgetExt::repaint_on`].
+    pub fn repaint_on(mut self, revision: &crate::Revision) -> Self {
+        self.revisions.push((revision.clone(), revision.count()));
+        self
+    }
 }
 
 impl<W: Widget + 'static> Decorator for Updating<W> {
@@ -485,6 +516,15 @@ impl<W: Widget + 'static> Decorator for Updating<W> {
         }
         if self.paint_reads.as_ref().is_some_and(Reads::any_changed) {
             self.paint_reads = None;
+            self.redraw.request();
+        }
+        let mut touched = false;
+        for (revision, seen) in &mut self.revisions {
+            let count = revision.count();
+            touched |= count != *seen;
+            *seen = count;
+        }
+        if touched {
             self.redraw.request();
         }
     }

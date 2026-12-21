@@ -12,6 +12,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Tracked<T>`, state of the app's own that follows its `Revision` by
+  itself: a `RefCell` whose `borrow` tracks the revision and whose
+  `borrow_mut` touches it once the value was changed through it, so no read
+  can forget to track and no change to touch. `with_revision` shares one
+  revision between a controller's fields; `TrackedMut::untouched` and
+  `touch` let a poll say whether it found anything. `WidgetExt::repaint_on(&revision)`
+  repaints a widget whenever a revision is touched. (#184)
 - `ValueWidget::bind_on(&state, get, set)`, `WidgetExt::enabled_on(&state,
   predicate)` and `visible_on(&state, predicate)`: `bind_fn`, `enabled_when`
   and `visible_when` with the closures handed a clone of `state` — an `Rc`
