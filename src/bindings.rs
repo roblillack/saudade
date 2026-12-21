@@ -245,6 +245,53 @@ pub trait ValueWidget: Widget + Sized + 'static {
         bind_to(self, get, set)
     }
 
+    /// Bind the control to a value of `state` — an `Rc` of the app's own
+    /// model, a tuple of the model and an id — that `get` reads off it and
+    /// `set` writes the user's changes into: [`bind_fn`](Self::bind_fn)
+    /// with both closures handed `state`, so one clone of it serves both
+    /// directions, without a [`clone!`](crate::clone) for each.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// use std::cell::RefCell;
+    /// use std::rc::Rc;
+    ///
+    /// #[derive(Default)]
+    /// struct Slide {
+    ///     titles: RefCell<Vec<String>>,
+    ///     changed: Revision,
+    /// }
+    ///
+    /// impl Slide {
+    ///     fn title(&self, i: usize) -> String {
+    ///         self.changed.track();
+    ///         self.titles.borrow()[i].clone()
+    ///     }
+    ///     fn set_title(&self, i: usize, title: String) {
+    ///         self.titles.borrow_mut()[i] = title;
+    ///         self.changed.touch();
+    ///     }
+    /// }
+    ///
+    /// let slide = Rc::new(Slide::default());
+    /// slide.titles.borrow_mut().push("Hello".into());
+    /// let title = TextInput::fit(24).bind_on(
+    ///     &(slide.clone(), 0),
+    ///     |(slide, i)| slide.title(*i),
+    ///     |(slide, i), title| slide.set_title(*i, title),
+    /// );
+    /// # let _ = title;
+    /// ```
+    fn bind_on<S: Clone + 'static>(
+        self,
+        state: &S,
+        mut get: impl FnMut(&S) -> Self::Value + 'static,
+        mut set: impl FnMut(&S, Self::Value) + 'static,
+    ) -> Updating<Self> {
+        let (read, write) = (state.clone(), state.clone());
+        self.bind_fn(move || get(&read), move |value| set(&write, value))
+    }
+
     /// The control, editing a number of type `N` — an `f32`, a `u8`, a
     /// `u16` port — rather than its own: a [`NumberInput`] edits an `f64`,
     /// a [`Slider`] an `i32`. The value is converted to the control's type
@@ -969,6 +1016,63 @@ mod tests {
         model.set_name("Grace".into());
         backend.dispatch(&mut root, &Event::Tick);
         assert_eq!(name.with(|n| n.widget().text()), "Grace");
+    }
+
+    #[test]
+    fn a_control_binds_to_and_is_enabled_by_state_it_is_handed() {
+        use crate::shared::Revision;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        #[derive(Default)]
+        struct Deck {
+            titles: RefCell<Vec<String>>,
+            locked: RefCell<bool>,
+            changed: Revision,
+        }
+        impl Deck {
+            fn title(&self, i: usize) -> String {
+                self.changed.track();
+                self.titles.borrow()[i].clone()
+            }
+            fn set_title(&self, i: usize, title: String) {
+                self.titles.borrow_mut()[i] = title;
+                self.changed.touch();
+            }
+            fn locked(&self) -> bool {
+                self.changed.track();
+                *self.locked.borrow()
+            }
+            fn lock(&self) {
+                *self.locked.borrow_mut() = true;
+                self.changed.touch();
+            }
+        }
+
+        let deck = Rc::new(Deck::default());
+        *deck.titles.borrow_mut() = vec!["One".into(), "Two".into()];
+        let second = TextInput::fit(12)
+            .bind_on(
+                &(deck.clone(), 1),
+                |(deck, i)| deck.title(*i),
+                |(deck, i), title| deck.set_title(*i, title),
+            )
+            .enabled_on(&deck, |deck| !deck.locked())
+            .visible_on(&deck, |deck| deck.titles.borrow().len() > 1)
+            .shared();
+        let mut root = Column::new().add(TextInput::fit(12)).add(second.clone());
+        let backend = MockBackend::new(300, 200);
+        backend.render(&mut root);
+        assert_eq!(second.with(|s| s.text()), "Two");
+        assert!(second.is_visible());
+
+        root.focus_child(1);
+        type_char(&backend, &mut root, '!');
+        assert_eq!(deck.titles.borrow()[1], "Two!");
+
+        deck.lock();
+        backend.dispatch(&mut root, &Event::Tick);
+        assert!(!second.with(|s| s.is_enabled()));
     }
 
     #[test]

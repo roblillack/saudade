@@ -12,6 +12,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `ValueWidget::bind_on(&state, get, set)`, `WidgetExt::enabled_on(&state,
+  predicate)` and `visible_on(&state, predicate)`: `bind_fn`, `enabled_when`
+  and `visible_when` with the closures handed a clone of `state` — an `Rc`
+  of the app's model, a tuple of the model and an id — so one clone serves
+  both directions of a binding, without a `clone!` for each closure. The
+  circle drawer's buttons are enabled from the history with `enabled_when`.
+  (#183)
 - `Shared::map(f)`, a closure that reads `f` of the value each time it
   runs and holds a handle of its own: `.enabled_when(selected.map(Option::is_some))`,
   `Label::from(clock.map(|c| format!("{} s", c.duration)))`, a menu item's

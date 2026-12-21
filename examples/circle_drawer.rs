@@ -76,14 +76,14 @@ fn build_app() -> (SharedDoc, SharedAdjust, Column) {
     // is closed). The dialog's slider writes it; the canvas reads it.
     let adjust: Shared<Option<Adjust>> = shared(None);
 
-    // The buttons pull their enabled flags from the history whenever it changes.
+    // The buttons are enabled while the history says so.
     let undo = Button::fit("Undo")
         .on_click(clone!(doc, move |_, _| doc.update(Doc::undo)))
-        .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_undo))));
+        .enabled_when(doc.map(Doc::can_undo));
 
     let redo = Button::fit("Redo")
         .on_click(clone!(doc, move |_, _| doc.update(Doc::redo)))
-        .update_with(clone!(doc, move |b, _| b.set_enabled(doc.with(Doc::can_redo))));
+        .enabled_when(doc.map(Doc::can_redo));
 
     let toolbar = Row::new().with_spacing(8).add(undo).add(redo);
     // The undo and redo buttons and the dialog change the circles the canvas
