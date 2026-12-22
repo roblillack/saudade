@@ -1057,6 +1057,10 @@ impl List {
 }
 
 impl Widget for List {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         List::set_enabled(self, enabled);
     }

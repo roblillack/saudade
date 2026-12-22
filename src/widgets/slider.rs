@@ -231,6 +231,10 @@ impl Slider {
 }
 
 impl Widget for Slider {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         Slider::set_enabled(self, enabled);
     }

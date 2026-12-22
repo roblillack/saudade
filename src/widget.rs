@@ -485,6 +485,14 @@ pub trait Widget {
         None
     }
 
+    /// The widget as an `Any`, for a test to read it by its caption:
+    /// [`MockBackend::find`](crate::mock::MockBackend::find). The built-in
+    /// controls give themselves; a container or a decorator need not, as the
+    /// search goes on into its children. Default: `None`.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
     /// `true` if this widget needs periodic [`Event::Tick`](crate::event::Event::Tick)
     /// events to drive an animation. The runtime polls this after every
     /// dispatch and, while any widget in the tree wants ticks, fires

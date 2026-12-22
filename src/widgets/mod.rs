@@ -98,7 +98,7 @@ pub use dropdown::Dropdown;
 pub use file_dialog::{FileDialog, FileFilter};
 pub use flex::Align;
 pub use focus_label::FocusLabel;
-pub use form::Form;
+pub use form::{Form, Part};
 pub use image::Image;
 pub use label::Label;
 pub use list::{List, ListIcon, ListItem};

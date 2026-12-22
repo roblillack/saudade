@@ -249,6 +249,43 @@ impl Form {
         self.push_row(label, pair);
     }
 
+    /// Add a labeled row whose right column holds several `parts` side by
+    /// side — X and Y fields, a slider and the number beside it, a group of
+    /// toggles and a field — each [filling](Part::fill) what the others
+    /// leave, [as wide as it is](Part::natural), or a [fixed](Part::fixed)
+    /// width:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let form = Form::new()
+    ///     .row_parts("&Position:", [
+    ///         Part::natural(Label::fit("X")),
+    ///         Part::fill(NumberInput::fit(5)),
+    ///         Part::natural(Label::fit("Y")),
+    ///         Part::fill(NumberInput::fit(5)),
+    ///     ])
+    ///     .row_parts("&Opacity:", [Part::fill(Slider::fit(0, 100)), Part::fixed(NumberInput::fit(3), 48)]);
+    /// # let _ = form;
+    /// ```
+    pub fn row_parts(
+        mut self,
+        label: impl AsRef<str>,
+        parts: impl IntoIterator<Item = Part>,
+    ) -> Self {
+        let mut row = Row::new()
+            .with_spacing(TRAILING_GAP)
+            .with_align(Align::Center);
+        for part in parts {
+            row = match part.size {
+                PartSize::Fill => row.add_fill(part.widget),
+                PartSize::Natural => row.add(part.widget),
+                PartSize::Fixed(width) => row.add_fixed(part.widget, width),
+            };
+        }
+        self.push_row(label, row);
+        self
+    }
+
     /// Add a control indented into the right column (e.g. a [`Checkbox`](crate::Checkbox)
     /// or a row of checkboxes).
     pub fn unlabeled(mut self, control: impl Widget + 'static) -> Self {
@@ -410,6 +447,46 @@ impl Form {
             });
         }
         self
+    }
+}
+
+/// A widget in a [`Form`] row of [several](Form::row_parts), and how wide
+/// it is.
+pub struct Part {
+    widget: Box<dyn Widget>,
+    size: PartSize,
+}
+
+enum PartSize {
+    Fill,
+    Natural,
+    Fixed(i32),
+}
+
+impl Part {
+    /// `widget`, filling what the row's other parts leave, shared alike
+    /// with the others that fill.
+    pub fn fill(widget: impl Widget + 'static) -> Self {
+        Self {
+            widget: Box::new(widget),
+            size: PartSize::Fill,
+        }
+    }
+
+    /// `widget`, as wide as it is.
+    pub fn natural(widget: impl Widget + 'static) -> Self {
+        Self {
+            widget: Box::new(widget),
+            size: PartSize::Natural,
+        }
+    }
+
+    /// `widget`, `width` logical pixels wide.
+    pub fn fixed(widget: impl Widget + 'static, width: i32) -> Self {
+        Self {
+            widget: Box::new(widget),
+            size: PartSize::Fixed(width),
+        }
     }
 }
 
@@ -867,6 +944,34 @@ mod tests {
                 weight: 12.5,
                 favorite: true,
             })
+        );
+    }
+
+    #[test]
+    fn a_row_of_parts_fills_around_a_fixed_width() {
+        let slider = crate::Slider::fit(0, 100).shared();
+        let number = NumberInput::fit(3).shared();
+        let mut form = Form::new().with_field_width(200).row_parts(
+            "&Opacity:",
+            [Part::fill(slider.clone()), Part::fixed(number.clone(), 48)],
+        );
+        let backend = MockBackend::new(400, 100);
+        backend.render(&mut form);
+        Widget::layout(&mut form, Rect::new(0, 0, 400, 100));
+        assert_eq!(number.bounds().w, 48);
+        assert_eq!(slider.bounds().right() + TRAILING_GAP, number.bounds().x);
+        // A test reads a control by its row's caption, wrapped or not.
+        assert_eq!(
+            backend.find(&mut form, "Opacity:", |n: &NumberInput| n.value()),
+            Some(0.0)
+        );
+        assert_eq!(
+            backend.find(&mut form, "Opacity:", |_: &crate::Slider| ()),
+            Some(())
+        );
+        assert_eq!(
+            backend.find(&mut form, "Nothing:", |_: &NumberInput| ()),
+            None
         );
     }
 }

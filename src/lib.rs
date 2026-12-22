@@ -134,6 +134,6 @@ pub use widgets::{
     ColorValue, Column, Container, ContextMenu, Dialog, DialogFrame, DialogFrameBuilder,
     DialogIcon, Drawing, Dropdown, FileDialog, FileFilter, FocusLabel, Form, GroupButton, Image,
     Label, List, ListIcon, ListItem, Menu, MenuBar, MenuItem, MenuRole, Modal, NumberFormat,
-    NumberInput, Orientation, ProgressBar, Rebuild, Row, SCROLLBAR_THICKNESS, ScrollBar,
+    NumberInput, Orientation, Part, ProgressBar, Rebuild, Row, SCROLLBAR_THICKNESS, ScrollBar,
     ScrollView, Slider, SpinButton, TextEditor, TextInput, Timer, WithContextMenu,
 };

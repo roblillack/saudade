@@ -404,6 +404,10 @@ impl ValueWidget for ColorSwatches {
 }
 
 impl Widget for ColorSwatches {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -699,6 +703,10 @@ impl<V: ColorValue> ValueWidget for ColorButton<V> {
 }
 
 impl<V: ColorValue> Widget for ColorButton<V> {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }

@@ -87,6 +87,11 @@ impl FocusLabel {
     }
 
     /// The mnemonic letter this label listens for, if any (ASCII-lowercased).
+    /// The caption as it shows, without its `&`.
+    pub fn text(&self) -> &str {
+        &self.parsed.display
+    }
+
     pub fn mnemonic(&self) -> Option<char> {
         self.parsed.mnemonic_char
     }
@@ -127,6 +132,10 @@ impl FocusLabel {
 }
 
 impl Widget for FocusLabel {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         FocusLabel::set_enabled(self, enabled);
     }
