@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- The hooks of `Decorator` take the decorator as `this` rather than `self`, so
+  that calling a hook of the widget inside — which is often a decorator, too,
+  as every bound control is — isn't ambiguous; and `Decorator` is among the
+  names at the root of the crate. (#201)
 - `Dropdown::with_choices_from` lists choices of the app's own values from a
   model, with the value bound chosen wherever it is in the list. A `Dropdown`
   given an index before the item for it — as a bound one `with_items_from` a

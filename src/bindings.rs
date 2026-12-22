@@ -580,7 +580,7 @@ impl<W, N> std::ops::DerefMut for Typed<W, N> {
     }
 }
 
-impl<W: Widget, N> crate::decorator::Decorator for Typed<W, N> {
+impl<W: Widget, N> crate::Decorator for Typed<W, N> {
     type Inner = W;
     fn inner(&self) -> &W {
         &self.widget
@@ -733,7 +733,7 @@ impl<W, T> std::ops::DerefMut for Choice<W, T> {
     }
 }
 
-impl<W: Widget, T> crate::decorator::Decorator for Choice<W, T> {
+impl<W: Widget, T> crate::Decorator for Choice<W, T> {
     type Inner = W;
     fn inner(&self) -> &W {
         &self.widget
@@ -741,13 +741,13 @@ impl<W: Widget, T> crate::decorator::Decorator for Choice<W, T> {
     fn inner_mut(&mut self) -> &mut W {
         &mut self.widget
     }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        self.source.as_ref().map(|s| &s.redraw)
+    fn redraw_handle(this: &Self) -> Option<&Redraw> {
+        this.source.as_ref().map(|s| &s.redraw)
     }
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
-        if let Some(mut source) = self.source.take() {
-            (source.refresh)(self);
-            self.source = Some(source);
+    fn on_update(this: &mut Self, _ctx: &mut EventCtx) {
+        if let Some(mut source) = this.source.take() {
+            (source.refresh)(this);
+            this.source = Some(source);
         }
     }
 }

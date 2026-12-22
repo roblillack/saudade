@@ -103,6 +103,7 @@ pub use app::{App, Stacking, WindowConfig};
 pub use background::{BackgroundPattern, PATTERN_COLORS};
 pub use chrome::{WindowChrome, WindowFrame};
 pub use damage::Damage;
+pub use decorator::Decorator;
 pub use dialogs::{
     ChoiceHandle, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle,
 };

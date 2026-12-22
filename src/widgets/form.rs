@@ -499,17 +499,17 @@ impl Decorator for Form {
 
     /// A handle of its own only for its groups' sake: the column inside has
     /// one, which the runtime finds through `for_each_child`.
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        self.redraw.as_ref()
+    fn redraw_handle(this: &Self) -> Option<&Redraw> {
+        this.redraw.as_ref()
     }
 
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
-        for group in &mut self.groups {
+    fn on_update(this: &mut Self, _ctx: &mut EventCtx) {
+        for group in &mut this.groups {
             let enabled = (group.predicate)();
             if enabled != group.enabled {
                 group.enabled = enabled;
                 for i in group.rows.clone() {
-                    if let Some(row) = self.inner.child_mut(i) {
+                    if let Some(row) = this.inner.child_mut(i) {
                         row.set_enabled(enabled);
                     }
                 }
@@ -517,35 +517,35 @@ impl Decorator for Form {
         }
     }
 
-    fn fit(&mut self, painter: &Painter, theme: &Theme) {
-        let max_w = self
+    fn fit(this: &mut Self, painter: &Painter, theme: &Theme) {
+        let max_w = this
             .label_width
-            .unwrap_or_else(|| self.labels.iter().map(|l| l.bounds().w).max().unwrap_or(0));
-        let max_control_w = self
+            .unwrap_or_else(|| this.labels.iter().map(|l| l.bounds().w).max().unwrap_or(0));
+        let max_control_w = this
             .rows
             .iter()
             .filter(|entry| !entry.is_note)
             .map(|entry| {
                 let left_w = entry.label.as_ref().map_or(0, |l| l.bounds().w);
-                (entry.row.bounds().w - left_w - self.column_gap).max(0)
+                (entry.row.bounds().w - left_w - this.column_gap).max(0)
             })
             .max()
             .unwrap_or(0);
-        let wrap_w = self
+        let wrap_w = this
             .field_width
             .unwrap_or_else(|| max_control_w.max(DEFAULT_NOTE_WIDTH));
 
-        for label in &self.labels {
+        for label in &this.labels {
             label.update(move |l| {
                 let b = l.bounds();
                 l.rect = Rect::new(b.x, b.y, max_w, b.h);
             });
         }
-        for spacer in &self.spacers {
+        for spacer in &this.spacers {
             spacer.update(move |s| s.0 = Rect::sized(max_w, 0));
         }
         let muted = theme.disabled_text;
-        for note in &self.notes {
+        for note in &this.notes {
             let rect = note.with(|l| {
                 let b = l.bounds();
                 let w = b.w.min(wrap_w).max(1);
@@ -557,10 +557,10 @@ impl Decorator for Form {
                 l.set_rect(rect);
             });
         }
-        for entry in &mut self.rows {
+        for entry in &mut this.rows {
             entry.row.for_each_child(&mut |r| r.fit(painter, theme));
         }
-        self.inner.fit(painter, theme);
+        this.inner.fit(painter, theme);
     }
 }
 
@@ -677,7 +677,7 @@ mod tests {
 
         let note = form.notes[0].clone();
         crate::widget::fit_with_system_fonts(&mut form);
-        let natural = Widget::bounds(&form);
+        let natural = form.bounds();
         assert!(
             natural.w < 460,
             "long note must wrap rather than blowing out dialog width (got {} px)",
@@ -984,7 +984,7 @@ mod tests {
         );
         let backend = MockBackend::new(400, 100);
         backend.render(&mut form);
-        Widget::layout(&mut form, Rect::new(0, 0, 400, 100));
+        form.layout(Rect::new(0, 0, 400, 100));
         assert_eq!(number.bounds().w, 48);
         assert_eq!(slider.bounds().right() + TRAILING_GAP, number.bounds().x);
         // A test reads a control by its row's caption, wrapped or not.
