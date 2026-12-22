@@ -284,6 +284,10 @@ impl<T: fmt::Debug> fmt::Debug for Shared<T> {
 /// changes. If it reads no `Shared` value either, it runs after every event;
 /// but if it reads one, it runs again only when that one changes, and misses
 /// the rest — so give such state a `Revision`.
+///
+/// Tracking and touching by hand, a read that forgets to track goes stale
+/// without a word. State kept in one place does both by itself in a
+/// [`Tracked`], which a controller's fields can share one revision through.
 #[derive(Clone, Default)]
 pub struct Revision(Rc<Slot<()>>);
 
@@ -334,6 +338,164 @@ impl fmt::Debug for Revision {
         f.debug_tuple("Revision")
             .field(&self.0.version.get())
             .finish()
+    }
+}
+
+/// State of the app's own that follows its [`Revision`] by itself: a
+/// `RefCell` whose [`borrow`](Self::borrow) [tracks](Revision::track) the
+/// revision, and whose [`borrow_mut`](Self::borrow_mut)
+/// [touches](Revision::touch) it once the value was changed through it — so
+/// nothing that reads or changes it can forget to.
+///
+/// ```
+/// # use saudade::*;
+/// use std::rc::Rc;
+///
+/// #[derive(Default)]
+/// struct Notes { list: Vec<String> }
+///
+/// let notes = Rc::new(Tracked::new(Notes::default()));
+/// let count = Label::from(clone!(notes, move || format!("{} notes", notes.borrow().list.len())));
+/// let add = Button::fit("&Add").on_click(clone!(notes, move |_, _| {
+///     notes.borrow_mut().list.push("Hello".into());
+/// }));
+/// # let _ = (count, add);
+/// ```
+///
+/// Unlike a [`Shared`] value, it is changed at once, and what a change
+/// returns is there to keep: `let last = notes.borrow_mut().list.pop();`.
+/// Like a `RefCell`, it panics if it is changed while it is borrowed.
+///
+/// A controller keeping several of them makes them share one revision with
+/// [`with_revision`](Self::with_revision), so whatever follows any of them
+/// follows the controller.
+pub struct Tracked<T> {
+    value: RefCell<T>,
+    revision: Revision,
+}
+
+impl<T> Tracked<T> {
+    /// `value`, with a revision of its own.
+    pub fn new(value: T) -> Self {
+        Self::with_revision(value, &Revision::new())
+    }
+
+    /// `value`, following `revision`, which other state may share.
+    pub fn with_revision(value: T, revision: &Revision) -> Self {
+        Self {
+            value: RefCell::new(value),
+            revision: revision.clone(),
+        }
+    }
+
+    /// Read the value, and note that it was read: the closure running now —
+    /// an [`update_with`](crate::WidgetExt::update_with), a binding, a
+    /// widget's paint under
+    /// [`repaint_on_change`](crate::WidgetExt::repaint_on_change) — runs
+    /// again once the value has changed.
+    ///
+    /// # Panics
+    ///
+    /// If the value is being changed.
+    pub fn borrow(&self) -> cell::Ref<'_, T> {
+        self.revision.track();
+        self.value.borrow()
+    }
+
+    /// Change the value: once the borrow is let go, the revision is
+    /// touched — if the value was changed through it (reached mutably),
+    /// so a borrow that only reads leaves it be.
+    ///
+    /// # Panics
+    ///
+    /// If the value is borrowed.
+    pub fn borrow_mut(&self) -> TrackedMut<'_, T> {
+        TrackedMut {
+            value: self.value.borrow_mut(),
+            revision: &self.revision,
+            changed: false,
+        }
+    }
+
+    /// The revision the value follows.
+    pub fn revision(&self) -> &Revision {
+        &self.revision
+    }
+
+    /// The value, taken out.
+    pub fn into_inner(self) -> T {
+        self.value.into_inner()
+    }
+}
+
+impl<T: Default> Default for Tracked<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Tracked<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tracked")
+            .field("value", &self.value)
+            .field("revision", &self.revision)
+            .finish()
+    }
+}
+
+/// A [`Tracked`] value being changed: see [`Tracked::borrow_mut`].
+pub struct TrackedMut<'a, T> {
+    value: cell::RefMut<'a, T>,
+    revision: &'a Revision,
+    /// Whether the value was reached mutably, so the revision is touched as
+    /// the borrow ends.
+    changed: bool,
+}
+
+impl<T> TrackedMut<'_, T> {
+    /// Change the value without saying so: for bookkeeping that changes
+    /// nothing anyone shows, or work that finds out only as it goes whether
+    /// it changed anything — and then [`touch`](Self::touch)es:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # #[derive(Default)] struct Inbox; impl Inbox { fn poll(&mut self) -> bool { false } }
+    /// let inbox = Tracked::new(Inbox::default());
+    /// // Polled after every event; only mail that came in repaints.
+    /// let mut borrowed = inbox.borrow_mut();
+    /// if borrowed.untouched().poll() {
+    ///     borrowed.touch();
+    /// }
+    /// ```
+    pub fn untouched(&mut self) -> &mut T {
+        &mut self.value
+    }
+
+    /// Say the value changed, whether or not it was reached mutably.
+    pub fn touch(&mut self) {
+        self.changed = true;
+    }
+}
+
+impl<T> std::ops::Deref for TrackedMut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> std::ops::DerefMut for TrackedMut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.changed = true;
+        &mut self.value
+    }
+}
+
+impl<T> Drop for TrackedMut<'_, T> {
+    fn drop(&mut self) {
+        if self.changed {
+            self.revision.touch();
+        }
     }
 }
 
@@ -665,5 +827,70 @@ mod tests {
         mock.dispatch(&mut root, &Event::Tick);
         assert_eq!(runs.get(), after_first + 1);
         assert_eq!(label.with(|l| l.widget().text().to_string()), "2");
+    }
+
+    #[test]
+    fn tracked_state_is_followed_where_it_is_read_and_changed() {
+        let notes = Rc::new(Tracked::new(vec!["a".to_string()]));
+        let label = Label::from(clone!(notes, move || format!(
+            "{} notes",
+            notes.borrow().len()
+        )))
+        .shared();
+        let mut root = Container::new(100, 40).add(label.clone());
+        let mock = MockBackend::new(100, 40);
+        mock.render(&mut root);
+        assert_eq!(label.with(|l| l.text().to_string()), "1 notes");
+
+        // A change made through the borrow is seen, and what it returns kept.
+        notes.borrow_mut().push("b".into());
+        let popped = notes.borrow_mut().pop();
+        assert_eq!(popped.as_deref(), Some("b"));
+        notes.borrow_mut().push("c".into());
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(label.with(|l| l.text().to_string()), "2 notes");
+    }
+
+    #[test]
+    fn a_mutable_borrow_touches_only_when_it_changes_something() {
+        let inbox = Tracked::new(0_u32);
+        let count = || inbox.revision().count();
+        let before = count();
+        let _ = *inbox.borrow_mut();
+        assert_eq!(count(), before, "only read");
+        *inbox.borrow_mut().untouched() += 1;
+        assert_eq!(count(), before, "changed without saying so");
+        inbox.borrow_mut().touch();
+        assert_eq!(count(), before + 1);
+        *inbox.borrow_mut() += 1;
+        assert_eq!(count(), before + 2);
+        assert_eq!(inbox.into_inner(), 2);
+    }
+
+    #[test]
+    fn a_widget_repaints_on_a_revision_it_follows() {
+        use std::cell::Cell;
+        struct Paints(Rc<Cell<u32>>);
+        impl Widget for Paints {
+            fn bounds(&self) -> Rect {
+                Rect::new(0, 0, 40, 20)
+            }
+            fn paint(&mut self, _: &mut Painter, _: &Theme) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let changed = Revision::new();
+        let paints = Rc::new(Cell::new(0));
+        let mut root = Container::new(100, 40).add(Paints(paints.clone()).repaint_on(&changed));
+        let mock = MockBackend::new(100, 40);
+        let mut snapshot = mock.render(&mut root);
+        let painted = paints.get();
+        let outcome = mock.dispatch(&mut root, &Event::Tick);
+        mock.repaint(&mut root, &mut snapshot, &outcome.damage);
+        assert_eq!(paints.get(), painted, "nothing changed");
+        changed.touch();
+        let outcome = mock.dispatch(&mut root, &Event::Tick);
+        mock.repaint(&mut root, &mut snapshot, &outcome.damage);
+        assert_eq!(paints.get(), painted + 1, "touched");
     }
 }
