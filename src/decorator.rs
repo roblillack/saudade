@@ -13,7 +13,8 @@ use crate::widget::{Pane, PopupRequest, Widget};
 /// Every hook of [`Widget`] is here too, passing the call on to
 /// [`inner`](Self::inner) unless the decorator says otherwise, and every
 /// `Decorator` is a [`Widget`]. So a decorator names its inner widget and
-/// writes only the hooks it changes:
+/// writes only the hooks it changes, which take the decorator as `this`
+/// rather than `self`:
 ///
 /// ```
 /// use saudade::*;
@@ -25,7 +26,7 @@ use crate::widget::{Pane, PopupRequest, Widget};
 ///     redraw: Redraw,
 /// }
 ///
-/// impl saudade::decorator::Decorator for SaveButton {
+/// impl Decorator for SaveButton {
 ///     type Inner = Button;
 ///     fn inner(&self) -> &Button {
 ///         &self.button
@@ -33,11 +34,11 @@ use crate::widget::{Pane, PopupRequest, Widget};
 ///     fn inner_mut(&mut self) -> &mut Button {
 ///         &mut self.button
 ///     }
-///     fn redraw_handle(&self) -> Option<&Redraw> {
-///         Some(&self.redraw)
+///     fn redraw_handle(this: &Self) -> Option<&Redraw> {
+///         Some(&this.redraw)
 ///     }
-///     fn on_update(&mut self, _ctx: &mut EventCtx) {
-///         self.button.set_enabled(self.dirty.get());
+///     fn on_update(this: &mut Self, _ctx: &mut EventCtx) {
+///         this.button.set_enabled(this.dirty.get());
 ///     }
 /// }
 ///
@@ -81,7 +82,7 @@ use crate::widget::{Pane, PopupRequest, Widget};
 ///
 /// // Every hook passes on to the text field: no paint, event, focus or
 /// // layout to forward.
-/// impl saudade::decorator::Decorator for DateField {
+/// impl Decorator for DateField {
 ///     type Inner = TextInput;
 ///     fn inner(&self) -> &TextInput {
 ///         &self.0
@@ -107,10 +108,38 @@ use crate::widget::{Pane, PopupRequest, Widget};
 /// A decorator that also paints something of its own does it in
 /// [`paint`](Self::paint) and passes the call on itself.
 ///
-/// The trait lives in this module and isn't among the names `use saudade::*`
-/// brings in: implemented by its path, as above, it leaves its hooks out of
-/// scope, so a call like `save.bounds()` is plainly [`Widget`]'s. Bring it into
-/// scope and that call is ambiguous.
+/// The hooks take `this` because the trait has them by the names [`Widget`]
+/// does. As they aren't methods, a call like `save.bounds()` — or, in a hook,
+/// `this.button.paint(painter, theme)`, on a widget that may be a decorator
+/// itself, as a [bound](crate::ValueWidget::bind) control is — is plainly
+/// `Widget`'s:
+///
+/// ```
+/// use saudade::*;
+///
+/// /// A bound text field with a red bar at its left while it is empty.
+/// struct Required(Updating<TextInput>);
+///
+/// impl Decorator for Required {
+///     type Inner = Updating<TextInput>;
+///     fn inner(&self) -> &Self::Inner {
+///         &self.0
+///     }
+///     fn inner_mut(&mut self) -> &mut Self::Inner {
+///         &mut self.0
+///     }
+///     fn paint(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+///         this.0.paint(painter, theme);
+///         if this.0.text().is_empty() {
+///             let r = this.0.bounds();
+///             painter.fill_rect(Rect::new(r.x, r.y, 3, r.h), Color::RED);
+///         }
+///     }
+/// }
+///
+/// let name = shared(String::new());
+/// let form = Form::new().row("&Name:", Required(TextInput::fit(20).bind(&name, |n| n)));
+/// ```
 pub trait Decorator {
     /// The widget this one wraps.
     type Inner: Widget;
@@ -119,145 +148,145 @@ pub trait Decorator {
     fn inner_mut(&mut self) -> &mut Self::Inner;
 
     /// See [`Widget::bounds`].
-    fn bounds(&self) -> Rect {
-        self.inner().bounds()
+    fn bounds(this: &Self) -> Rect {
+        this.inner().bounds()
     }
     /// See [`Widget::paint`].
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.inner_mut().paint(painter, theme);
+    fn paint(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+        this.inner_mut().paint(painter, theme);
     }
     /// See [`Widget::paint_overlay`].
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.inner_mut().paint_overlay(painter, theme);
+    fn paint_overlay(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+        this.inner_mut().paint_overlay(painter, theme);
     }
     /// See [`Widget::event`].
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        self.inner_mut().event(event, ctx);
+    fn event(this: &mut Self, event: &Event, ctx: &mut EventCtx) {
+        this.inner_mut().event(event, ctx);
     }
     /// See [`Widget::for_each_child`]. Hands over the inner widget.
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(self.inner_mut());
+    fn for_each_child(this: &mut Self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(this.inner_mut());
     }
     /// See [`Widget::redraw_handle`]. None: the inner widget has its own.
-    fn redraw_handle(&self) -> Option<&Redraw> {
+    fn redraw_handle(_this: &Self) -> Option<&Redraw> {
         None
     }
     /// See [`Widget::paint_bounds`].
-    fn paint_bounds(&self) -> Rect {
-        self.inner().paint_bounds()
+    fn paint_bounds(this: &Self) -> Rect {
+        this.inner().paint_bounds()
     }
     /// See [`Widget::on_update`]. Called on the decorator only when its own
     /// [`redraw_handle`](Self::redraw_handle) is [`Redraw::polling`]; the
     /// runtime reaches an inner widget that polls by itself.
-    fn on_update(&mut self, _ctx: &mut EventCtx) {}
+    fn on_update(_this: &mut Self, _ctx: &mut EventCtx) {}
     #[doc(hidden)]
-    fn after_update(&mut self, _ctx: &mut EventCtx) {}
+    fn after_update(_this: &mut Self, _ctx: &mut EventCtx) {}
     /// See [`Widget::on_cancel`].
-    fn on_cancel(&mut self, ctx: &mut EventCtx) {
-        self.inner_mut().on_cancel(ctx);
+    fn on_cancel(this: &mut Self, ctx: &mut EventCtx) {
+        this.inner_mut().on_cancel(ctx);
     }
     /// See [`Widget::captures_pointer`].
-    fn captures_pointer(&self) -> bool {
-        self.inner().captures_pointer()
+    fn captures_pointer(this: &Self) -> bool {
+        this.inner().captures_pointer()
     }
     /// See [`Widget::is_visible`].
-    fn is_visible(&self) -> bool {
-        self.inner().is_visible()
+    fn is_visible(this: &Self) -> bool {
+        this.inner().is_visible()
     }
     #[doc(hidden)]
-    fn focus_rect(&self) -> Option<Rect> {
-        self.inner().focus_rect()
+    fn focus_rect(this: &Self) -> Option<Rect> {
+        this.inner().focus_rect()
     }
     #[doc(hidden)]
-    fn natural_size(&self) -> Option<crate::geometry::Size> {
-        self.inner().natural_size()
+    fn natural_size(this: &Self) -> Option<crate::geometry::Size> {
+        this.inner().natural_size()
     }
     /// See [`Widget::focusable`].
-    fn focusable(&self) -> bool {
-        self.inner().focusable()
+    fn focusable(this: &Self) -> bool {
+        this.inner().focusable()
     }
     /// See [`Widget::set_focused`].
-    fn set_focused(&mut self, focused: bool) {
-        self.inner_mut().set_focused(focused);
+    fn set_focused(this: &mut Self, focused: bool) {
+        this.inner_mut().set_focused(focused);
     }
     /// See [`Widget::accepts_accelerators`].
-    fn accepts_accelerators(&self) -> bool {
-        self.inner().accepts_accelerators()
+    fn accepts_accelerators(this: &Self) -> bool {
+        this.inner().accepts_accelerators()
     }
     /// See [`Widget::takes_key`].
-    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
-        self.inner().takes_key(key, modifiers)
+    fn takes_key(this: &Self, key: Key, modifiers: Modifiers) -> bool {
+        this.inner().takes_key(key, modifiers)
     }
     /// See [`Widget::fit`]. Nothing: the runtime fits the inner widget as the
     /// decorator's child.
-    fn fit(&mut self, _painter: &Painter, _theme: &Theme) {}
+    fn fit(_this: &mut Self, _painter: &Painter, _theme: &Theme) {}
     /// See [`Widget::layout`].
-    fn layout(&mut self, bounds: Rect) {
-        self.inner_mut().layout(bounds);
+    fn layout(this: &mut Self, bounds: Rect) {
+        this.inner_mut().layout(bounds);
     }
     /// See [`Widget::popup_request`].
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.inner().popup_request()
+    fn popup_request(this: &Self) -> Option<PopupRequest> {
+        this.inner().popup_request()
     }
     /// See [`Widget::collect_popups`].
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.inner().collect_popups(out);
+    fn collect_popups(this: &Self, out: &mut Vec<PopupRequest>) {
+        this.inner().collect_popups(out);
     }
     /// See [`Widget::focus_first`].
-    fn focus_first(&mut self) -> bool {
-        self.inner_mut().focus_first()
+    fn focus_first(this: &mut Self) -> bool {
+        this.inner_mut().focus_first()
     }
     /// See [`Widget::focus_last`].
-    fn focus_last(&mut self) -> bool {
-        self.inner_mut().focus_last()
+    fn focus_last(this: &mut Self) -> bool {
+        this.inner_mut().focus_last()
     }
     /// See [`Widget::focus_next`].
-    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
-        self.inner_mut().focus_next(dir, ctx)
+    fn focus_next(this: &mut Self, dir: i32, ctx: &mut EventCtx) -> bool {
+        this.inner_mut().focus_next(dir, ctx)
     }
     /// See [`Widget::focus_count`].
-    fn focus_count(&self) -> usize {
-        self.inner().focus_count()
+    fn focus_count(this: &Self) -> usize {
+        this.inner().focus_count()
     }
     /// See [`Widget::paints_own_background`].
-    fn paints_own_background(&self) -> bool {
-        self.inner().paints_own_background()
+    fn paints_own_background(this: &Self) -> bool {
+        this.inner().paints_own_background()
     }
     /// See [`Widget::button_label`].
-    fn button_label(&self) -> Option<&str> {
-        self.inner().button_label()
+    fn button_label(this: &Self) -> Option<&str> {
+        this.inner().button_label()
     }
     /// See [`Widget::set_enabled`].
-    fn set_enabled(&mut self, enabled: bool) {
-        self.inner_mut().set_enabled(enabled);
+    fn set_enabled(this: &mut Self, enabled: bool) {
+        this.inner_mut().set_enabled(enabled);
     }
     /// See [`Widget::wants_ticks`].
-    fn wants_ticks(&self) -> bool {
-        self.inner().wants_ticks()
+    fn wants_ticks(this: &Self) -> bool {
+        this.inner().wants_ticks()
     }
     /// See [`Widget::on_dialog_key`].
-    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
-        self.inner_mut().on_dialog_key(key, modifiers, ctx)
+    fn on_dialog_key(this: &mut Self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        this.inner_mut().on_dialog_key(key, modifiers, ctx)
     }
     /// See [`Widget::edit`].
-    fn edit(&mut self, command: EditCommand, ctx: &mut EventCtx) -> bool {
-        self.inner_mut().edit(command, ctx)
+    fn edit(this: &mut Self, command: EditCommand, ctx: &mut EventCtx) -> bool {
+        this.inner_mut().edit(command, ctx)
     }
     /// See [`Widget::edit_commands`].
-    fn edit_commands(&self) -> EditCommands {
-        self.inner().edit_commands()
+    fn edit_commands(this: &Self) -> EditCommands {
+        this.inner().edit_commands()
     }
     /// See [`Widget::stretches`].
-    fn stretches(&self) -> bool {
-        self.inner().stretches()
+    fn stretches(this: &Self) -> bool {
+        this.inner().stretches()
     }
     /// See [`Widget::collect_panes`].
-    fn collect_panes(&self, out: &mut Vec<Pane>) {
-        self.inner().collect_panes(out);
+    fn collect_panes(this: &Self, out: &mut Vec<Pane>) {
+        this.inner().collect_panes(out);
     }
     /// See [`Widget::paint_pane`].
-    fn paint_pane(&mut self, id: u64, painter: &mut Painter, theme: &Theme) {
-        self.inner_mut().paint_pane(id, painter, theme);
+    fn paint_pane(this: &mut Self, id: u64, painter: &mut Painter, theme: &Theme) {
+        this.inner_mut().paint_pane(id, painter, theme);
     }
 }
 
@@ -391,11 +420,11 @@ mod tests {
         fn inner_mut(&mut self) -> &mut Button {
             &mut self.button
         }
-        fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
+        fn event(this: &mut Self, event: &Event, ctx: &mut EventCtx) {
             if matches!(event, Event::PointerDown { .. }) {
-                self.presses += 1;
+                this.presses += 1;
             }
-            self.button.event(event, ctx);
+            this.button.event(event, ctx);
         }
     }
 
@@ -406,9 +435,9 @@ mod tests {
             button: Button::new(rect, "OK"),
             presses: 0,
         };
-        assert_eq!(Widget::bounds(&counting), rect);
-        assert!(Widget::focusable(&counting));
-        assert_eq!(Widget::button_label(&counting), Some("OK"));
+        assert_eq!(counting.bounds(), rect);
+        assert!(counting.focusable());
+        assert_eq!(counting.button_label(), Some("OK"));
 
         let counting = crate::shared(counting);
         let mut root = Container::new(100, 50).add(counting.clone());

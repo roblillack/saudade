@@ -245,17 +245,17 @@ impl<T: 'static> Decorator for DialogFrame<T> {
         &mut self.inner
     }
 
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        let had_error = self.error_mounted && !self.error.is_empty();
-        let content_bounds = self.inner.child(0).map(Widget::bounds);
-        self.inner.event(event, ctx);
+    fn event(this: &mut Self, event: &Event, ctx: &mut EventCtx) {
+        let had_error = this.error_mounted && !this.error.is_empty();
+        let content_bounds = this.inner.child(0).map(Widget::bounds);
+        this.inner.event(event, ctx);
         if matches!(ctx.close_request, Some(CloseRequest::Cancel)) {
-            self.revert_preview();
+            this.revert_preview();
         }
         // What the content's handlers asked of the dialog through the context.
         if let Some(value) = ctx.accept_value.take() {
             match value.downcast::<T>() {
-                Ok(value) => *self.result.borrow_mut() = Some(*value),
+                Ok(value) => *this.result.borrow_mut() = Some(*value),
                 Err(other) => {
                     debug_assert!(
                         false,
@@ -267,24 +267,24 @@ impl<T: 'static> Decorator for DialogFrame<T> {
             }
         }
         if let Some(msg) = ctx.dialog_error.take() {
-            self.error.set(msg);
+            this.error.set(msg);
         }
-        if self.error.dirty.get() {
-            self.apply_error();
+        if this.error.dirty.get() {
+            this.apply_error();
             ctx.request_paint();
         } else if had_error && is_content_edit(event, content_bounds) {
-            self.clear_error();
+            this.clear_error();
             ctx.request_paint();
         }
     }
 
-    fn on_cancel(&mut self, ctx: &mut EventCtx) {
-        self.inner.on_cancel(ctx);
-        self.revert_preview();
+    fn on_cancel(this: &mut Self, ctx: &mut EventCtx) {
+        this.inner.on_cancel(ctx);
+        this.revert_preview();
     }
 
-    fn fit(&mut self, painter: &Painter, theme: &Theme) {
-        if let Some((ok, cancel)) = &self.right_buttons {
+    fn fit(this: &mut Self, painter: &Painter, theme: &Theme) {
+        if let Some((ok, cancel)) = &this.right_buttons {
             let w = ok.bounds().w.max(cancel.bounds().w);
             for button in [ok, cancel] {
                 button.update(move |b| {
@@ -292,8 +292,8 @@ impl<T: 'static> Decorator for DialogFrame<T> {
                     b.set_rect(Rect::new(r.x, r.y, w, r.h));
                 });
             }
-            self.bar.for_each_child(&mut |bar| bar.fit(painter, theme));
-            self.inner.fit(painter, theme);
+            this.bar.for_each_child(&mut |bar| bar.fit(painter, theme));
+            this.inner.fit(painter, theme);
         }
     }
 }
@@ -621,14 +621,14 @@ impl Decorator for Previewing {
     fn inner_mut(&mut self) -> &mut Column {
         &mut self.content
     }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
+    fn redraw_handle(this: &Self) -> Option<&Redraw> {
+        Some(&this.redraw)
     }
-    fn on_update(&mut self, _ctx: &mut EventCtx) {
-        let version = (self.version)();
-        if self.shown != Some(version) {
-            self.shown = Some(version);
-            (self.apply)();
+    fn on_update(this: &mut Self, _ctx: &mut EventCtx) {
+        let version = (this.version)();
+        if this.shown != Some(version) {
+            this.shown = Some(version);
+            (this.apply)();
         }
     }
 }

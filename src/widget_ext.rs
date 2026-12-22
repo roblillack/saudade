@@ -534,159 +534,159 @@ impl<W: Widget + 'static> Decorator for Updating<W> {
     fn inner_mut(&mut self) -> &mut W {
         &mut self.widget
     }
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
+    fn redraw_handle(this: &Self) -> Option<&Redraw> {
+        Some(&this.redraw)
     }
-    fn on_update(&mut self, ctx: &mut EventCtx) {
+    fn on_update(this: &mut Self, ctx: &mut EventCtx) {
         // Before the bindings run, which may end an edit.
-        self.seen = ctx.commits;
-        let touched = std::mem::take(&mut self.touched);
-        for u in &mut self.updates {
+        this.seen = ctx.commits;
+        let touched = std::mem::take(&mut this.touched);
+        for u in &mut this.updates {
             if !touched && u.reads.as_ref().is_some_and(|r| !r.changed()) {
                 continue;
             }
-            let widget = &mut self.widget;
+            let widget = &mut this.widget;
             let ((), reads) = track(|| (u.update)(widget, ctx));
             u.reads = Some(reads);
         }
-        for watch in &mut self.watches {
+        for watch in &mut this.watches {
             watch(ctx);
         }
-        if let Some(v) = self.visibility.as_mut()
+        if let Some(v) = this.visibility.as_mut()
             && v.reads.changed()
         {
             let (visible, reads) = track(&mut v.predicate);
             v.reads = reads;
-            if visible != self.visible {
-                self.visible = visible;
+            if visible != this.visible {
+                this.visible = visible;
                 if !visible {
-                    self.widget.set_focused(false);
+                    this.widget.set_focused(false);
                 }
                 ctx.request_layout();
             }
         }
-        if self.paint_reads.as_ref().is_some_and(Reads::any_changed) {
-            self.paint_reads = None;
-            self.redraw.request();
+        if this.paint_reads.as_ref().is_some_and(Reads::any_changed) {
+            this.paint_reads = None;
+            this.redraw.request();
         }
         let mut touched = false;
-        for (revision, seen) in &mut self.revisions {
+        for (revision, seen) in &mut this.revisions {
             let count = revision.count();
             touched |= count != *seen;
             *seen = count;
         }
         if touched {
-            self.redraw.request();
+            this.redraw.request();
         }
     }
-    fn after_update(&mut self, ctx: &mut EventCtx) {
-        if ctx.commits != self.seen {
-            for on_commit in &mut self.commits {
+    fn after_update(this: &mut Self, ctx: &mut EventCtx) {
+        if ctx.commits != this.seen {
+            for on_commit in &mut this.commits {
                 on_commit(ctx);
             }
         }
     }
-    fn is_visible(&self) -> bool {
-        self.visible && self.widget.is_visible()
+    fn is_visible(this: &Self) -> bool {
+        this.visible && this.widget.is_visible()
     }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        if !self.visible {
+    fn paint(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+        if !this.visible {
             return;
         }
-        if self.repaints {
-            painter.track(&self.redraw, self.widget.paint_bounds());
-            let ((), reads) = track(|| self.widget.paint(painter, theme));
-            self.paint_reads = Some(reads);
+        if this.repaints {
+            painter.track(&this.redraw, this.widget.paint_bounds());
+            let ((), reads) = track(|| this.widget.paint(painter, theme));
+            this.paint_reads = Some(reads);
         } else {
-            self.widget.paint(painter, theme);
+            this.widget.paint(painter, theme);
         }
     }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        if self.visible {
-            self.widget.paint_overlay(painter, theme);
+    fn paint_overlay(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+        if this.visible {
+            this.widget.paint_overlay(painter, theme);
         }
     }
-    fn paint_bounds(&self) -> Rect {
-        if self.visible {
-            self.widget.paint_bounds()
+    fn paint_bounds(this: &Self) -> Rect {
+        if this.visible {
+            this.widget.paint_bounds()
         } else {
-            let b = self.widget.bounds();
+            let b = this.widget.bounds();
             Rect::new(b.x, b.y, 0, 0)
         }
     }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        if let Some(text) = &self.hint {
+    fn event(this: &mut Self, event: &Event, ctx: &mut EventCtx) {
+        if let Some(text) = &this.hint {
             let over = match event {
                 Event::PointerMove { pos } => {
-                    Some(self.visible && self.widget.bounds().contains(*pos))
+                    Some(this.visible && this.widget.bounds().contains(*pos))
                 }
                 Event::PointerLeave => Some(false),
                 _ => None,
             };
             if let Some(over) = over
-                && over != self.hinting
+                && over != this.hinting
             {
-                self.hinting = over;
+                this.hinting = over;
                 say_hint(text, over);
             }
         }
         // Every widget gets the ticks while anything animates.
         let tick = matches!(event, Event::Tick);
-        self.touched |= !tick;
-        if self.visible || tick {
-            self.widget.event(event, ctx);
+        this.touched |= !tick;
+        if this.visible || tick {
+            this.widget.event(event, ctx);
         }
     }
-    fn on_cancel(&mut self, ctx: &mut EventCtx) {
-        self.touched = true;
-        self.widget.on_cancel(ctx);
+    fn on_cancel(this: &mut Self, ctx: &mut EventCtx) {
+        this.touched = true;
+        this.widget.on_cancel(ctx);
     }
-    fn set_focused(&mut self, focused: bool) {
-        self.touched = true;
-        self.widget.set_focused(focused);
+    fn set_focused(this: &mut Self, focused: bool) {
+        this.touched = true;
+        this.widget.set_focused(focused);
     }
-    fn layout(&mut self, bounds: Rect) {
-        self.touched = true;
-        self.widget.layout(bounds);
+    fn layout(this: &mut Self, bounds: Rect) {
+        this.touched = true;
+        this.widget.layout(bounds);
     }
-    fn captures_pointer(&self) -> bool {
-        self.visible && self.widget.captures_pointer()
+    fn captures_pointer(this: &Self) -> bool {
+        this.visible && this.widget.captures_pointer()
     }
-    fn focusable(&self) -> bool {
-        self.visible && self.widget.focusable()
+    fn focusable(this: &Self) -> bool {
+        this.visible && this.widget.focusable()
     }
-    fn accepts_accelerators(&self) -> bool {
-        self.visible && self.widget.accepts_accelerators()
+    fn accepts_accelerators(this: &Self) -> bool {
+        this.visible && this.widget.accepts_accelerators()
     }
-    fn takes_key(&self, key: Key, modifiers: Modifiers) -> bool {
-        self.visible && self.widget.takes_key(key, modifiers)
+    fn takes_key(this: &Self, key: Key, modifiers: Modifiers) -> bool {
+        this.visible && this.widget.takes_key(key, modifiers)
     }
-    fn popup_request(&self) -> Option<PopupRequest> {
-        self.visible.then(|| self.widget.popup_request()).flatten()
+    fn popup_request(this: &Self) -> Option<PopupRequest> {
+        this.visible.then(|| this.widget.popup_request()).flatten()
     }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        if self.visible {
-            self.widget.collect_popups(out);
+    fn collect_popups(this: &Self, out: &mut Vec<PopupRequest>) {
+        if this.visible {
+            this.widget.collect_popups(out);
         }
     }
-    fn focus_first(&mut self) -> bool {
-        self.visible && self.widget.focus_first()
+    fn focus_first(this: &mut Self) -> bool {
+        this.visible && this.widget.focus_first()
     }
-    fn focus_last(&mut self) -> bool {
-        self.visible && self.widget.focus_last()
+    fn focus_last(this: &mut Self) -> bool {
+        this.visible && this.widget.focus_last()
     }
-    fn focus_next(&mut self, dir: i32, ctx: &mut EventCtx) -> bool {
-        self.visible && self.widget.focus_next(dir, ctx)
+    fn focus_next(this: &mut Self, dir: i32, ctx: &mut EventCtx) -> bool {
+        this.visible && this.widget.focus_next(dir, ctx)
     }
-    fn focus_count(&self) -> usize {
-        if self.visible {
-            self.widget.focus_count()
+    fn focus_count(this: &Self) -> usize {
+        if this.visible {
+            this.widget.focus_count()
         } else {
             0
         }
     }
-    fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
-        self.visible && self.widget.on_dialog_key(key, modifiers, ctx)
+    fn on_dialog_key(this: &mut Self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
+        this.visible && this.widget.on_dialog_key(key, modifiers, ctx)
     }
 }
 

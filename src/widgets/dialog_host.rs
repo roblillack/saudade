@@ -1670,7 +1670,7 @@ mod tests {
             seen: KeyLog,
         }
 
-        impl crate::decorator::Decorator for HelpRoot {
+        impl crate::Decorator for HelpRoot {
             type Inner = Container;
             fn inner(&self) -> &Container {
                 &self.inner
@@ -1679,7 +1679,7 @@ mod tests {
                 &mut self.inner
             }
             fn on_dialog_key(
-                &mut self,
+                this: &mut Self,
                 key: Key,
                 modifiers: Modifiers,
                 _ctx: &mut EventCtx,
@@ -1689,7 +1689,7 @@ mod tests {
                     && !modifiers.control
                     && !modifiers.alt
                 {
-                    self.seen
+                    this.seen
                         .borrow_mut()
                         .push((key, crate::dialogs::top_title()));
                     return true;

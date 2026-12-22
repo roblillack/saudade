@@ -100,35 +100,35 @@ impl<K: PartialEq + 'static> Decorator for Rebuild<K> {
         &mut self.child
     }
 
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
+    fn redraw_handle(this: &Self) -> Option<&Redraw> {
+        Some(&this.redraw)
     }
 
-    fn natural_size(&self) -> Option<Size> {
-        Some(self.child.natural_size().unwrap_or(self.natural))
+    fn natural_size(this: &Self) -> Option<Size> {
+        Some(this.child.natural_size().unwrap_or(this.natural))
     }
 
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        if !self.reads.changed() {
+    fn on_update(this: &mut Self, ctx: &mut EventCtx) {
+        if !this.reads.changed() {
             return;
         }
-        let (key, reads) = track(&mut self.key);
-        self.reads = reads;
-        if key == self.built {
+        let (key, reads) = track(&mut this.key);
+        this.reads = reads;
+        if key == this.built {
             return;
         }
         // The widget going hears it loses the focus, and brings itself up to
         // date once more — so an edit in it ends, and is committed.
-        self.child.set_focused(false);
-        crate::redraw::poll(self.child.as_mut(), ctx);
-        let bounds = self.child.bounds();
-        let mut child = (self.build)(&key);
+        this.child.set_focused(false);
+        crate::redraw::poll(this.child.as_mut(), ctx);
+        let bounds = this.child.bounds();
+        let mut child = (this.build)(&key);
         crate::widget::fit_with_system_fonts(child.as_mut());
         let b = child.bounds();
-        self.natural = Size::new(b.w, b.h);
+        this.natural = Size::new(b.w, b.h);
         child.layout(bounds);
-        self.child = child;
-        self.built = key;
+        this.child = child;
+        this.built = key;
         ctx.request_layout();
     }
 }

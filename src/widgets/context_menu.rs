@@ -562,7 +562,7 @@ impl<W: Widget> WithContextMenu<W> {
     }
 }
 
-impl<W: Widget> crate::decorator::Decorator for WithContextMenu<W> {
+impl<W: Widget> crate::Decorator for WithContextMenu<W> {
     type Inner = W;
     fn inner(&self) -> &W {
         &self.widget
@@ -570,23 +570,23 @@ impl<W: Widget> crate::decorator::Decorator for WithContextMenu<W> {
     fn inner_mut(&mut self) -> &mut W {
         &mut self.widget
     }
-    fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.widget.paint(painter, theme);
+    fn paint(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+        this.widget.paint(painter, theme);
         // Nothing lands in the widget here: this is where the open menu
         // measures itself for the popup window it draws into.
-        self.menu.paint(painter, theme);
+        this.menu.paint(painter, theme);
     }
-    fn paint_overlay(&mut self, painter: &mut Painter, theme: &Theme) {
-        self.widget.paint_overlay(painter, theme);
-        self.menu.paint_overlay(painter, theme);
+    fn paint_overlay(this: &mut Self, painter: &mut Painter, theme: &Theme) {
+        this.widget.paint_overlay(painter, theme);
+        this.menu.paint_overlay(painter, theme);
     }
-    fn event(&mut self, event: &Event, ctx: &mut EventCtx) {
-        if self.menu.is_open() {
-            self.menu.event(event, ctx);
-            if !self.menu.is_open()
-                && let Some(on_close) = &mut self.on_close
+    fn event(this: &mut Self, event: &Event, ctx: &mut EventCtx) {
+        if this.menu.is_open() {
+            this.menu.event(event, ctx);
+            if !this.menu.is_open()
+                && let Some(on_close) = &mut this.on_close
             {
-                on_close(&mut self.widget, ctx);
+                on_close(&mut this.widget, ctx);
             }
             // Only a right-press outside gets past the open menu, and it is
             // meant to: it opens a fresh menu on whatever it landed on.
@@ -594,39 +594,39 @@ impl<W: Widget> crate::decorator::Decorator for WithContextMenu<W> {
                 return;
             }
         }
-        self.widget.event(event, ctx);
+        this.widget.event(event, ctx);
         if let Event::PointerDown {
             pos,
             button: MouseButton::Right,
             ..
         } = *event
             && !ctx.is_consumed()
-            && self.widget.bounds().contains(pos)
-            && let Some(items) = (self.items)(&mut self.widget, ctx, pos)
+            && this.widget.bounds().contains(pos)
+            && let Some(items) = (this.items)(&mut this.widget, ctx, pos)
         {
-            self.menu.set_items(items);
-            self.menu.open_at(pos);
+            this.menu.set_items(items);
+            this.menu.open_at(pos);
         }
     }
-    fn for_each_child(&mut self, f: &mut dyn FnMut(&mut dyn Widget)) {
-        f(&mut self.widget);
-        f(&mut self.menu);
+    fn for_each_child(this: &mut Self, f: &mut dyn FnMut(&mut dyn Widget)) {
+        f(&mut this.widget);
+        f(&mut this.menu);
     }
     /// The open menu behaves modally: the pointer keeps reaching it.
-    fn captures_pointer(&self) -> bool {
-        self.menu.is_open() || self.widget.captures_pointer()
+    fn captures_pointer(this: &Self) -> bool {
+        this.menu.is_open() || this.widget.captures_pointer()
     }
     /// The open menu takes the keyboard — Escape, the arrows, Enter and its
     /// mnemonics — though the widget may never hold the focus.
-    fn accepts_accelerators(&self) -> bool {
-        self.menu.accepts_accelerators() || self.widget.accepts_accelerators()
+    fn accepts_accelerators(this: &Self) -> bool {
+        this.menu.accepts_accelerators() || this.widget.accepts_accelerators()
     }
-    fn collect_popups(&self, out: &mut Vec<PopupRequest>) {
-        self.widget.collect_popups(out);
-        self.menu.collect_popups(out);
+    fn collect_popups(this: &Self, out: &mut Vec<PopupRequest>) {
+        this.widget.collect_popups(out);
+        this.menu.collect_popups(out);
     }
-    fn wants_ticks(&self) -> bool {
-        self.widget.wants_ticks() || self.menu.wants_ticks()
+    fn wants_ticks(this: &Self) -> bool {
+        this.widget.wants_ticks() || this.menu.wants_ticks()
     }
 }
 
