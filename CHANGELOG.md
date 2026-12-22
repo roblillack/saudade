@@ -33,6 +33,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - A `Typed` `NumberInput` or `Slider` has the control's `with_*` methods —
   `typed::<u16>().with_unit("s").with_step(5)` — taking numbers in its own
   type, so `typed` can come anywhere before `bind`. (#197)
+- `Button::on_click` and `MenuItem::action` take a handler that returns
+  something, and drop it: `|_, cx| cx.show_info(…)` needs no braces. (#198)
 - `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
   `with_lines` fit a label whose text changes to more room than its first
   text needs. The crud and preferences examples size their lists with

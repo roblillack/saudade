@@ -63,14 +63,25 @@ pub enum MenuRole {
 }
 
 impl MenuItem {
-    pub fn action<F>(label: impl Into<String>, callback: F) -> Self
+    /// An item that runs `callback` when it is chosen, or its accelerator
+    /// pressed. What the callback returns is dropped, as for
+    /// [`Button::on_click`](crate::Button::on_click):
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let about = MenuItem::action("&About", |cx| cx.show_info("About", "Version 1.0"));
+    /// # let _ = about;
+    /// ```
+    pub fn action<F, R>(label: impl Into<String>, mut callback: F) -> Self
     where
-        F: FnMut(&mut EventCtx) + 'static,
+        F: FnMut(&mut EventCtx) -> R + 'static,
     {
         MenuItem::Action {
             label: label.into(),
             accel: None,
-            callback: Box::new(callback),
+            callback: Box::new(move |cx| {
+                callback(cx);
+            }),
             enabled: None,
             checked: None,
             role: None,

@@ -253,11 +253,24 @@ impl Button {
     /// The handler gets the button itself first, to change it with: a clone of
     /// the `Rc` the tree holds it in can't be borrowed while its own handler
     /// runs.
-    pub fn on_click<F>(mut self, handler: F) -> Self
+    ///
+    /// What the handler returns is dropped, so one that only shows a dialog
+    /// can be that expression:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let about = Button::fit("&About").on_click(|_, cx| cx.show_info("About", "Version 1.0"));
+    /// # let _ = about;
+    /// ```
+    ///
+    /// That goes for a `Result` too: handle the error in the handler.
+    pub fn on_click<F, R>(mut self, mut handler: F) -> Self
     where
-        F: FnMut(&mut Button, &mut EventCtx) + 'static,
+        F: FnMut(&mut Button, &mut EventCtx) -> R + 'static,
     {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Box::new(move |button, cx| {
+            handler(button, cx);
+        }));
         self
     }
 
