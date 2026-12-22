@@ -2158,7 +2158,9 @@ impl AppHandler {
             self.root.edit(command, ctx);
         }
         self.redraw.update(&mut *self.root, ctx);
-        crate::event::note_focused_edits(self.root.edit_commands());
+        if crate::event::note_focused_edits(self.root.edit_commands()) {
+            self.redraw.update(&mut *self.root, ctx);
+        }
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
         if ctx.paint_requested {

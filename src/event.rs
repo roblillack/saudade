@@ -1626,20 +1626,29 @@ pub(crate) fn note_enter(event: &Event) {
 thread_local! {
     /// What the main window's focused widget could do after the last event:
     /// see [`focused_edits`].
-    static FOCUSED_EDITS: std::cell::Cell<EditCommands> = const { std::cell::Cell::new(EditCommands::NONE) };
+    static FOCUSED_EDITS: crate::shared::Shared<EditCommands> = crate::shared::shared(EditCommands::NONE);
 }
 
 /// The [`EditCommand`]s the widget with the keyboard focus in the main
 /// window can carry out, as of the last event — and whether it takes text,
 /// so that a key the app handles itself can leave typing alone. A menu
 /// item made by [`MenuItem::edit`](crate::MenuItem::edit) is enabled from
-/// it.
+/// it. A closure that reads it — an
+/// [`enabled_when`](crate::WidgetExt::enabled_when) — runs again when it
+/// changes.
 pub fn focused_edits() -> EditCommands {
-    FOCUSED_EDITS.get()
+    FOCUSED_EDITS.with(crate::shared::Shared::get)
 }
 
 /// Note what `root`'s focused widget can do, after an event: see
-/// [`focused_edits`].
-pub(crate) fn note_focused_edits(edits: EditCommands) {
-    FOCUSED_EDITS.set(edits);
+/// [`focused_edits`]. Says whether that changed, and what reads it is to be
+/// brought up to date once more.
+pub(crate) fn note_focused_edits(edits: EditCommands) -> bool {
+    FOCUSED_EDITS.with(|now| {
+        let changed = now.get() != edits;
+        if changed {
+            now.set(edits);
+        }
+        changed
+    })
 }
