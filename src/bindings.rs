@@ -43,7 +43,8 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use crate::event::EventCtx;
-use crate::shared::Shared;
+use crate::redraw::Redraw;
+use crate::shared::{Shared, track};
 use crate::widget::Widget;
 use crate::widget_ext::{Updating, WidgetExt};
 use crate::widgets::{
@@ -647,11 +648,28 @@ where
 /// dropdown. (A control of the app's own says how with
 /// [`with_none`](Choice::with_none); without it, the control goes on
 /// showing what it did.)
+///
+/// Choices that come and go are listed from a model with
+/// [`Dropdown::with_choices_from`].
 pub struct Choice<W, T> {
     widget: W,
     values: Rc<[T]>,
+    /// The same, for the handlers of the control's edits.
+    current: Rc<RefCell<Rc<[T]>>>,
     /// Shows no choice, for a value that isn't among them.
     none: Option<fn(&mut W)>,
+    /// The value it was last given, if that isn't among them.
+    missing: Option<T>,
+    source: Option<ChoiceSource<W, T>>,
+}
+
+/// Lists the choices of a [`Choice`] anew if its model has changed.
+type Refresh<W, T> = Box<dyn FnMut(&mut Choice<W, T>)>;
+
+/// Lists the choices of a [`Choice`] from a model.
+struct ChoiceSource<W, T> {
+    refresh: Refresh<W, T>,
+    redraw: Redraw,
 }
 
 impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> Choice<W, T> {
@@ -664,10 +682,17 @@ impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> Choice<W, T>
     pub fn new(widget: W, values: impl IntoIterator<Item = T>) -> Self {
         let values: Rc<[T]> = values.into_iter().collect();
         assert!(!values.is_empty(), "a Choice needs a value to choose");
+        Self::with_values(widget, values)
+    }
+
+    fn with_values(widget: W, values: Rc<[T]>) -> Self {
         Self {
             widget,
+            current: Rc::new(RefCell::new(values.clone())),
             values,
             none: None,
+            missing: None,
+            source: None,
         }
     }
 
@@ -716,20 +741,37 @@ impl<W: Widget, T> crate::decorator::Decorator for Choice<W, T> {
     fn inner_mut(&mut self) -> &mut W {
         &mut self.widget
     }
+    fn redraw_handle(&self) -> Option<&Redraw> {
+        self.source.as_ref().map(|s| &s.redraw)
+    }
+    fn on_update(&mut self, _ctx: &mut EventCtx) {
+        if let Some(mut source) = self.source.take() {
+            (source.refresh)(self);
+            self.source = Some(source);
+        }
+    }
 }
 
 impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> ValueWidget for Choice<W, T> {
     type Value = T;
 
     fn value(&self) -> T {
-        let index = self.widget.value().min(self.values.len() - 1);
-        self.values[index].clone()
+        let index = self.widget.value();
+        let value = self.values.get(index).or(self.values.last());
+        value
+            .or(self.missing.as_ref())
+            .expect("a Choice without choices has the value it was given")
+            .clone()
     }
 
     fn set_value(&mut self, value: T) {
         match self.values.iter().position(|v| *v == value) {
-            Some(index) => self.widget.set_value(index),
+            Some(index) => {
+                self.missing = None;
+                self.widget.set_value(index);
+            }
             None => {
+                self.missing = Some(value);
                 if let Some(none) = self.none {
                     none(&mut self.widget);
                 }
@@ -738,15 +780,19 @@ impl<W: ValueWidget<Value = usize>, T: Clone + PartialEq + 'static> ValueWidget 
     }
 
     fn on_edit(self, mut handler: impl FnMut(&mut EventCtx, &T) + 'static) -> Self {
-        let values = self.values.clone();
+        let current = self.current.clone();
         Self {
             widget: self.widget.on_edit(move |cx, index| {
+                let values = current.borrow().clone();
                 if let Some(value) = values.get(*index) {
                     handler(cx, value);
                 }
             }),
             values: self.values,
+            current: self.current,
             none: self.none,
+            missing: self.missing,
+            source: self.source,
         }
     }
 
@@ -769,6 +815,81 @@ impl Dropdown {
         let (values, labels): (Vec<T>, Vec<String>) =
             choices.into_iter().map(|(v, l)| (v, l.into())).unzip();
         Choice::new(self.with_items(labels), values).with_none(|d| d.set_selected(None))
+    }
+
+    /// List the choices `choices` makes from a model, as
+    /// [`with_choices`](Self::with_choices) takes them, and list them anew
+    /// once a [`Shared`] value (or a [`Revision`](crate::Revision)) `choices`
+    /// read has changed. The value chosen stays chosen wherever it is in the
+    /// list then; one that isn't among the choices shows no choice until it
+    /// is.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// #[derive(Clone, PartialEq)]
+    /// struct Id(u32);
+    /// struct Calendar { id: Id, name: String }
+    ///
+    /// let calendars = shared(vec![Calendar { id: Id(7), name: "Home".into() }]);
+    /// let chosen = shared(Id(7));
+    /// let calendar = Dropdown::fit()
+    ///     .with_choices_from(calendars.map(|all| {
+    ///         all.iter().map(|c| (c.id.clone(), c.name.clone())).collect::<Vec<_>>()
+    ///     }))
+    ///     .bind(&chosen, |id| id);
+    /// # let _ = calendar;
+    /// ```
+    ///
+    /// There may be no choices for a time. The control then keeps the value
+    /// it has; asking for its [`value`](ValueWidget::value) panics if it never
+    /// had one, which a bound control always does.
+    pub fn with_choices_from<T, S, I>(
+        self,
+        mut choices: impl FnMut() -> I + 'static,
+    ) -> Choice<Dropdown, T>
+    where
+        T: Clone + PartialEq + 'static,
+        S: Into<String>,
+        I: IntoIterator<Item = (T, S)>,
+    {
+        let mut list = move || -> (Vec<T>, Vec<String>) {
+            choices().into_iter().map(|(v, l)| (v, l.into())).unzip()
+        };
+        let ((values, labels), mut reads) = track(&mut list);
+        let mut choice = Choice::with_values(self.with_items(labels), values.into())
+            .with_none(|d| d.set_selected(None));
+        choice.source = Some(ChoiceSource {
+            refresh: Box::new(move |choice| {
+                if !reads.changed() {
+                    return;
+                }
+                let ((values, labels), read) = track(&mut list);
+                reads = read;
+                if values[..] != choice.values[..] || labels != choice.widget.items() {
+                    choice.relist(values.into(), labels);
+                }
+            }),
+            // Brought up to date after every event: see `on_update`.
+            redraw: Redraw::polling(),
+        });
+        choice
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> Choice<Dropdown, T> {
+    /// List `values` as `labels` instead, with the same value chosen.
+    fn relist(&mut self, values: Rc<[T]>, labels: Vec<String>) {
+        let chosen = self.widget.selected_index();
+        let value = chosen
+            .and_then(|i| self.values.get(i).cloned())
+            .or(self.missing.take());
+        self.current.replace(values.clone());
+        self.values = values;
+        self.widget.set_items(labels);
+        match value {
+            Some(value) => self.set_value(value),
+            None => self.widget.set_selected(None),
+        }
     }
 }
 
@@ -1029,6 +1150,57 @@ mod tests {
                 modifiers: Modifiers::default(),
             },
         );
+    }
+
+    /// The value stays chosen wherever its choice is, and a value new to
+    /// the model along with its choice is shown at once.
+    #[test]
+    fn choices_from_a_model_follow_it() {
+        let all = shared(vec![(10, "ten"), (20, "twenty")]);
+        let chosen = shared(20);
+        let dropdown = Dropdown::fit()
+            .with_choices_from(all.map(Vec::clone))
+            .bind(&chosen, |c| c)
+            .shared();
+        let mut root = Column::new().add(dropdown.clone());
+        let mock = MockBackend::new(200, 160);
+        mock.render(&mut root);
+        let shown = || {
+            dropdown.with(|d| {
+                let index = d.selected_index()?;
+                Some(d.items()[index].clone())
+            })
+        };
+        assert_eq!(shown().as_deref(), Some("twenty"));
+
+        all.update(|a| a.insert(0, (5, "five")));
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(shown().as_deref(), Some("twenty"), "moved down");
+
+        all.update(|a| a.push((30, "thirty")));
+        chosen.set(30);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(shown().as_deref(), Some("thirty"), "new with its choice");
+
+        all.update(|a| a.retain(|(v, _)| *v != 30));
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!((shown(), chosen.get()), (None, 30), "gone, but kept");
+        all.set(Vec::new());
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!((shown(), chosen.get()), (None, 30));
+        all.set(vec![(1, "one"), (30, "THIRTY"), (40, "forty")]);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(shown().as_deref(), Some("THIRTY"), "back, by another name");
+
+        // The user chooses among what is listed now.
+        root.focus_first();
+        for key in [NamedKey::Down, NamedKey::Down, NamedKey::Enter] {
+            let modifiers = Modifiers::default();
+            let key = Key::Named(key);
+            mock.dispatch(&mut root, &Event::KeyDown { key, modifiers });
+        }
+        assert_eq!(chosen.get(), 40);
+        assert_eq!(shown().as_deref(), Some("forty"));
     }
 
     #[test]

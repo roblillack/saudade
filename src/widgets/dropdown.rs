@@ -69,6 +69,9 @@ pub struct Dropdown {
     /// What lists the items from a model, and what it read the last time it
     /// did: see [`Dropdown::with_items_from`].
     source: Option<(ItemSource, Option<Reads>)>,
+    /// An index asked for that the list doesn't reach yet: selected once it
+    /// does. See [`Dropdown::set_selected`].
+    awaited: Option<usize>,
     redraw: Redraw,
 }
 
@@ -97,6 +100,7 @@ impl Dropdown {
             scrollbar: ScrollBar::vertical(Rect::new(0, 0, 0, 0)),
             fit: false,
             source: None,
+            awaited: None,
             redraw: Redraw::new(),
         }
     }
@@ -133,7 +137,9 @@ impl Dropdown {
     /// [`Shared`](crate::Shared) value (or a [`Revision`](crate::Revision))
     /// `items` read has changed. The selection stays at its index, or goes to
     /// the first item if there are fewer now. A [fit](Self::fit) dropdown is
-    /// as wide as the items it lists as the window opens.
+    /// as wide as the items it lists as the window opens. For a value that
+    /// stays chosen as items come and go before it, see
+    /// [`with_choices_from`](Self::with_choices_from).
     ///
     /// ```
     /// # use saudade::*;
@@ -157,11 +163,16 @@ impl Dropdown {
 
     /// Replace every item. The current selection is kept if it still points at
     /// a valid row; otherwise it falls back to the first item (or `None` when
-    /// the list is now empty). Closes the popup.
+    /// the list is now empty). An index [asked for](Self::set_selected) before
+    /// there was an item for it is selected if there is one now. Closes the
+    /// popup.
     pub fn set_items(&mut self, items: Vec<String>) {
         let before = self.view();
         self.items = items;
         self.redraw.request();
+        if self.awaited.is_some_and(|i| i < self.items.len()) {
+            self.selected = self.awaited.take();
+        }
         self.selected = match self.selected {
             Some(i) if i < self.items.len() => Some(i),
             _ if self.items.is_empty() => None,
@@ -226,13 +237,15 @@ impl Dropdown {
             .map(String::as_str)
     }
 
-    /// Set the selection by index (clamped to a valid row, or cleared with
-    /// `None`). Does **not** fire `on_change` — it mirrors the convention of
+    /// Set the selection by index, or clear it with `None`. An index past the
+    /// last item shows no selection until [the items](Self::set_items) reach
+    /// it, unless something else is selected first. Does **not** fire `on_change` — it mirrors the convention of
     /// the other widgets' setters so programmatic updates can't loop back
     /// through a handler.
     pub fn set_selected(&mut self, idx: Option<usize>) {
         let before = self.view();
         self.selected = idx.filter(|&i| i < self.items.len());
+        self.awaited = idx.filter(|&i| i >= self.items.len());
         self.redraw_since(&before);
     }
 
@@ -475,6 +488,7 @@ impl Dropdown {
         }
         let changed = self.selected != Some(idx);
         self.selected = Some(idx);
+        self.awaited = None;
         if changed && let Some(mut handler) = self.on_change.take() {
             handler(self, ctx, idx);
             // A handler that set another one in its place keeps that.
@@ -883,6 +897,54 @@ mod tests {
         mock.dispatch(&mut root, &Event::Tick);
         assert_eq!(dropdown.with(|d| d.items().len()), 3);
         assert_eq!(dropdown.with(Dropdown::selected_index), Some(1));
+    }
+
+    /// The binding hears of a new index before the dropdown inside it lists
+    /// the item that has it.
+    #[test]
+    fn a_bound_index_may_come_with_or_before_its_item() {
+        use crate::{Column, ValueWidget, WidgetExt, shared};
+        let items = shared(vec!["Never".to_string()]);
+        let choice = shared(0_usize);
+        let dropdown = Dropdown::fit()
+            .with_items_from(items.map(Vec::clone))
+            .bind(&choice, |c| c)
+            .shared();
+        let mut root = Column::new().add(dropdown.clone());
+        let mock = MockBackend::new(200, 100);
+        mock.render(&mut root);
+        let shown = || dropdown.with(|d| d.selected_index());
+
+        items.update(|i| i.push("Weekly".into()));
+        choice.set(1);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(shown(), Some(1), "both at once");
+
+        choice.set(2);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(shown(), None);
+        items.update(|i| i.push("Monthly".into()));
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(shown(), Some(2), "the item later");
+    }
+
+    #[test]
+    fn an_awaited_index_gives_way_to_another_selection() {
+        let mut d = dropdown_with(2);
+        d.set_selected(Some(3));
+        d.set_selected(Some(1));
+        d.set_items((0..5).map(|i| i.to_string()).collect());
+        assert_eq!(d.selected_index(), Some(1));
+
+        d.set_selected(Some(7));
+        d.set_focused(true);
+        let backend = MockBackend::new(200, 200);
+        backend.dispatch(&mut d, &key(NamedKey::Down));
+        backend.dispatch(&mut d, &key(NamedKey::Enter));
+        let chosen = d.selected_index();
+        assert!(chosen.is_some());
+        d.set_items((0..9).map(|i| i.to_string()).collect());
+        assert_eq!(d.selected_index(), chosen);
     }
 
     fn dropdown_with(n: usize) -> Dropdown {

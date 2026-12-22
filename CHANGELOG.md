@@ -12,6 +12,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Dropdown::with_choices_from` lists choices of the app's own values from a
+  model, with the value bound chosen wherever it is in the list. A `Dropdown`
+  given an index before the item for it — as a bound one `with_items_from` a
+  model is, when both change at once — selects it once the item is there,
+  rather than never. (#200)
 - Enter ends the edit of a bound `TextInput` or `NumberInput`, as the focus
   leaving it does: `on_commit` runs, and the field shows the model again. A
   field whose draft the default button empties is empty for the next entry,
