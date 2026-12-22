@@ -14,7 +14,8 @@ use crate::widgets::{MenuItem, WithContextMenu};
 ///
 /// The ones that keep a widget in step with a model —
 /// [`update_with`](Self::update_with), [`enabled_when`](Self::enabled_when),
-/// [`visible_when`](Self::visible_when), [`watch`](Self::watch),
+/// [`visible_when`](Self::visible_when), [`enabled_on`](Self::enabled_on),
+/// [`visible_on`](Self::visible_on), [`watch`](Self::watch),
 /// [`on_commit`](Self::on_commit), [`repaint_on_change`](Self::repaint_on_change),
 /// and the [bindings](crate::ValueWidget::bind) — wrap it in an [`Updating`],
 /// and called on an `Updating`, they add to it rather than wrap it again: a
@@ -200,6 +201,42 @@ pub trait WidgetExt: Widget + Sized + 'static {
         Updating::new(self).visible_when(predicate)
     }
 
+    /// Enable the widget while `predicate` says so of `state` — an `Rc` of
+    /// the app's own model, say — as [`enabled_when`](Self::enabled_when)
+    /// does, with the predicate handed a clone of `state` it keeps, so it
+    /// needs no [`clone!`](crate::clone):
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// # use std::rc::Rc;
+    /// # #[derive(Default)] struct Doc { changed: Revision }
+    /// # impl Doc { fn can_undo(&self) -> bool { self.changed.track(); false } }
+    /// let doc = Rc::new(Doc::default());
+    /// let undo = Button::fit("&Undo").enabled_on(&doc, |d| d.can_undo());
+    /// # let _ = undo;
+    /// ```
+    ///
+    /// For a [`Shared`] model, [`Shared::map`] reads as well:
+    /// `.enabled_when(model.map(|m| …))`.
+    fn enabled_on<S: Clone + 'static>(
+        self,
+        state: &S,
+        predicate: impl FnMut(&S) -> bool + 'static,
+    ) -> Updating<Self> {
+        Updating::new(self).enabled_on(state, predicate)
+    }
+
+    /// Show the widget while `predicate` says so of `state`, as
+    /// [`visible_when`](Self::visible_when) does, with the predicate handed a
+    /// clone of `state` it keeps: see [`enabled_on`](Self::enabled_on).
+    fn visible_on<S: Clone + 'static>(
+        self,
+        state: &S,
+        predicate: impl FnMut(&S) -> bool + 'static,
+    ) -> Updating<Self> {
+        Updating::new(self).visible_on(state, predicate)
+    }
+
     /// Run `on_commit` each time the user is done editing a bound control in
     /// the widget — a [bound](crate::ValueWidget::bind) field, slider,
     /// checkbox, list or control of the app's own, anywhere inside it: when
@@ -354,6 +391,26 @@ impl<W: Widget + 'static> Updating<W> {
             reads,
         });
         self
+    }
+
+    /// See [`WidgetExt::enabled_on`].
+    pub fn enabled_on<S: Clone + 'static>(
+        self,
+        state: &S,
+        mut predicate: impl FnMut(&S) -> bool + 'static,
+    ) -> Self {
+        let state = state.clone();
+        self.enabled_when(move || predicate(&state))
+    }
+
+    /// See [`WidgetExt::visible_on`].
+    pub fn visible_on<S: Clone + 'static>(
+        self,
+        state: &S,
+        mut predicate: impl FnMut(&S) -> bool + 'static,
+    ) -> Self {
+        let state = state.clone();
+        self.visible_when(move || predicate(&state))
     }
 
     /// See [`WidgetExt::watch`].
