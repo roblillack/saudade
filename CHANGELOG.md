@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
+  `with_lines` fit a label whose text changes to more room than its first
+  text needs. The crud and preferences examples size their lists with
+  `List::fit`. (#189)
 - Time, threads, hints and closing: `sleep(duration)` is a future a task
   awaits to wait, which `MockBackend::advance` lets a test move on;
   `channel()` hands values from any thread to a task awaiting

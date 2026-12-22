@@ -132,7 +132,7 @@ fn summary(prefs: &Prefs) -> String {
 fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
     // The account selected, by its place in the list.
     let selected = shared(None::<usize>);
-    let list = List::new(Rect::sized(220, 96))
+    let list = List::fit(26, 5)
         .with_items_from(prefs.map(|p| {
             p.accounts
                 .iter()

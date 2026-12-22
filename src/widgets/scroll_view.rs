@@ -119,8 +119,10 @@ impl ScrollView {
         self.redraw.request();
     }
 
-    /// Scroll so that `rect`, in the child, shows: as little as that takes.
-    fn reveal(&mut self, rect: Rect) {
+    /// Scroll so that `rect`, in the child, shows: as little as that takes —
+    /// for a row the app selected, say. (The focus moving to a control out
+    /// of sight scrolls to it by itself.)
+    pub fn reveal(&mut self, rect: Rect) {
         let view = self.viewport();
         let offset = self.bar.value();
         let target = if rect.y < view.y {
