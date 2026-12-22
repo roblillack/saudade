@@ -24,6 +24,21 @@ impl ModifierScheme {
         }
     }
 
+    /// The modifiers of the `primary` role alone — ⌘ on macOS, Ctrl
+    /// elsewhere — as a shortcut like Copy is pressed with.
+    pub fn primary_modifiers(self) -> Modifiers {
+        match self {
+            ModifierScheme::Mac => Modifiers {
+                logo: true,
+                ..Modifiers::default()
+            },
+            ModifierScheme::Pc => Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+        }
+    }
+
     /// Whether `modifiers` hold the `primary` role — ⌘ on macOS, Ctrl
     /// elsewhere — alone or together with others. Text fields use it for their
     /// built-in Copy / Cut / Paste / Select All. As with [`Accel::matches`],

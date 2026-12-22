@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::event::{Event, EventCtx, Key, Modifiers, NamedKey};
+use crate::event::{EditCommand, EditCommands, Event, EventCtx, Key, Modifiers, NamedKey};
 use crate::geometry::{Rect, Size};
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -504,6 +504,23 @@ pub trait Widget {
         false
     }
 
+    /// Carry out an Edit menu's `command` — Cut, Copy, Paste, Undo — as the
+    /// widget with the keyboard focus, or pass it on to the focused one
+    /// inside: what a menu item made by
+    /// [`MenuItem::edit`](crate::MenuItem::edit) does. Whether it did. A
+    /// container passes it on to its focused child. Default: `false`.
+    fn edit(&mut self, _command: EditCommand, _ctx: &mut EventCtx) -> bool {
+        false
+    }
+
+    /// The edit commands the widget — or the focused one inside it, for a
+    /// container — can carry out now, and whether it takes text: what the
+    /// Edit menu is enabled from (see [`focused_edits`](crate::focused_edits)).
+    /// Default: none.
+    fn edit_commands(&self) -> EditCommands {
+        EditCommands::NONE
+    }
+
     /// Whether this widget is, or holds, a [default](crate::Button::with_default)
     /// button — not counting the ones in a dialog it holds, which keeps its
     /// own. The runtime asks after every event, see
@@ -653,6 +670,12 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
         self.borrow_mut().on_dialog_key(key, modifiers, ctx)
     }
+    fn edit(&mut self, command: EditCommand, ctx: &mut EventCtx) -> bool {
+        self.borrow_mut().edit(command, ctx)
+    }
+    fn edit_commands(&self) -> EditCommands {
+        self.borrow().edit_commands()
+    }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.borrow().collect_panes(out);
     }
@@ -761,6 +784,12 @@ impl Widget for Box<dyn Widget> {
     }
     fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
         (**self).on_dialog_key(key, modifiers, ctx)
+    }
+    fn edit(&mut self, command: EditCommand, ctx: &mut EventCtx) -> bool {
+        (**self).edit(command, ctx)
+    }
+    fn edit_commands(&self) -> EditCommands {
+        (**self).edit_commands()
     }
     fn has_default_button(&mut self) -> bool {
         (**self).has_default_button()

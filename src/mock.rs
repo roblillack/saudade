@@ -639,7 +639,12 @@ impl MockBackend {
         ctx.modifiers = self.modifiers.get();
         ctx.dragging_out = self.dragging_out.get();
         root.event(event, &mut ctx);
+        // An Edit menu's command, for the focused widget.
+        if let Some(command) = ctx.edit_request.take() {
+            root.edit(command, &mut ctx);
+        }
         self.redraw.update(root, &mut ctx);
+        crate::event::note_focused_edits(root.edit_commands());
         // The tasks the event woke, and what they changed, as the live
         // runtime runs them before it waits again.
         if crate::tasks::run_ready() {

@@ -537,6 +537,32 @@ fn spin_rect(rect: Rect) -> Rect {
 }
 
 impl Widget for NumberInput {
+    /// Carry out Cut, Copy, Paste and Select All as their shortcuts would,
+    /// so the number follows and the handlers hear of it.
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        use crate::event::EditCommand::*;
+        let key = match command {
+            Cut => 'x',
+            Copy => 'c',
+            Paste => 'v',
+            SelectAll => 'a',
+            Undo | Redo => return false,
+        };
+        let modifiers = crate::accel::ModifierScheme::native().primary_modifiers();
+        self.event(
+            &Event::KeyDown {
+                key: Key::Char(key),
+                modifiers,
+            },
+            ctx,
+        );
+        true
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        self.field.edit_commands()
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         NumberInput::set_enabled(self, enabled);
     }

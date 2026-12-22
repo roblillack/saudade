@@ -636,6 +636,9 @@ pub struct EventCtx {
     /// Where the caret of a widget that takes text input sits, set when it
     /// calls [`Self::set_ime_area`] — what keeps the input method enabled.
     pub(crate) ime_area: Option<Rect>,
+    /// The edit command a menu item asked the focused widget to carry out —
+    /// see [`Self::request_edit`].
+    pub(crate) edit_request: Option<EditCommand>,
 }
 
 impl EventCtx {
@@ -670,6 +673,7 @@ impl EventCtx {
             modifiers: Modifiers::default(),
             title_request: None,
             ime_area: None,
+            edit_request: None,
         }
     }
 
@@ -680,6 +684,13 @@ impl EventCtx {
             fullscreen,
             ..Self::new()
         }
+    }
+
+    /// Have the widget with the keyboard focus carry out `command` — cut what
+    /// is selected in the focused field, say — once the handler is done: what
+    /// a menu item made by [`MenuItem::edit`](crate::MenuItem::edit) does.
+    pub fn request_edit(&mut self, command: EditCommand) {
+        self.edit_request = Some(command);
     }
 
     /// Returns `true` if a widget has called [`Self::consume_event`] during
@@ -1524,4 +1535,86 @@ impl EventCtx {
     pub fn set_cursor(&mut self, cursor: Cursor) {
         self.cursor_request = Some(cursor);
     }
+}
+
+/// One of the commands of an Edit menu, carried out by the widget with the
+/// keyboard focus: see [`Widget::edit`](crate::Widget::edit) and
+/// [`MenuItem::edit`](crate::MenuItem::edit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EditCommand {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl EditCommand {
+    fn bit(self) -> u8 {
+        1 << self as u8
+    }
+}
+
+/// The [`EditCommand`]s a widget can carry out now, and whether it takes
+/// text: what [`Widget::edit_commands`](crate::Widget::edit_commands) says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct EditCommands {
+    commands: u8,
+    text: bool,
+}
+
+impl EditCommands {
+    /// None, from a widget that takes no text.
+    pub const NONE: Self = Self {
+        commands: 0,
+        text: false,
+    };
+
+    /// None yet, from a widget that takes text: a focused field, though
+    /// nothing in it can be cut.
+    pub const TEXT: Self = Self {
+        commands: 0,
+        text: true,
+    };
+
+    /// These, and `command` too if `can` says so.
+    pub fn with(mut self, command: EditCommand, can: bool) -> Self {
+        if can {
+            self.commands |= command.bit();
+        }
+        self
+    }
+
+    /// Whether `command` can be carried out.
+    pub fn contains(self, command: EditCommand) -> bool {
+        self.commands & command.bit() != 0
+    }
+
+    /// Whether they are a widget's that takes text: one the keys typed go
+    /// to, rather than a shortcut.
+    pub fn takes_text(self) -> bool {
+        self.text
+    }
+}
+
+thread_local! {
+    /// What the main window's focused widget could do after the last event:
+    /// see [`focused_edits`].
+    static FOCUSED_EDITS: std::cell::Cell<EditCommands> = const { std::cell::Cell::new(EditCommands::NONE) };
+}
+
+/// The [`EditCommand`]s the widget with the keyboard focus in the main
+/// window can carry out, as of the last event — and whether it takes text,
+/// so that a key the app handles itself can leave typing alone. A menu
+/// item made by [`MenuItem::edit`](crate::MenuItem::edit) is enabled from
+/// it.
+pub fn focused_edits() -> EditCommands {
+    FOCUSED_EDITS.get()
+}
+
+/// Note what `root`'s focused widget can do, after an event: see
+/// [`focused_edits`].
+pub(crate) fn note_focused_edits(edits: EditCommands) {
+    FOCUSED_EDITS.set(edits);
 }

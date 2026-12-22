@@ -1,6 +1,6 @@
 //! Widgets that wrap one other widget: [`Decorator`].
 
-use crate::event::{Event, EventCtx, Key, Modifiers};
+use crate::event::{EditCommand, EditCommands, Event, EventCtx, Key, Modifiers};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::redraw::Redraw;
@@ -239,6 +239,14 @@ pub trait Decorator {
     fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
         self.inner_mut().on_dialog_key(key, modifiers, ctx)
     }
+    /// See [`Widget::edit`].
+    fn edit(&mut self, command: EditCommand, ctx: &mut EventCtx) -> bool {
+        self.inner_mut().edit(command, ctx)
+    }
+    /// See [`Widget::edit_commands`].
+    fn edit_commands(&self) -> EditCommands {
+        self.inner().edit_commands()
+    }
     /// See [`Widget::collect_panes`].
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.inner().collect_panes(out);
@@ -342,6 +350,12 @@ impl<D: Decorator> Widget for D {
     }
     fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
         Decorator::on_dialog_key(self, key, modifiers, ctx)
+    }
+    fn edit(&mut self, command: EditCommand, ctx: &mut EventCtx) -> bool {
+        Decorator::edit(self, command, ctx)
+    }
+    fn edit_commands(&self) -> EditCommands {
+        Decorator::edit_commands(self)
     }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         Decorator::collect_panes(self, out);

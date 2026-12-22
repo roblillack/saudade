@@ -107,8 +107,8 @@ pub use dialogs::{
     ChoiceHandle, ConfirmHandle, DialogContent, DialogHandle, ModalHandle, PromptHandle,
 };
 pub use event::{
-    CloseOutcome, Cursor, DragData, DraggedFile, DropAction, Event, EventCtx, Ime, Key, Modifiers,
-    MouseButton, NamedKey,
+    CloseOutcome, Cursor, DragData, DraggedFile, DropAction, EditCommand, EditCommands, Event,
+    EventCtx, Ime, Key, Modifiers, MouseButton, NamedKey, focused_edits,
 };
 pub use font::{Font, FontFamily, FontMetrics, FontSet, FontStyle};
 pub use geometry::{Color, Point, Rect, Size};

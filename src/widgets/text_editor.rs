@@ -1753,6 +1753,44 @@ impl TextEditor {
 }
 
 impl Widget for TextEditor {
+    /// Carry out the Edit menu's commands as their shortcuts would, so the
+    /// editor's handlers hear of a change.
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        use crate::event::EditCommand::*;
+        let mut modifiers = self.scheme.primary_modifiers();
+        let key = match command {
+            Undo => 'z',
+            Redo => {
+                modifiers.shift = true;
+                'z'
+            }
+            Cut => 'x',
+            Copy => 'c',
+            Paste => 'v',
+            SelectAll => 'a',
+        };
+        self.event(
+            &Event::KeyDown {
+                key: Key::Char(key),
+                modifiers,
+            },
+            ctx,
+        );
+        true
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        use crate::event::EditCommand::*;
+        let writable = self.enabled && !self.read_only;
+        crate::event::EditCommands::TEXT
+            .with(Undo, writable && self.can_undo())
+            .with(Redo, writable && self.can_redo())
+            .with(Cut, writable && self.has_selection())
+            .with(Copy, self.has_selection())
+            .with(Paste, writable)
+            .with(SelectAll, true)
+    }
+
     /// Enter starts a new line, rather than pressing a dialog's default
     /// button — unless the editor is read-only.
     fn takes_key(&self, key: crate::event::Key, _modifiers: crate::event::Modifiers) -> bool {

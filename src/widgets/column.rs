@@ -707,6 +707,21 @@ impl Widget for Column {
             .any(|c| c.widget.accepts_accelerators())
     }
 
+    fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {
+        let Some(i) = self.focused else { return false };
+        self.children
+            .get_mut(i)
+            .is_some_and(|c| c.widget.edit(command, ctx))
+    }
+
+    fn edit_commands(&self) -> crate::event::EditCommands {
+        self.focused
+            .and_then(|i| self.children.get(i))
+            .map_or(crate::event::EditCommands::NONE, |c| {
+                c.widget.edit_commands()
+            })
+    }
+
     fn takes_key(&self, key: crate::event::Key, modifiers: crate::event::Modifiers) -> bool {
         self.focused
             .and_then(|i| self.children.get(i))

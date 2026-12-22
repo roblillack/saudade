@@ -5,7 +5,7 @@ use std::cell::{self, RefCell};
 use std::fmt;
 use std::rc::{Rc, Weak};
 
-use crate::event::{Event, EventCtx, Key, Modifiers};
+use crate::event::{EditCommand, EditCommands, Event, EventCtx, Key, Modifiers};
 use crate::geometry::Rect;
 use crate::painter::Painter;
 use crate::theme::Theme;
@@ -668,6 +668,12 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     }
     fn on_dialog_key(&mut self, key: Key, modifiers: Modifiers, ctx: &mut EventCtx) -> bool {
         self.with_mut(true, |w| w.on_dialog_key(key, modifiers, ctx))
+    }
+    fn edit(&mut self, command: EditCommand, ctx: &mut EventCtx) -> bool {
+        self.with_mut(true, |w| w.edit(command, ctx))
+    }
+    fn edit_commands(&self) -> EditCommands {
+        self.read(|w| w.edit_commands())
     }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.read(|w| w.collect_panes(out));

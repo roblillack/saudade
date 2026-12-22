@@ -2099,7 +2099,12 @@ impl AppHandler {
     /// Carry out what the widgets asked for while handling an event — or a
     /// menu item's callback, on macOS — through `ctx`.
     fn apply_ctx(&mut self, ctx: &mut EventCtx, event_loop: &ActiveEventLoop) {
+        // An Edit menu's command, for the focused widget.
+        if let Some(command) = ctx.edit_request.take() {
+            self.root.edit(command, ctx);
+        }
         self.redraw.update(&mut *self.root, ctx);
+        crate::event::note_focused_edits(self.root.edit_commands());
         #[cfg(target_os = "macos")]
         self.refresh_menu_keys();
         if ctx.paint_requested {
