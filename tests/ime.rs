@@ -291,7 +291,7 @@ fn an_editor_takes_no_text_while_read_only_or_its_menu_is_open() {
 #[test]
 fn a_number_field_takes_full_width_digits_and_nothing_else() {
     let number = Rc::new(RefCell::new(
-        NumberInput::new(FIELD).with_range(0.0, 1000.0),
+        NumberInput::new(FIELD).with_range(0.0..=1000.0),
     ));
     let mut root = Container::new(WINDOW.w, WINDOW.h).add(number.clone());
     let backend = MockBackend::new(WINDOW.w, WINDOW.h);

@@ -56,9 +56,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   through a list with the arrows, and `Dropdown::with_items_from` lists a
   dropdown's items from a model. Moving through a list with the arrows from
   outside it tells its `on_select` handler, as the list's own keys do. (#172)
-- Controls take the model's types: `ValueWidget::bind_num` binds a
-  `NumberInput` or a `Slider` to a field of any `Number` type — every integer
-  and float — `NumberInput::with_scale` shows a value multiplied, a fraction
+- Controls take the model's types: `NumberInput::with_scale` shows a value multiplied, a fraction
   as a percentage, and `Dropdown::with_choices` and
   `ButtonGroup::with_choices` choose a value of the app's own, an enum, as a
   `Choice` that binds to it. (#171)
@@ -419,6 +417,14 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- Numeric controls edit any number type: `ValueWidget::typed::<N>()` makes
+  a `NumberInput` or a `Slider` edit a `u16`, a `u8` or an `f32` — any
+  `Number` — as a `Typed` control that binds to such a field with `bind`,
+  `bind_with` or `bind_fn`, and takes its range in `N`. It replaces
+  `bind_num`. **Breaking:** `NumberInput::with_range` and `set_range` take
+  a `RangeInclusive` (`with_range(0.0..=200.0)`). `NumberFormat` holds a
+  unit, range, step, precision and scale as a constant several fields share
+  with `NumberInput::with_format`. (#180)
 - One wrapper keeps a widget in step with a model: `update_with`,
   `enabled_when`, `visible_when`, `watch`, `on_commit`,
   `repaint_on_change` and the bindings all return an `Updating<W>`, and

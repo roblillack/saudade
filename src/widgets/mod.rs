@@ -106,7 +106,7 @@ pub use menu::{Menu, MenuBar, MenuItem, MenuRole};
 pub(crate) use menu_host::MenuBarHost;
 pub use modal::Modal;
 pub(crate) use modal::ModalRequest;
-pub use number_input::NumberInput;
+pub use number_input::{NumberFormat, NumberInput};
 pub use progress_bar::ProgressBar;
 pub use rebuild::Rebuild;
 pub use row::Row;

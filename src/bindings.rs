@@ -17,11 +17,8 @@
 //! let form = Form::new()
 //!     // A field of the value's own type: a projection to it.
 //!     .row("&Server:", TextInput::fit(24).bind(&draft, |a| &mut a.server))
-//!     // Any other type: how to read it, and how to write it back.
-//!     .row_natural(
-//!         "&Port:",
-//!         NumberInput::fit(5).bind_with(&draft, |a| a.port.into(), |a, v| a.port = v as u16),
-//!     )
+//!     // A number of another type than the field's own `f64`:
+//!     .row_natural("&Port:", NumberInput::fit(5).typed::<u16>().bind(&draft, |a| &mut a.port))
 //!     .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls));
 //! # let _ = form;
 //! ```
@@ -40,6 +37,8 @@
 //! to read, write and watch its value: it then binds like the others.
 
 use std::cell::RefCell;
+use std::marker::PhantomData;
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use crate::event::EventCtx;
@@ -151,25 +150,18 @@ pub trait ValueWidget: Widget + Sized + 'static {
 
     /// Bind the control to `model` through `get`, which reads the value off
     /// the model, and `set`, which writes the user's changes back — for a
-    /// field of another type than the control's (an `f32` or `u16` in a
-    /// [`NumberInput`], an enum in a [`Dropdown`]), a value worked out from
-    /// several fields, or text that has to parse before it is kept (`set`
-    /// just leaves the model alone when it doesn't).
+    /// value worked out from several fields, or text that has to parse
+    /// before it is kept (`set` just leaves the model alone when it
+    /// doesn't). A number of another type than the control's binds with
+    /// [`typed`](Self::typed), and an enum with `with_choices` (see
+    /// [`Choice`]), each with plain [`bind`](Self::bind).
     ///
     /// ```
     /// # use saudade::*;
-    /// #[derive(Clone, Copy, PartialEq)]
-    /// enum Side { Outside, Inside }
     /// #[derive(Clone)]
-    /// struct Shadow { side: Side, blur: f32, color: u32 }
+    /// struct Shadow { color: u32, opacity: f32 }
     ///
-    /// let shadow = shared(Shadow { side: Side::Outside, blur: 4.0, color: 0x808080 });
-    /// let side = Dropdown::fit().with_items(["Outside", "Inside"]).bind_with(
-    ///     &shadow,
-    ///     |s| s.side as usize,
-    ///     |s, i| s.side = if i == 0 { Side::Outside } else { Side::Inside },
-    /// );
-    /// let blur = NumberInput::fit(4).bind_with(&shadow, |s| s.blur.into(), |s, v| s.blur = v as f32);
+    /// let shadow = shared(Shadow { color: 0x808080, opacity: 0.5 });
     /// let hex = TextInput::fit(7).bind_with(
     ///     &shadow,
     ///     |s| format!("#{:06x}", s.color),
@@ -179,7 +171,13 @@ pub trait ValueWidget: Widget + Sized + 'static {
     ///         }
     ///     },
     /// );
-    /// # let _ = (side, blur, hex);
+    /// // Visible while it isn't fully transparent.
+    /// let visible = Checkbox::fit("&Visible").bind_with(
+    ///     &shadow,
+    ///     |s| s.opacity > 0.0,
+    ///     |s, on| s.opacity = if on { 1.0 } else { 0.0 },
+    /// );
+    /// # let _ = (hex, visible);
     /// ```
     fn bind_with<M: 'static>(
         self,
@@ -247,11 +245,12 @@ pub trait ValueWidget: Widget + Sized + 'static {
         bind_to(self, get, set)
     }
 
-    /// Bind a numeric control — a [`NumberInput`], a [`Slider`] — to a
-    /// field of any [`Number`] type: an `f32`, a `u8`, a `u16` port. The
-    /// field is converted to the control's own type to be shown, and the
-    /// user's changes back to the field's, rounded to a whole number for an
-    /// integer field and kept to its range.
+    /// The control, editing a number of type `N` — an `f32`, a `u8`, a
+    /// `u16` port — rather than its own: a [`NumberInput`] edits an `f64`,
+    /// a [`Slider`] an `i32`. The value is converted to the control's type
+    /// to be shown, and the user's changes back to `N`, rounded to a whole
+    /// number for an integer type and kept to its range. Bound, it binds to
+    /// a field of type `N` with any of the `bind` methods:
     ///
     /// ```
     /// # use saudade::*;
@@ -259,28 +258,18 @@ pub trait ValueWidget: Widget + Sized + 'static {
     /// struct Account { port: u16, timeout: f32 }
     ///
     /// let draft = shared(Account { port: 993, timeout: 2.5 });
-    /// let port = NumberInput::fit(5).with_range(1.0, 65535.0).bind_num(&draft, |a| &mut a.port);
-    /// let timeout = NumberInput::fit(4).with_precision(1).bind_num(&draft, |a| &mut a.timeout);
+    /// let port = NumberInput::fit(5).typed::<u16>().with_range(1..=65535).bind(&draft, |a| &mut a.port);
+    /// let timeout = NumberInput::fit(4).with_precision(1).typed().bind(&draft, |a| &mut a.timeout);
     /// # let _ = (port, timeout);
     /// ```
-    fn bind_num<M: 'static, N: Number>(
-        self,
-        model: &Shared<M>,
-        field: impl Fn(&mut M) -> &mut N + 'static,
-    ) -> Updating<Self>
+    fn typed<N: Number>(self) -> Typed<Self, N>
     where
         Self::Value: Number,
     {
-        let field = Rc::new(field);
-        let read = field.clone();
-        let (read_model, write_model) = (model.clone(), model.clone());
-        self.bind_fn(
-            move || read_model.read_through(|m| Self::Value::from_f64(read(m).to_f64())),
-            move |value| {
-                let field = field.clone();
-                write_model.update(move |m| *field(m) = N::from_f64(value.to_f64()));
-            },
-        )
+        Typed {
+            widget: self,
+            number: PhantomData,
+        }
     }
 }
 
@@ -378,8 +367,8 @@ impl<V> std::fmt::Debug for Handlers<V> {
     }
 }
 
-/// A primitive number a numeric control can be [bound](ValueWidget::bind_num)
-/// to: every integer and float type.
+/// A primitive number a numeric control can edit as [`Typed`]: every
+/// integer and float type.
 pub trait Number: Copy + PartialEq + 'static {
     /// The number as an `f64`.
     fn to_f64(self) -> f64;
@@ -415,6 +404,89 @@ macro_rules! impl_number {
 
 impl_number!(int: i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 impl_number!(float: f32, f64);
+
+/// A numeric control editing a number of another type than its own: see
+/// [`ValueWidget::typed`].
+pub struct Typed<W, N> {
+    widget: W,
+    number: PhantomData<fn() -> N>,
+}
+
+impl<W, N> Typed<W, N> {
+    /// The control inside.
+    pub fn widget(&self) -> &W {
+        &self.widget
+    }
+
+    /// The control inside, to change.
+    pub fn widget_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<N: Number> Typed<NumberInput, N> {
+    /// Keep the value within `range`, given in the field's type:
+    /// `NumberInput::fit(5).typed::<u16>().with_range(1..=65535)`. See
+    /// [`NumberInput::set_range`].
+    pub fn with_range(mut self, range: RangeInclusive<N>) -> Self {
+        let (min, max) = range.into_inner();
+        self.widget.set_range(min.to_f64()..=max.to_f64());
+        self
+    }
+}
+
+impl<W, N> std::ops::Deref for Typed<W, N> {
+    type Target = W;
+    fn deref(&self) -> &W {
+        &self.widget
+    }
+}
+
+impl<W, N> std::ops::DerefMut for Typed<W, N> {
+    fn deref_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W: Widget, N> crate::decorator::Decorator for Typed<W, N> {
+    type Inner = W;
+    fn inner(&self) -> &W {
+        &self.widget
+    }
+    fn inner_mut(&mut self) -> &mut W {
+        &mut self.widget
+    }
+}
+
+impl<W, N> ValueWidget for Typed<W, N>
+where
+    W: ValueWidget,
+    W::Value: Number,
+    N: Number,
+{
+    type Value = N;
+
+    fn value(&self) -> N {
+        N::from_f64(self.widget.value().to_f64())
+    }
+
+    fn set_value(&mut self, value: N) {
+        self.widget.set_value(W::Value::from_f64(value.to_f64()));
+    }
+
+    fn on_edit(self, mut handler: impl FnMut(&mut EventCtx, &N) + 'static) -> Self {
+        Self {
+            widget: self
+                .widget
+                .on_edit(move |cx, value| handler(cx, &N::from_f64(value.to_f64()))),
+            number: PhantomData,
+        }
+    }
+
+    fn is_editing(&self) -> bool {
+        self.widget.is_editing()
+    }
+}
 
 /// A control choosing one of a few values of the app's own type — an enum,
 /// say — out of a [`Dropdown`] or a [`ButtonGroup`], which choose by index:
@@ -900,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_of_any_type_bind_to_numeric_controls() {
+    fn numeric_controls_edit_numbers_of_any_type() {
         #[derive(Clone, Default)]
         struct Shadow {
             port: u16,
@@ -915,19 +987,23 @@ mod tests {
             opacity: 0.25,
         });
         let port = NumberInput::fit(5)
-            .bind_num(&shadow, |s| &mut s.port)
+            .typed()
+            .bind(&shadow, |s| &mut s.port)
             .shared();
         let blur = NumberInput::fit(5)
             .with_precision(1)
-            .bind_num(&shadow, |s| &mut s.blur)
+            .typed()
+            .bind(&shadow, |s| &mut s.blur)
             .shared();
         let alpha = Slider::fit(0, 255)
-            .bind_num(&shadow, |s| &mut s.alpha)
+            .typed()
+            .bind(&shadow, |s| &mut s.alpha)
             .shared();
         let opacity = NumberInput::fit(4)
             .with_unit("%")
             .with_scale(100.0)
-            .bind_num(&shadow, |s| &mut s.opacity)
+            .typed()
+            .bind(&shadow, |s| &mut s.opacity)
             .shared();
         let mut root = Column::new()
             .add(port.clone())
@@ -936,10 +1012,14 @@ mod tests {
             .add(opacity.clone());
         let backend = MockBackend::new(300, 200);
         backend.render(&mut root);
-        assert_eq!(port.with(|p| p.widget().value()), 443.0);
-        assert_eq!(blur.with(|b| b.widget().value()), 2.5);
-        assert_eq!(alpha.with(|a| a.widget().value()), 128);
-        assert_eq!(opacity.with(|o| o.widget().value()), 0.25);
+        // Each shows the field, read in the field's own type …
+        assert_eq!(port.with(|p| p.widget().value()), 443_u16);
+        assert_eq!(blur.with(|b| b.widget().value()), 2.5_f32);
+        assert_eq!(alpha.with(|a| a.widget().value()), 128_u8);
+        assert_eq!(opacity.with(|o| o.widget().value()), 0.25_f32);
+        // … and in the control's.
+        assert_eq!(port.with(|p| p.widget().widget().value()), 443.0);
+        assert_eq!(alpha.with(|a| a.widget().widget().value()), 128);
 
         // Up on each writes the field back, in its own type.
         let up = |root: &mut Column| {

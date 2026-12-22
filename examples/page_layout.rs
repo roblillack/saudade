@@ -10,6 +10,11 @@
 //!   copies in whole numbers, each limited to its own range. The margins and
 //!   the scale show their unit inside the field.
 //!
+//! Every control is [bound](ValueWidget::bind) to one `PageSetup`: the margins
+//! share a [`NumberFormat`], and the number of copies is a `u32` the field
+//! edits as one ([`typed`](ValueWidget::typed)). The preview paints from the
+//! setup and [repaints](WidgetExt::repaint_on_change) when it changes.
+//!
 //! The number fields take nothing but numbers, and select theirs whenever they
 //! take the focus, so typing replaces it. Type into them, click or hold
 //! their arrows, press Up / Down or Page Up / Page Down, or turn the wheel over
@@ -18,11 +23,10 @@
 //! jumps to a control. OK prints the settings and closes the window.
 
 use saudade::{
-    App, Bevel, Button, ButtonGroup, Color, Container, Dropdown, EventCtx, FocusLabel, GroupButton,
-    Label, NumberInput, Painter, Rect, Redraw, Shared, SvgImage, Theme, Widget, WindowConfig,
-    clone, include_svg, shared,
+    App, Bevel, Button, ButtonGroup, Color, Container, Dropdown, FocusLabel, GroupButton, Label,
+    NumberFormat, NumberInput, Painter, Rect, Shared, SvgImage, Theme, ValueWidget, Widget,
+    WidgetExt, WindowConfig, clone, include_svg, shared,
 };
-
 const PORTRAIT: SvgImage = include_svg!("examples/assets/icons/portrait.svg");
 const LANDSCAPE: SvgImage = include_svg!("examples/assets/icons/landscape.svg");
 
@@ -61,6 +65,18 @@ const PAPERS: [Paper; 5] = [
 ];
 
 const ORIENTATIONS: [&str; 2] = ["Portrait", "Landscape"];
+
+/// The margins: 0–50 mm in half-millimetre steps, shown with one decimal.
+const MARGIN: NumberFormat = NumberFormat::new()
+    .with_unit("mm")
+    .with_range(0.0..=50.0)
+    .with_step(0.5)
+    .with_precision(1);
+/// The scale: 25–400 %, in steps of 5.
+const SCALE: NumberFormat = NumberFormat::new()
+    .with_unit("%")
+    .with_range(25.0..=400.0)
+    .with_step(5.0);
 
 /// Everything the dialog sets, shared by the widgets that change it and the
 /// ones that show it.
@@ -108,39 +124,20 @@ pub fn window() -> (WindowConfig, impl Widget) {
     // A margin field: 0–50 mm in half-millimetre steps, shown with one
     // decimal. `side` is its index into `PageSetup::margins`.
     let margin = |x, y, side: usize| {
-        let setup = setup.clone();
-        let value = setup.with(|s| s.margins[side]);
         NumberInput::new(Rect::new(x, y, 72, 24))
-            .with_range(0.0, 50.0)
-            .with_step(0.5)
-            .with_precision(1)
-            .with_unit("mm")
-            .with_value(value)
-            .on_change(move |_, _cx, mm| setup.update(move |s| s.margins[side] = mm))
+            .with_format(MARGIN)
+            .bind(&setup, move |s| &mut s.margins[side])
     };
-
     let scale = NumberInput::new(Rect::new(72, 184, 72, 24))
-        .with_unit("%")
-        .with_range(25.0, 400.0)
-        .with_step(5.0)
-        .with_value(100.0)
-        .on_change(clone!(setup, move |_, _cx, percent| {
-            setup.update(move |s| s.scale = percent)
-        }));
+        .with_format(SCALE)
+        .bind(&setup, |s| &mut s.scale);
     let copies = NumberInput::new(Rect::new(216, 184, 72, 24))
-        .with_range(1.0, 99.0)
-        .with_value(1.0)
-        .on_change(clone!(setup, move |_, _cx, n| {
-            setup.update(move |s| s.copies = n as u32)
-        }));
-
+        .typed::<u32>()
+        .with_range(1..=99)
+        .bind(&setup, |s| &mut s.copies);
     let paper = Dropdown::new(Rect::new(104, 16, 184, 24))
         .with_items(PAPERS.iter().map(|paper| paper.name))
-        .with_selected(setup.with(|s| s.paper))
-        .on_change(clone!(setup, move |_, _cx, index| {
-            setup.update(move |s| s.paper = index)
-        }));
-
+        .bind(&setup, |s| &mut s.paper);
     // The buttons are in the order of `ORIENTATIONS`, so the index of the
     // selected one is the orientation.
     let orientation = ButtonGroup::horizontal(Rect::new(104, 48, 184, 24))
@@ -148,10 +145,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             GroupButton::new(ORIENTATIONS[0]).with_icon(PORTRAIT),
             GroupButton::new(ORIENTATIONS[1]).with_icon(LANDSCAPE),
         ])
-        .with_selected(setup.with(|s| s.orientation))
-        .on_change(clone!(setup, move |_, _cx, index| {
-            setup.update(move |s| s.orientation = index)
-        }));
+        .bind(&setup, |s| &mut s.orientation);
 
     let ok = Button::new(Rect::new(320, 184, 60, 24), "OK")
         .with_default(true)
@@ -182,7 +176,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .add(scale)
         .add(caption(160, 184, 56, "&Copies:"))
         .add(copies)
-        .add(Preview::new(setup.clone()))
+        .add(Preview(setup.clone()).repaint_on_change())
         .add(ok)
         .add(cancel);
 
@@ -202,25 +196,10 @@ fn print_settings(setup: &PageSetup) {
 
 /// The page as set up, drawn to scale in [`PREVIEW`]: the sheet, a stack of
 /// sheets behind it for more than one copy, the margins as a dotted frame, and
-/// grey lines of text inside them, spaced by the scale.
-struct Preview {
-    setup: Shared<PageSetup>,
-    /// The setup as the last `on_update` saw it.
-    shown: PageSetup,
-    /// Polls: `on_update` runs after every event.
-    redraw: Redraw,
-}
-
-impl Preview {
-    fn new(setup: Shared<PageSetup>) -> Self {
-        let shown = setup.get();
-        Self {
-            setup,
-            shown,
-            redraw: Redraw::polling(),
-        }
-    }
-}
+/// grey lines of text inside them, spaced by the scale. It paints from the
+/// setup, so [repainted on change](WidgetExt::repaint_on_change) it follows
+/// every field.
+struct Preview(Shared<PageSetup>);
 
 /// How far each sheet behind the front one peeks out, in logical pixels.
 const STACK_OFFSET: i32 = 3;
@@ -231,26 +210,12 @@ const LINE_PITCH_MM: f64 = 7.0;
 const LINES: [f64; 11] = [1.0, 0.96, 1.0, 0.62, 0.0, 1.0, 0.92, 1.0, 0.98, 0.35, 0.0];
 
 impl Widget for Preview {
-    fn redraw_handle(&self) -> Option<&Redraw> {
-        Some(&self.redraw)
-    }
-
     fn bounds(&self) -> Rect {
         PREVIEW
     }
 
-    /// The fields' handlers change the setup: repaint the preview when they
-    /// did.
-    fn on_update(&mut self, ctx: &mut EventCtx) {
-        let setup = self.setup.get();
-        if setup != self.shown {
-            self.shown = setup;
-            ctx.request_paint_rect(PREVIEW);
-        }
-    }
-
     fn paint(&mut self, painter: &mut Painter, theme: &Theme) {
-        let setup = self.setup.get();
+        let setup = self.0.get();
         painter.fill_rect(PREVIEW, theme.face);
         painter.sunken_bevel(PREVIEW, theme.highlight, theme.shadow);
         painter.stroke_rect(PREVIEW, theme.border);
