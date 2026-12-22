@@ -15,7 +15,7 @@ use crate::theme::Theme;
 use crate::widget::Widget;
 use crate::widget_ext::WidgetExt;
 use crate::widgets::{
-    Align, Canvas, Column, DialogFrame, FocusLabel, Form, NumberInput, Row, Slider, TextInput,
+    Align, Canvas, Column, DialogFrame, FocusLabel, Form, NumberInput, Part, Row, Slider, TextInput,
 };
 
 /// The basic colors of the Windows 3.1 Color dialog, row by row.
@@ -173,19 +173,21 @@ impl ColorDialog {
                     move |c| channel(*c, i),
                     move |c, v| *c = with_channel(*c, i, v),
                 );
-            form = form.row_with(caption, slider, number);
+            form = form.row_parts(caption, [Part::fill(slider), Part::natural(number)]);
         }
-        let form = form.row_natural(
+        let form = form.row_parts(
             "&Hex:",
-            TextInput::fit(7).with_select_all(true).bind_with(
-                &color,
-                |c| hex(*c),
-                |c, text| {
-                    if let Some(parsed) = parse_hex(&text, c.alpha()) {
-                        *c = parsed;
-                    }
-                },
-            ),
+            [Part::natural(
+                TextInput::fit(7).with_select_all(true).bind_with(
+                    &color,
+                    |c| hex(*c),
+                    |c, text| {
+                        if let Some(parsed) = parse_hex(&text, c.alpha()) {
+                            *c = parsed;
+                        }
+                    },
+                ),
+            )],
         );
         // What the dialog hands back as it is accepted is the color as it is
         // then: the slot follows it, and is read only on OK.

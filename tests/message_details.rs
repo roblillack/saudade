@@ -50,13 +50,13 @@ fn a_message_box_seats_its_details_and_tabs_into_them() {
         })
         .shared();
     let card = Form::new()
-        .row_natural("Phone:", Label::fit("+49 30 1234567"))
-        .row_natural(
+        .row("Phone:", Label::fit("+49 30 1234567"))
+        .row(
             "E-mail:",
             Label::fit("ada.lovelace@analytical-engine.example"),
         )
-        .row_natural("Address:", Label::fit("12 St James's Square\nLondon"))
-        .row_natural("", copy.clone());
+        .row("Address:", Label::fit("12 St James's Square\nLondon"))
+        .row("", copy.clone());
     dialogs::show_info("Address", "Ada Lovelace").with_details(card);
     backend.render(&mut root);
     assert_eq!(backend.dialogs()[0].buttons, ["OK"]);
@@ -83,7 +83,7 @@ fn a_choice_box_with_details_still_chooses() {
     backend.render(&mut root);
     let chosen = Rc::new(Cell::new(None));
     dialogs::show_choice("Calendar Event", "Team sync")
-        .with_details(Form::new().row_natural("When:", Label::fit("Monday, 10:00–10:30")))
+        .with_details(Form::new().row("When:", Label::fit("Monday, 10:00–10:30")))
         .with_choice(1, "&Join Call")
         .with_icon(saudade::DialogIcon::Info)
         .on_accept({
@@ -97,7 +97,7 @@ fn a_choice_box_with_details_still_chooses() {
     assert_eq!(chosen.get(), None, "Enter presses Cancel, the default");
 
     dialogs::show_choice("Calendar Event", "Team sync")
-        .with_details(Form::new().row_natural("When:", Label::fit("Monday, 10:00–10:30")))
+        .with_details(Form::new().row("When:", Label::fit("Monday, 10:00–10:30")))
         .with_choice(1, "&Join Call")
         .on_accept({
             let chosen = chosen.clone();
