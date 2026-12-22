@@ -113,25 +113,25 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
                     cx.request_paint();
                 }))
                 .with_accel(Accel::primary('z'))
-                .with_enabled(clone!(editor, move || editor.with(TextEditor::can_undo))),
+                .with_enabled(editor.map(TextEditor::can_undo)),
                 MenuItem::action("&Redo", clone!(editor, move |cx| {
                     editor.update(TextEditor::redo);
                     cx.request_paint();
                 }))
                 .with_accel(Accel::primary('z').shift())
-                .with_enabled(clone!(editor, move || editor.with(TextEditor::can_redo))),
+                .with_enabled(editor.map(TextEditor::can_redo)),
                 MenuItem::separator(),
                 MenuItem::action("Cu&t", clone!(editor, move |cx| {
                     editor.update(TextEditor::cut);
                     cx.request_paint();
                 }))
                 .with_accel(Accel::primary('x'))
-                .with_enabled(clone!(editor, move || editor.with(TextEditor::has_selection))),
+                .with_enabled(editor.map(TextEditor::has_selection)),
                 MenuItem::action("&Copy", clone!(editor, move |_cx| {
                     editor.update(TextEditor::copy);
                 }))
                 .with_accel(Accel::primary('c'))
-                .with_enabled(clone!(editor, move || editor.with(TextEditor::has_selection))),
+                .with_enabled(editor.map(TextEditor::has_selection)),
                 MenuItem::action("&Paste", clone!(editor, move |cx| {
                     editor.update(TextEditor::paste);
                     cx.request_paint();

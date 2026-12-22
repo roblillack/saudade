@@ -70,12 +70,12 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// ```
     /// # use saudade::*;
     /// let active = shared(false);
-    /// let input = TextInput::fit(16).enabled_when(clone!(active, move || active.get()));
+    /// let input = TextInput::fit(16).enabled_when(active.map(|a| *a));
     /// let offsets = Row::new()
     ///     .with_spacing(6)
     ///     .add(NumberInput::fit(5))
     ///     .add(NumberInput::fit(5))
-    ///     .enabled_when(clone!(active, move || active.get()));
+    ///     .enabled_when(active.map(|a| *a));
     /// # let _ = (input, offsets);
     /// ```
     fn enabled_when(self, predicate: impl FnMut() -> bool + 'static) -> Updating<Self> {
@@ -192,7 +192,7 @@ pub trait WidgetExt: Widget + Sized + 'static {
     ///     .add(
     ///         Form::new()
     ///             .row("&Proxy:", TextInput::fit(24))
-    ///             .visible_when(clone!(advanced, move || advanced.get())),
+    ///             .visible_when(advanced.map(|a| *a)),
     ///     );
     /// # let _ = form;
     /// ```
@@ -273,7 +273,7 @@ struct Visibility {
 /// let draft = shared(Account::default());
 /// let name: Updating<TextInput> = TextInput::fit(24)
 ///     .bind(&draft, |a| &mut a.name)
-///     .enabled_when(clone!(draft, move || draft.with(|a| a.active)))
+///     .enabled_when(draft.map(|a| a.active))
 ///     .on_commit(|_| println!("Edited."));
 /// // It reads like the field inside:
 /// assert_eq!(name.text(), "");

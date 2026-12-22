@@ -72,10 +72,7 @@ fn build_app() -> (Shared<i32>, Shared<String>, Column) {
         .with_padding(16)
         .with_spacing(6)
         .add(Label::fit("Dialogs").with_size(16.0))
-        .add(Label::from(clone!(value, move || format!(
-            "Current value: {}",
-            value.get()
-        ))))
+        .add(Label::from(value.map(|v| format!("Current value: {v}"))))
         .add(
             Button::fit("&Information message").on_click(clone!(status, move |_, cx| {
                 cx.show_info("Information", "Your changes have been saved.");
@@ -124,7 +121,7 @@ fn build_app() -> (Shared<i32>, Shared<String>, Column) {
         )
         .add(Button::fit("&Form…").on_click(clone!(status, move |_, cx| add_account(cx, &status))))
         .add(Button::fit("F&low of dialogs…").on_click(clone!(status, move |_, _| flow(&status))))
-        .add(Label::from(clone!(status, move || status.get())).with_color(Color::MID_GRAY));
+        .add(Label::from(status.map(String::clone)).with_color(Color::MID_GRAY));
 
     (value, status, root)
 }
@@ -198,7 +195,7 @@ fn number_dialog(value: &Shared<i32>) -> DialogFrameBuilder {
     let body = Column::new()
         .with_spacing(10)
         .add(Label::fit("Drag to set the value (previews live):"))
-        .add(Label::from(clone!(value, move || value.get().to_string())).with_size(24.0))
+        .add(Label::from(value.map(i32::to_string)).with_size(24.0))
         .add(Slider::fit(0, 100).bind(value, |v| v));
     DialogFrame::ok_cancel(body)
 }

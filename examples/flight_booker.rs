@@ -105,18 +105,11 @@ pub fn window() -> (WindowConfig, impl Widget) {
     let start = TextInput::fit(10).bind(&booking, |b| &mut b.start);
     let back = TextInput::fit(10)
         .bind(&booking, |b| &mut b.back)
-        .enabled_when(clone!(booking, move || booking.with(|b| b.kind == Kind::Return)));
+        .enabled_when(booking.map(|b| b.kind == Kind::Return));
 
     let marker = |bad: fn(&Booking) -> bool| {
-        Label::from(clone!(booking, move || {
-            if booking.with(bad) {
-                "invalid date"
-            } else {
-                ""
-            }
-            .to_string()
-        }))
-        .with_color(Color::RED)
+        Label::from(booking.map(move |b| if bad(b) { "invalid date" } else { "" }))
+            .with_color(Color::RED)
     };
 
     let book = Button::fit("Book")
@@ -124,7 +117,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
         .on_click(clone!(booking, move |_, cx| {
             cx.show_info("Flight booked", booking.with(Booking::confirmation));
         }))
-        .enabled_when(clone!(booking, move || booking.with(Booking::can_book)));
+        .enabled_when(booking.map(Booking::can_book));
 
     let root = Column::new()
         .with_padding(16)

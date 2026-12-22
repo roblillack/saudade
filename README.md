@@ -1018,7 +1018,7 @@ like `Label::fit`:
 
 ```rust
 let clock = shared(Clock::default());
-let elapsed = Label::from(clone!(clock, move || format!("{:.1} s", clock.get().elapsed)));
+let elapsed = Label::from(clock.map(|c| format!("{:.1} s", c.elapsed)));
 ```
 
 That is the short way to say `Label::fit(…).update_with(…)` (see "Widgets
@@ -2567,7 +2567,7 @@ does it for the rows the closure adds:
 let remove = Button::fit("&Remove").enabled_when(clone!(list, move || has_selection(&list)));
 let form = Form::new()
     .unlabeled(Checkbox::fit("&Sync automatically").bind(&prefs, |p| &mut p.sync))
-    .enabled_group(clone!(prefs, move || prefs.with(|p| p.sync)), |form| {
+    .enabled_group(prefs.map(|p| p.sync), |form| {
         form.row_natural("E&very:", interval)
     });
 ```

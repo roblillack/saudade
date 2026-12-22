@@ -12,6 +12,11 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `Shared::map(f)`, a closure that reads `f` of the value each time it
+  runs and holds a handle of its own: `.enabled_when(selected.map(Option::is_some))`,
+  `Label::from(clock.map(|c| format!("{} s", c.duration)))`, a menu item's
+  `with_enabled(editor.map(TextEditor::can_undo))`, without a `clone!` to
+  move a handle in. The examples read their models with it. (#182)
 - Tests without coordinates: `MockBackend::click(root, label)` clicks a
   button or a checkbox by its label, in the topmost dialog if one is open;
   `MockBackend::focus(root, caption)` presses the Alt and the letter a

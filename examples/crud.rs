@@ -69,7 +69,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
             people.update(move |p| p.push(person));
             selected.set(Some(people.with(Vec::len) - 1));
         }))
-        .enabled_when(clone!(draft, move || draft.with(Person::has_name)));
+        .enabled_when(draft.map(Person::has_name));
 
     // BU — replace the selected person in place; the list keeps them selected
     // if their new surname still matches the filter.
@@ -94,7 +94,7 @@ pub fn window() -> (WindowConfig, impl Widget) {
                 people.update(move |p| p.remove(i));
             }
         }))
-        .enabled_when(clone!(selected, move || selected.get().is_some()));
+        .enabled_when(selected.map(Option::is_some));
 
     // The filter on top; the list with the name fields beside it; the buttons
     // underneath. The window is as big as that.

@@ -138,7 +138,7 @@ impl Dropdown {
     /// ```
     /// # use saudade::*;
     /// let calendars = shared(vec!["Home".to_string(), "Work".to_string()]);
-    /// let calendar = Dropdown::fit().with_items_from(clone!(calendars, move || calendars.get()));
+    /// let calendar = Dropdown::fit().with_items_from(calendars.map(Vec::clone));
     /// # let _ = calendar;
     /// ```
     pub fn with_items_from<I, S>(mut self, mut items: impl FnMut() -> I + 'static) -> Self
