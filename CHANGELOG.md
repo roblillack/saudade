@@ -26,6 +26,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
   number, a button group, a color button — as wide as it is, and stretches
   the others, as do `row_top` and `unlabeled`: `Widget::stretches` says
   which, `true` unless a control of the app's own says otherwise. (#195)
+- `Form` has no `row_natural` and `row_with`: `row` leaves a control as wide
+  as it is by itself, and `row_parts` says how wide each control of a row is
+  — `[Part::fill(slider), Part::natural(number)]`, or
+  `[Part::natural(field)]` for a text field that keeps its size. (#196)
 - `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
   `with_lines` fit a label whose text changes to more room than its first
   text needs. The crud and preferences examples size their lists with
@@ -224,8 +228,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
   error line: for a dialog whose content's own handlers — a list's
   activation, a button of its own — decide. (#155)
 - `Form`: two-column form layout widget that aligns `&`-marked `FocusLabel`
-  captions on the left with typed controls on the right (`row`, `row_natural`,
-  `row_with`, `unlabeled`, wrapped `note`, `full_width`, `with_field_width`),
+  captions on the left with typed controls on the right (`row`,
+  `unlabeled`, wrapped `note`, `full_width`, `with_field_width`),
   and propagates nested
   `FocusLabel` mnemonics through `Column` / `Row`. (#154)
 - Single-line text prompts: `EventCtx::show_prompt(title, label, initial)` and
@@ -638,7 +642,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 - Tab reaches every control behind a `Shared<W>`: `Shared` now passes on
   `focus_next`, `focus_last` and `focus_count`, so the second control of a
-  `Form` row (`row_with`, a `Row` of fields) and every button of a
+  `Form` row (`row_parts`, a `Row` of fields) and every button of a
   `DialogFrame`'s bar are Tab stops of their own, and Shift+Tab into them
   lands on the last.
 - A `&` mnemonic inside a `Column` or `Container` works while the focus is

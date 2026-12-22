@@ -218,48 +218,6 @@ impl Form {
         self.inner.push(row);
     }
 
-    /// Add a labeled row whose `control` keeps its natural width instead of
-    /// stretching across the right column — e.g. a date, time, or numeric
-    /// input or a short dropdown.
-    pub fn row_natural(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
-        self.push_row_natural(label, control);
-        self
-    }
-
-    fn push_row_natural(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
-        let natural = Row::new()
-            .with_align(Align::Center)
-            .add(control)
-            .add_fill(Spacer(Rect::sized(0, 0)));
-        self.push_row(label, natural);
-    }
-
-    /// Add a labeled row whose right column holds `control` (filling) beside a
-    /// natural-sized `trailing` widget (such as a `"…"` button or unit label).
-    pub fn row_with(
-        mut self,
-        label: impl AsRef<str>,
-        control: impl Widget + 'static,
-        trailing: impl Widget + 'static,
-    ) -> Self {
-        self.push_row_with(label, control, trailing);
-        self
-    }
-
-    fn push_row_with(
-        &mut self,
-        label: impl AsRef<str>,
-        control: impl Widget + 'static,
-        trailing: impl Widget + 'static,
-    ) {
-        let pair = Row::new()
-            .with_spacing(TRAILING_GAP)
-            .with_align(Align::Center)
-            .add_fill(control)
-            .add(trailing);
-        self.push_row(label, pair);
-    }
-
     /// Add a labeled row whose right column holds several `parts` side by
     /// side — X and Y fields, a slider and the number beside it, a group of
     /// toggles and a field — each [filling](Part::fill) what the others
@@ -275,7 +233,10 @@ impl Form {
     ///         Part::natural(Label::fit("Y")),
     ///         Part::fill(NumberInput::fit(5)),
     ///     ])
-    ///     .row_parts("&Opacity:", [Part::fill(Slider::fit(0, 100)), Part::fixed(NumberInput::fit(3), 48)]);
+    ///     .row_parts("&Opacity:", [Part::fill(Slider::fit(0, 100)), Part::fixed(NumberInput::fit(3), 48)])
+    ///     // A field beside its button, and one kept as short as what goes in it.
+    ///     .row_parts("&Folder:", [Part::fill(TextInput::fit(24)), Part::natural(Button::fit("…"))])
+    ///     .row_parts("&Zip:", [Part::natural(TextInput::fit(5))]);
     /// # let _ = form;
     /// ```
     pub fn row_parts(
@@ -386,7 +347,7 @@ impl Form {
     /// let form = Form::new()
     ///     .row("&Blur:", Slider::fit(0, 40))
     ///     .enabled_group(outside.map(|o| *o), |form| {
-    ///         form.row_natural(
+    ///         form.row(
     ///             "&Scale:",
     ///             Row::new()
     ///                 .with_spacing(6)
@@ -431,14 +392,14 @@ impl Form {
     /// enum Repeat { Never, Weekly }
     /// let repeat = shared(Repeat::Never);
     /// let form = Form::new()
-    ///     .row_natural(
+    ///     .row(
     ///         "&Repeat:",
     ///         Dropdown::fit()
     ///             .with_choices([(Repeat::Never, "Never"), (Repeat::Weekly, "Every week")])
     ///             .bind(&repeat, |r| r),
     ///     )
     ///     .visible_group(repeat.map(|r| *r == Repeat::Weekly), |form| {
-    ///         form.row_natural("&Until:", TextInput::fit(10))
+    ///         form.row_parts("&Until:", [Part::natural(TextInput::fit(10))])
     ///     });
     /// # let _ = form;
     /// ```
@@ -645,7 +606,10 @@ mod tests {
 
         let mut form = Form::new()
             .row("&ID:", short.clone())
-            .row_with("&Description:", long.clone(), extra.clone())
+            .row_parts(
+                "&Description:",
+                [Part::fill(long.clone()), Part::natural(extra.clone())],
+            )
             .unlabeled(check.clone())
             .note("Shown in tooltips.");
 
@@ -696,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn form_note_wraps_long_text_and_row_natural_keeps_control_width() {
+    fn form_note_wraps_long_text_and_a_natural_part_keeps_its_width() {
         let font = include_bytes!("../../tests/fonts/DejaVuSans.ttf").to_vec();
         let backend = MockBackend::new(600, 300)
             .with_sans_font(crate::Font::from_sans_bytes(font).expect("bundled DejaVuSans.ttf"));
@@ -708,7 +672,7 @@ mod tests {
 
         let mut form = Form::new()
             .row("&Client ID:", wide.clone())
-            .row_natural("&Port:", narrow.clone())
+            .row_parts("&Port:", [Part::natural(narrow.clone())])
             .note(paragraph);
 
         let note = form.notes[0].clone();
@@ -728,7 +692,7 @@ mod tests {
         backend.render(&mut form);
         assert!(
             narrow.bounds().w < wide.bounds().w,
-            "row_natural keeps narrow control ({}) smaller than filling row ({})",
+            "a natural part keeps narrow control ({}) smaller than filling row ({})",
             narrow.bounds().w,
             wide.bounds().w
         );
@@ -798,8 +762,8 @@ mod tests {
         let divider = Bevel::horizontal().shared();
 
         let mut form = Form::new()
-            .row_natural("&Blur:", num.clone())
-            .row_natural("&Kind:", group.clone())
+            .row("&Blur:", num.clone())
+            .row("&Kind:", group.clone())
             .full_width(divider.clone())
             .unlabeled(check.clone());
 
@@ -863,15 +827,10 @@ mod tests {
             .bind(&draft, |s| &mut s.turn)
             .shared();
 
-        let mut form = Form::new()
-            .row_natural("&Scale:", scale.clone())
-            .enabled_group(
-                crate::clone!(draft, move || !draft.with(|s| s.inner)),
-                |g| {
-                    g.row_natural("A&nchor:", anchor.clone())
-                        .unlabeled(turn.clone())
-                },
-            );
+        let mut form = Form::new().row("&Scale:", scale.clone()).enabled_group(
+            crate::clone!(draft, move || !draft.with(|s| s.inner)),
+            |g| g.row("A&nchor:", anchor.clone()).unlabeled(turn.clone()),
+        );
 
         let backend = MockBackend::new(400, 240);
         backend.render(&mut form);
@@ -897,7 +856,7 @@ mod tests {
         let x = NumberInput::fit(4).shared();
         let y = NumberInput::fit(4).shared();
         let mut form = Form::new().enabled_group(crate::clone!(on, move || on.get()), |form| {
-            form.row_natural("&Scale:", Row::new().add(x.clone()).add(y.clone()))
+            form.row("&Scale:", Row::new().add(x.clone()).add(y.clone()))
         });
         let backend = MockBackend::new(300, 100);
         backend.render(&mut form);
@@ -954,20 +913,20 @@ mod tests {
                     .with_password(true)
                     .bind(d, |c| &mut c.password),
             )
-            .row_natural(
+            .row(
                 "&Priority:",
                 Dropdown::fit()
                     .with_items(["None", "High", "Low"])
                     .bind(d, |c| &mut c.priority),
             )
-            .row_natural(
+            .row(
                 "&Kind:",
                 ButtonGroup::fit_horizontal()
                     .with_buttons(["Personal", "Work"])
                     .bind(d, |c| &mut c.kind),
             )
             .row("&Rating:", Slider::fit(0, 10).bind(d, |c| &mut c.rating))
-            .row_natural("&Weight:", NumberInput::fit(6).bind(d, |c| &mut c.weight))
+            .row("&Weight:", NumberInput::fit(6).bind(d, |c| &mut c.weight))
             .unlabeled(Checkbox::fit("&Favorite").bind(d, |c| &mut c.favorite))
             .note("Saved locally.");
 

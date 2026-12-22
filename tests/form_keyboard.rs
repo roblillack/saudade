@@ -5,8 +5,8 @@
 use saudade::mock::MockBackend;
 use saudade::{
     Button, ButtonGroup, Checkbox, Column, DialogFrame, Dropdown, Event, FocusLabel, Form, Key,
-    List, ListItem, Modifiers, NamedKey, NumberInput, Rect, Shared, Slider, TextEditor, TextInput,
-    ValueWidget, Widget, WidgetExt, dialogs,
+    List, ListItem, Modifiers, NamedKey, NumberInput, Part, Rect, Shared, Slider, TextEditor,
+    TextInput, ValueWidget, Widget, WidgetExt, dialogs,
 };
 
 fn key_down(key: Key, modifiers: Modifiers) -> Event {
@@ -38,7 +38,13 @@ fn tab_reaches_every_control_of_a_form_row() {
     let text = TextInput::fit(8).shared();
     let mut root = Column::new().add(
         Form::new()
-            .row_with("&A:", Slider::fit(0, 10), number.clone())
+            .row_parts(
+                "&A:",
+                [
+                    Part::fill(Slider::fit(0, 10)),
+                    Part::natural(number.clone()),
+                ],
+            )
             .row("&B:", text.clone()),
     );
     let backend = MockBackend::new(320, 200);
@@ -155,7 +161,7 @@ fn enter_in_a_list_opened_from_the_keyboard_picks_rather_than_presses_ok() {
     backend.render(&mut root);
     dialogs::show_dialog(
         "T",
-        DialogFrame::ok_cancel(Form::new().row_natural("&Pick:", pick.clone())),
+        DialogFrame::ok_cancel(Form::new().row("&Pick:", pick.clone())),
     )
     .on_accept(saudade::clone!(accepted, move |_, _| accepted.set(true)));
     backend.render(&mut root);
@@ -292,9 +298,15 @@ fn shift_tab_between_the_buttons_focuses_one_widget() {
         "Color",
         DialogFrame::ok_cancel(
             Form::new()
-                .row_with("&Red:", red_s.clone(), red_n.clone())
-                .row_with("Bl&ue:", blue_s.clone(), blue_n.clone())
-                .row_natural("&Hex:", hex.clone()),
+                .row_parts(
+                    "&Red:",
+                    [Part::fill(red_s.clone()), Part::natural(red_n.clone())],
+                )
+                .row_parts(
+                    "Bl&ue:",
+                    [Part::fill(blue_s.clone()), Part::natural(blue_n.clone())],
+                )
+                .row_parts("&Hex:", [Part::natural(hex.clone())]),
         ),
     );
     backend.render(&mut root);
@@ -353,7 +365,7 @@ fn a_mnemonic_focuses_the_first_control_of_its_row() {
     let rows = [(); 3].map(|_| (Slider::fit(0, 255).shared(), NumberInput::fit(3).shared()));
     let mut form = Form::new();
     for ((s, n), caption) in rows.iter().zip(["&Red:", "&Green:", "&Blue:"]) {
-        form = form.row_with(caption, s.clone(), n.clone());
+        form = form.row_parts(caption, [Part::fill(s.clone()), Part::natural(n.clone())]);
     }
     let mut root = Column::new();
     let backend = MockBackend::new(500, 400);
@@ -461,10 +473,10 @@ fn keys_typed_in_one_field_leave_the_other_rows_alone() {
     let target = TextInput::fit(8).shared();
     let form = Form::new()
         .row("&Text:", text.clone())
-        .row_natural("&Number:", number.clone())
+        .row("&Number:", number.clone())
         .row("&Slider:", slider.clone())
-        .row_natural("&Pick:", pick.clone())
-        .row_natural("&Group:", group.clone())
+        .row("&Pick:", pick.clone())
+        .row("&Group:", group.clone())
         .unlabeled(check.clone())
         .row_top("&Editor:", editor.clone())
         .row_top("&List:", list.clone())
