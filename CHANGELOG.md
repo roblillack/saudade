@@ -19,6 +19,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - A bound `Choice` that shows no choice, for a value that isn't among them,
   shows the first one when the model changes to it, rather than still none.
   (#193)
+- `focused_edits()`, `dialogs::any_open()` and `dialogs::top_title()` are
+  followed by the closures that read them, as `hint()` is: an `enabled_when`
+  that also reads a `Shared` no longer misses their changes. (#194)
 - `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
   `with_lines` fit a label whose text changes to more room than its first
   text needs. The crud and preferences examples size their lists with

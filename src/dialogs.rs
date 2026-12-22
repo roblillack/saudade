@@ -51,6 +51,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::Revision;
 use crate::event::{CloseOutcome, EventCtx};
 use crate::geometry::Size;
 use crate::widget::Widget;
@@ -76,6 +77,8 @@ thread_local! {
     static OPEN_COUNT: Cell<usize> = const { Cell::new(0) };
     /// Title of the topmost open dialog in the active stack.
     static TOP_TITLE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Touched as what [`any_open`] and [`top_title`] say may have changed.
+    static OPEN_CHANGED: Revision = Revision::new();
     /// Whether an [`App`](crate::App) runs on this thread.
     static UI_THREAD: Cell<bool> = const { Cell::new(false) };
 }
@@ -278,6 +281,7 @@ impl DialogHandle {
                 openers,
             })
         });
+        OPEN_CHANGED.with(Revision::touch);
         handle
     }
 
@@ -766,26 +770,37 @@ impl<T: 'static> PromptHandle<T> {
 /// What has been asked for since the last call, in order, and whether a
 /// dialog is to be closed from outside: for the stack to act on.
 pub(crate) fn take_queued() -> (Vec<Queued>, bool) {
-    let queued = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
+    let queued: Vec<Queued> = QUEUE.with_borrow_mut(|queue| queue.drain(..).collect());
+    if !queued.is_empty() {
+        OPEN_CHANGED.with(Revision::touch);
+    }
     (queued, CLOSING.replace(false))
 }
 
 /// Update the mirrored state of the active dialog stack so [`any_open`] and
 /// [`top_title`] can be called safely from inside event handlers.
 pub(crate) fn set_open_state(count: usize, top_title: Option<String>) {
-    OPEN_COUNT.set(count);
-    TOP_TITLE.set(top_title);
+    let count_before = OPEN_COUNT.replace(count);
+    if TOP_TITLE.with_borrow(|now| *now != top_title) || count_before != count {
+        TOP_TITLE.set(top_title);
+        OPEN_CHANGED.with(Revision::touch);
+    }
 }
 
 /// Whether any dialog is currently open on this thread — or queued and about
-/// to open at the end of the current event.
+/// to open at the end of the current event. A closure that reads it — an
+/// [`enabled_when`](crate::WidgetExt::enabled_when), a `Label::from` — runs
+/// again when it changes.
 pub fn any_open() -> bool {
+    OPEN_CHANGED.with(Revision::track);
     OPEN_COUNT.get() > 0 || QUEUE.with_borrow(|q| q.iter().any(|entry| entry.handle.is_open()))
 }
 
 /// Title of the dialog on top of this thread's stack, if any — falling back to
 /// the first queued dialog waiting to open when the stack is currently empty.
+/// A closure that reads it runs again when it changes, as for [`any_open`].
 pub fn top_title() -> Option<String> {
+    OPEN_CHANGED.with(Revision::track);
     if let Some(title) = TOP_TITLE.with_borrow(Clone::clone) {
         return Some(title);
     }

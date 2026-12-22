@@ -942,6 +942,56 @@ mod tests {
         assert_eq!(commits.with(Vec::len), 2);
     }
 
+    /// What the runtime says — what the focused widget can do, whether a
+    /// dialog is open — is followed like a `Shared`, beside one.
+    #[test]
+    fn a_closure_follows_what_the_runtime_says() {
+        let selected = shared(true);
+        let delete = crate::Button::fit("Delete")
+            .enabled_when(clone!(selected, move || {
+                selected.get() && !crate::focused_edits().takes_text()
+            }))
+            .shared();
+        let title = Label::from(clone!(selected, move || {
+            selected.get();
+            assert_eq!(
+                crate::dialogs::any_open(),
+                crate::dialogs::top_title().is_some()
+            );
+            crate::dialogs::top_title().unwrap_or("none".into())
+        }))
+        .shared();
+        let mut root = Column::new()
+            .add(Checkbox::fit("First"))
+            .add(TextInput::fit(8))
+            .add(delete.clone())
+            .add(title.clone());
+        let mock = MockBackend::new(200, 120);
+        mock.render(&mut root);
+        root.focus_first();
+        for _ in 0..3 {
+            mock.dispatch(&mut root, &Event::Tick);
+        }
+        assert!(delete.with(|d| d.is_enabled()));
+        let tab = |root: &mut Column| {
+            mock.keystroke(root, Key::Named(NamedKey::Tab), Modifiers::default());
+        };
+        tab(&mut root);
+        assert!(!delete.with(|d| d.is_enabled()), "the field takes text");
+        root.focus_first();
+        mock.dispatch(&mut root, &Event::Tick);
+        assert!(delete.with(|d| d.is_enabled()), "the checkbox doesn't");
+
+        assert_eq!(title.with(|t| t.text().to_string()), "none");
+        let dialog = crate::dialogs::show_info("Outer", "Hello");
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(title.with(|t| t.text().to_string()), "Outer");
+        dialog.close();
+        mock.dispatch(&mut root, &Event::Tick);
+        mock.dispatch(&mut root, &Event::Tick);
+        assert_eq!(title.with(|t| t.text().to_string()), "none");
+    }
+
     #[test]
     fn update_with_runs_after_an_event_elsewhere_in_the_tree() {
         let armed = shared(false);

@@ -723,7 +723,9 @@ impl MockBackend {
             root.edit(command, &mut ctx);
         }
         self.redraw.update(root, &mut ctx);
-        crate::event::note_focused_edits(root.edit_commands());
+        if crate::event::note_focused_edits(root.edit_commands()) {
+            self.redraw.update(root, &mut ctx);
+        }
         // The tasks the event woke, or whose sleep is over, and what they
         // changed, as the live runtime runs them before it waits again.
         crate::tasks::fire_timers();
