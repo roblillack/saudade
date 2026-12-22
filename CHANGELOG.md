@@ -12,6 +12,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- `ColorButton::optional(title)` binds an `Option<Color>`, showing an unset
+  color as white struck through; `ColorButton` is generic over a
+  `ColorValue`. A `Choice` made by `Dropdown::with_choices` or
+  `ButtonGroup::with_choices` shows no choice for a value that isn't among
+  them, rather than the last one shown, and `Choice::with_none` says how
+  for a control of the app's own. `ButtonGroup::with_choices` takes
+  `GroupButton`s, with icons, as well as labels. (#185)
 - `Tracked<T>`, state of the app's own that follows its `Revision` by
   itself: a `RefCell` whose `borrow` tracks the revision and whose
   `borrow_mut` touches it once the value was changed through it, so no read
