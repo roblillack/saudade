@@ -718,20 +718,28 @@ fn bind_to<W: ValueWidget>(
     mut read: impl FnMut() -> W::Value + 'static,
     mut write: impl FnMut(W::Value) + 'static,
 ) -> Updating<W> {
-    widget.set_value(read());
+    let target = read();
+    // What the control was last told to show, until the user changes it: it
+    // may not be what its `value` says, as a `Choice` shows a value that is
+    // none of its choices as no choice, but still has a value.
+    let told = Rc::new(RefCell::new(Some(target.clone())));
+    widget.set_value(target);
     // Whether the user changed the value since their last edit ended: once
     // they are done with the control, the edit is committed.
     let edited = Rc::new(std::cell::Cell::new(false));
-    let edits = edited.clone();
+    let (edits, chosen) = (edited.clone(), told.clone());
     widget
         .on_edit(move |_, value| {
             edits.set(true);
+            chosen.replace(None);
             write(value.clone());
         })
         .update_with(move |widget, ctx| {
             let editing = widget.is_editing();
             let target = read();
-            if !editing && widget.value() != target {
+            let told_other = |told: &Option<W::Value>| told.as_ref().is_some_and(|t| *t != target);
+            if !editing && (widget.value() != target || told_other(&told.borrow())) {
+                told.replace(Some(target.clone()));
                 widget.set_value(target);
             }
             if !editing && edited.replace(false) {
@@ -1070,6 +1078,47 @@ mod tests {
         root.focus_first();
         backend.type_text(&mut root, "!\n");
         assert_eq!(log.get(), ["commit", "click"]);
+    }
+
+    /// From a value that is none of the choices to any that is, the first
+    /// one too, and back.
+    #[test]
+    fn a_choice_shows_the_first_value_after_none() {
+        let size = shared(7);
+        let sizes = [(1, "Small"), (2, "Large")];
+        let list = Dropdown::fit()
+            .with_choices(sizes)
+            .bind(&size, |s| s)
+            .shared();
+        let group = ButtonGroup::fit_horizontal()
+            .with_choices(sizes)
+            .bind(&size, |s| s)
+            .shared();
+        let mut root = Column::new().add(list.clone()).add(group.clone());
+        let backend = MockBackend::new(300, 100);
+        backend.render(&mut root);
+        for (value, index) in [
+            (7, None),
+            (1, Some(0)),
+            (8, None),
+            (2, Some(1)),
+            (7, None),
+            (1, Some(0)),
+        ] {
+            size.set(value);
+            backend.dispatch(&mut root, &Event::Tick);
+            assert_eq!(list.with(|l| l.selected_index()), index, "{value}");
+            assert_eq!(group.with(|g| g.selected()), index, "{value}");
+        }
+        // Chosen by the user while it shows none, and unset again.
+        size.set(7);
+        backend.dispatch(&mut root, &Event::Tick);
+        let first = group.bounds();
+        backend.click_at(&mut root, crate::Point::new(first.x + 4, first.y + 8));
+        assert_eq!((size.get(), group.with(|g| g.selected())), (1, Some(0)));
+        size.set(7);
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(group.with(|g| g.selected()), None);
     }
 
     #[test]
