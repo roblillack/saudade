@@ -607,6 +607,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Fixed
 
+- Resizing a window whose widgets take long to lay out no longer crashes on
+  Wayland with a broken pipe: the window is laid out once per loop iteration
+  for the size the configures read with it left, rather than once for each
+  of them. (#191)
 - A dialog opened over one of its own size, at the same place, no longer
   paints both bodies into both windows; and a message box taking the place of
   one of its size, such as the next one waiting, gets a window and a title of
