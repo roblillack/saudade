@@ -2055,6 +2055,18 @@ that only shows what the dropdown says can pull it with `update_with` instead,
 as the flight booker's return field does. `set_selected` updates the value
 _without_ firing `on_change`, mirroring the other widgets' setters.
 
+To choose a value of the app's own rather than an index, list `with_choices`,
+or `with_choices_from` a model whose choices come and go: the value bound stays
+chosen wherever it is in the list.
+
+```rust
+let calendar = Dropdown::fit()
+    .with_choices_from(calendars.map(|all| {
+        all.iter().map(|c| (c.id, c.name.clone())).collect::<Vec<_>>()
+    }))
+    .bind(&event, |e| &mut e.calendar);
+```
+
 Interaction:
 
 | Input                | Effect                                 |
