@@ -381,6 +381,7 @@ pub(crate) fn run(app: App) {
         windowed_size: fullscreen.then_some((initial_w, initial_h)),
         configured: false,
         needs_redraw: true,
+        needs_relayout: false,
         damage: Damage::NONE,
         frames: Vec::new(),
         damage_check: DamageCheck::default(),
@@ -585,6 +586,13 @@ struct State {
     /// Without this flag we'd hammer the compositor with one buffer per
     /// loop iteration (~60Hz) and eventually get a BrokenPipe.
     needs_redraw: bool,
+    /// A configure gave the main window a size the widget tree isn't laid out
+    /// for yet. Laid out once per loop iteration, not per configure: during
+    /// an interactive resize the compositor may send a configure for every
+    /// pointer motion, and laying a costly tree out for each one in turn
+    /// would leave the socket unread long enough for the compositor to give
+    /// up on us (a BrokenPipe).
+    needs_relayout: bool,
     /// Parts of the main window widgets asked to have repainted (see
     /// [`EventCtx::request_paint_rect`]), when `needs_redraw` isn't set.
     damage: Damage,
@@ -1367,6 +1375,9 @@ impl State {
     /// gating on these flags we'd attach one buffer per loop tick and
     /// drown the compositor.
     fn tick(&mut self) {
+        // The size the configures read with this iteration left, laid out
+        // once — before anything below looks at the tree.
+        self.flush_relayout();
         // Looked at once all the events read with it are in, so the keyboard
         // passing from one of our surfaces to another — the main window to a
         // menu — isn't taken for it leaving.
@@ -1658,6 +1669,7 @@ impl State {
     }
 
     fn relayout(&mut self) {
+        self.needs_relayout = false;
         // The widget tree is laid out in saudade logical pixels, of which a
         // Wayland surface unit is `ui` (see `ui_for`) — the surface coordinates
         // the compositor configures us in are the platform's own unit, not
@@ -1665,6 +1677,13 @@ impl State {
         // applied when the tree is handed one.
         let size = self.logical_size();
         self.root.layout(Rect::new(0, 0, size.w, size.h));
+    }
+
+    /// Lay the tree out for the size a configure left, if it isn't yet.
+    fn flush_relayout(&mut self) {
+        if self.needs_relayout {
+            self.relayout();
+        }
     }
 
     /// Dispatch `event` into the widget tree and apply the requests it left on
@@ -1826,6 +1845,9 @@ impl State {
     }
 
     fn dispatch_once(&mut self, event: &Event) -> EventCtx {
+        // An event read in the same batch as a configure meets the tree laid
+        // out for the size it is shown at.
+        self.flush_relayout();
         let mut ctx = EventCtx::with_fullscreen(self.fullscreen);
         ctx.modifiers = self.modifiers;
         ctx.dragging_out = self.drag_source.is_some();
@@ -3530,16 +3552,17 @@ impl WindowHandler for State {
 
 impl State {
     /// Take the size a configure gave the main window — `(w, h)` surface units
-    /// of content — and lay the widget tree out into it, for the frame drawn in
-    /// reply.
+    /// of content — for the widget tree to be laid out into before the frame
+    /// drawn in reply (see `needs_relayout`); straight away for the first.
     fn configure_main(&mut self, w: u32, h: u32) {
         self.surface_w = w;
         self.surface_h = h;
         let first_configure = !self.configured;
         self.configured = true;
         self.needs_redraw = true;
-        self.relayout();
+        self.needs_relayout = true;
         if first_configure {
+            self.relayout();
             // Match the winit backend: auto-focus the first focusable
             // widget on initial configure so single-widget roots react
             // to keyboard input out of the box.
