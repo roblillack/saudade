@@ -247,6 +247,10 @@ pub trait Decorator {
     fn edit_commands(&self) -> EditCommands {
         self.inner().edit_commands()
     }
+    /// See [`Widget::stretches`].
+    fn stretches(&self) -> bool {
+        self.inner().stretches()
+    }
     /// See [`Widget::collect_panes`].
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.inner().collect_panes(out);
@@ -356,6 +360,9 @@ impl<D: Decorator> Widget for D {
     }
     fn edit_commands(&self) -> EditCommands {
         Decorator::edit_commands(self)
+    }
+    fn stretches(&self) -> bool {
+        Decorator::stretches(self)
     }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         Decorator::collect_panes(self, out);

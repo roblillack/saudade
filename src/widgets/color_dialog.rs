@@ -408,6 +408,10 @@ impl Widget for ColorSwatches {
         Some(self)
     }
 
+    fn stretches(&self) -> bool {
+        false
+    }
+
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -516,7 +520,7 @@ impl Widget for ColorSwatches {
 /// struct Style { fill: Color }
 ///
 /// let style = shared(Style { fill: Color::WHITE });
-/// let form = Form::new().row_natural(
+/// let form = Form::new().row(
 ///     "&Fill:",
 ///     ColorButton::new("Fill Color").bind(&style, |s| &mut s.fill),
 /// );
@@ -705,6 +709,10 @@ impl<V: ColorValue> ValueWidget for ColorButton<V> {
 impl<V: ColorValue> Widget for ColorButton<V> {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
+    }
+
+    fn stretches(&self) -> bool {
+        false
     }
 
     fn bounds(&self) -> Rect {

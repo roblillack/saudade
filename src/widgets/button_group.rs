@@ -300,6 +300,10 @@ impl Widget for ButtonGroup {
         Some(self)
     }
 
+    fn stretches(&self) -> bool {
+        false
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         ButtonGroup::set_enabled(self, enabled);
     }

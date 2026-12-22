@@ -569,6 +569,10 @@ impl Widget for Dropdown {
         Some(self)
     }
 
+    fn stretches(&self) -> bool {
+        false
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         Dropdown::set_enabled(self, enabled);
     }

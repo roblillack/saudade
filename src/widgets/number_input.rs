@@ -548,6 +548,10 @@ impl Widget for NumberInput {
         Some(self)
     }
 
+    fn stretches(&self) -> bool {
+        false
+    }
+
     /// Carry out Cut, Copy, Paste and Select All as their shortcuts would,
     /// so the number follows and the handlers hear of it.
     fn edit(&mut self, command: crate::event::EditCommand, ctx: &mut EventCtx) -> bool {

@@ -485,6 +485,14 @@ pub trait Widget {
         None
     }
 
+    /// Whether the widget has a use for more width than it asks for: a text
+    /// field, a slider and an editor do; a dropdown, a number, a button or a
+    /// row of swatches is best left as wide as it is. A [`Form`](crate::Form)
+    /// row lays its control out by it. Default: `true`.
+    fn stretches(&self) -> bool {
+        true
+    }
+
     /// The widget as an `Any`, for a test to read it by its caption:
     /// [`MockBackend::find`](crate::mock::MockBackend::find). The built-in
     /// controls give themselves; a container or a decorator need not, as the
@@ -684,6 +692,9 @@ impl<W: Widget> Widget for Rc<RefCell<W>> {
     fn edit_commands(&self) -> EditCommands {
         self.borrow().edit_commands()
     }
+    fn stretches(&self) -> bool {
+        self.borrow().stretches()
+    }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.borrow().collect_panes(out);
     }
@@ -798,6 +809,9 @@ impl Widget for Box<dyn Widget> {
     }
     fn edit_commands(&self) -> EditCommands {
         (**self).edit_commands()
+    }
+    fn stretches(&self) -> bool {
+        (**self).stretches()
     }
     fn has_default_button(&mut self) -> bool {
         (**self).has_default_button()

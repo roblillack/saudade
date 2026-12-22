@@ -2150,8 +2150,8 @@ with Tab, as the buttons do.
 
 ```rust
 let card = Form::new()
-    .row_natural("Phone:", Label::fit("+44 20 7946 0018"))
-    .row_natural("E-mail:", Label::fit("ada@analytical-engine.example"));
+    .row("Phone:", Label::fit("+44 20 7946 0018"))
+    .row("E-mail:", Label::fit("ada@analytical-engine.example"));
 cx.show_info("Address", "Ada Lovelace").with_details(card);
 ```
 
@@ -2206,10 +2206,10 @@ content can decide too, with `cx.request_accept_with(value)` and
 
 `Form` lays the content out: rows of an `&`-marked caption beside its
 control, the captions as wide as the widest so the controls line up —
-`row`, `row_natural` for a control that keeps its size, `row_with` for one
-with something beside it, `row_top`, `unlabeled`, `note` and `full_width`,
-each with a `push_` twin for rows added conditionally. Alt with a caption's
-letter goes to its field from anywhere in the dialog.
+`row`, where a text field or a slider fills the width and a dropdown or a
+number keeps its own (`Widget::stretches`), `row_parts` for several controls,
+`row_top`, `unlabeled`, `note` and `full_width`. Alt with a caption's letter
+goes to its field from anywhere in the dialog.
 
 ```rust
 #[derive(Clone, Default)]
@@ -2568,7 +2568,7 @@ let remove = Button::fit("&Remove").enabled_when(clone!(list, move || has_select
 let form = Form::new()
     .unlabeled(Checkbox::fit("&Sync automatically").bind(&prefs, |p| &mut p.sync))
     .enabled_group(prefs.map(|p| p.sync), |form| {
-        form.row_natural("E&very:", interval)
+        form.row("E&very:", interval)
     });
 ```
 

@@ -325,8 +325,8 @@ impl DialogHandle {
     /// # use saudade::*;
     /// let about = Button::fit("&Contact…").on_click(|_, cx| {
     ///     let card = Form::new()
-    ///         .row_natural("Phone:", Label::fit("+49 30 1234567"))
-    ///         .row_natural("E-mail:", Label::fit("ada@example.com"));
+    ///         .row("Phone:", Label::fit("+49 30 1234567"))
+    ///         .row("E-mail:", Label::fit("ada@example.com"));
     ///     cx.show_info("Address", "Ada Lovelace").with_details(card);
     /// });
     /// # let _ = about;

@@ -18,7 +18,7 @@
 //!     // A field of the value's own type: a projection to it.
 //!     .row("&Server:", TextInput::fit(24).bind(&draft, |a| &mut a.server))
 //!     // A number of another type than the field's own `f64`:
-//!     .row_natural("&Port:", NumberInput::fit(5).typed::<u16>().bind(&draft, |a| &mut a.port))
+//!     .row("&Port:", NumberInput::fit(5).typed::<u16>().bind(&draft, |a| &mut a.port))
 //!     .unlabeled(Checkbox::fit("Use &TLS").bind(&draft, |a| &mut a.tls));
 //! # let _ = form;
 //! ```
