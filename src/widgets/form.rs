@@ -763,14 +763,14 @@ mod tests {
         backend.render(&mut form);
 
         // Initially inner == true: all three controls start disabled.
-        assert!(!scale.with(|s| s.widget().widget().is_enabled()));
+        assert!(!scale.with(|s| s.widget().is_enabled()));
         assert!(!anchor.with(|a| a.widget().is_enabled()));
         assert!(!turn.with(|t| t.widget().is_enabled()));
 
         // Switching to outside shadow re-enables all three reactively.
         draft.update(|s| s.inner = false);
         backend.dispatch(&mut form, &Event::Tick);
-        assert!(scale.with(|s| s.widget().widget().is_enabled()));
+        assert!(scale.with(|s| s.widget().is_enabled()));
         assert!(anchor.with(|a| a.widget().is_enabled()));
         assert!(turn.with(|t| t.widget().is_enabled()));
     }

@@ -22,9 +22,8 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `task(&state, flow)`, a handler that spawns the task `flow` makes of a
   clone of `state` each time it runs — a menu item starting a flow of
   dialogs without a `clone!` for the closure and another for the task — and
-  `spawn_with(&state, flow)` for inside other handlers. `Updating`,
-  `Repainting`, `Watching`, `Committing`, `Shown` and `Choice` deref to the
-  widget inside, so `field.text()` reads a bound field's text, and
+  `spawn_with(&state, flow)` for inside other handlers. `Updating` and
+  `Choice` deref to the widget inside, so `field.text()` reads a bound field's text, and
   `Revision::count` says how often a revision was touched. The notepad
   example's File menu uses `task`. (#175)
 - A kit for controls of the app's own: `Handlers<V>` keeps the handlers a
@@ -119,7 +118,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `Button::from(closure)`, a button showing what the closure returns, and
   showing it anew once a `Shared` value the closure read has changed, like
   `Label::from`. (#163)
-- `WidgetExt::watch(&model, on_change)` (`Watching`), which runs `on_change`
+- `WidgetExt::watch(&model, on_change)`, which runs `on_change`
   after each event in which `model` changed: for a dialog that previews a
   model live, without repeating the side effect in every bound control's
   handler. (#162)
@@ -299,8 +298,7 @@ While pre-1.0, the minor version is bumped for breaking changes.
   widget in a `WithContextMenu`. (#141)
 - `WidgetExt::repaint_on_change`, which repaints a widget once a `Shared`
   value it read while it painted has changed — for a widget of the app's own
-  that paints a model other widgets change. It wraps the widget in a
-  `Repainting`. (#140)
+  that paints a model other widgets change. (#140)
 - `Label::fit(text)` and `Button::fit(label)`, as big as what they show,
   measured with the fonts and the theme the window paints with as it opens;
   `Label::with_sunken_frame`, a label in a sunken frame, the way a read-only
@@ -421,6 +419,13 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Changed
 
+- One wrapper keeps a widget in step with a model: `update_with`,
+  `enabled_when`, `visible_when`, `watch`, `on_commit`,
+  `repaint_on_change` and the bindings all return an `Updating<W>`, and
+  called on one they add to it rather than wrap it again, so a bound,
+  enabled and committing field is an `Updating<TextInput>`, not an
+  `Updating<Updating<Committing<…>>>`. `Shown`, `Committing`, `Repainting`
+  and `Watching` are gone. (#179)
 - The temperature example binds both fields to the temperature with
   `bind_with`, and the flight booker binds its dropdown and fields to a
   draft of the booking, the dropdown choosing a kind of flight rather than
