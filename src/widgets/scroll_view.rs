@@ -29,7 +29,7 @@ const LINE: i32 = 16;
 /// # use saudade::*;
 /// let mut form = Form::new().with_padding(8);
 /// for i in 1..=30 {
-///     form.push_row(format!("Field {i}:"), TextInput::fit(12));
+///     form = form.row(format!("Field {i}:"), TextInput::fit(12));
 /// }
 /// let inspector = Column::new().add_fill(ScrollView::vertical(form));
 /// # let _ = inspector;
@@ -326,7 +326,7 @@ mod tests {
         let mut fields = Vec::new();
         for i in 0..n {
             let field = TextInput::new(Rect::sized(80, 20)).shared();
-            form.push_row(format!("Field {i}:"), field.clone());
+            form = form.row(format!("Field {i}:"), field.clone());
             fields.push(field);
         }
         (form, fields)
@@ -401,8 +401,8 @@ mod tests {
         let list = List::new(Rect::sized(150, 60))
             .with_items_from(|| (0..20).map(|i| (i, format!("Row {i}"))).collect::<Vec<_>>())
             .shared();
-        let (mut form, _) = form_of(10);
-        form.push_row("List:", list.clone());
+        let (form, _) = form_of(10);
+        let form = form.row("List:", list.clone());
         let view = ScrollView::vertical(form).shared();
         let mut root = Column::new().add_fill(view.clone());
         mock.render(&mut root);

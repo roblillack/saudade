@@ -591,7 +591,7 @@ mod tests {
         let form = Form::new()
             .row("&One:", TextInput::fit(5))
             .visible_group(clone!(more, move || more.get()), |form| {
-                form.push_row("&Two:", two.clone());
+                form.row("&Two:", two.clone())
             })
             .row("T&hree:", three.clone());
         let mut root = Column::new().with_align(Align::Start).add(form);

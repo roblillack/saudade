@@ -144,8 +144,7 @@ impl Form {
         self
     }
 
-    /// Append a labeled row — convenient when adding rows conditionally.
-    pub fn push_row(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+    fn push_row(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
         self.push_row_aligned(label, control, Align::Center);
     }
 
@@ -157,9 +156,7 @@ impl Form {
         self
     }
 
-    /// Append a labeled row that takes the height the others leave — see
-    /// [`row_fill`](Self::row_fill).
-    pub fn push_row_fill(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+    fn push_row_fill(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
         let caption = FocusLabel::fit(label).shared();
         // The control stretches down the row; the caption stays at its top.
         let row = Row::new()
@@ -184,8 +181,7 @@ impl Form {
         self
     }
 
-    /// Append a top-aligned labeled row.
-    pub fn push_row_top(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+    fn push_row_top(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
         self.push_row_aligned(label, control, Align::Start);
     }
 
@@ -219,8 +215,7 @@ impl Form {
         self
     }
 
-    /// Append a labeled row whose `control` keeps its natural width.
-    pub fn push_row_natural(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
+    fn push_row_natural(&mut self, label: impl AsRef<str>, control: impl Widget + 'static) {
         let natural = Row::new()
             .with_align(Align::Center)
             .add(control)
@@ -240,8 +235,7 @@ impl Form {
         self
     }
 
-    /// Append a labeled row with a trailing widget beside `control`.
-    pub fn push_row_with(
+    fn push_row_with(
         &mut self,
         label: impl AsRef<str>,
         control: impl Widget + 'static,
@@ -262,8 +256,7 @@ impl Form {
         self
     }
 
-    /// Append an indented control in the right column.
-    pub fn push_unlabeled(&mut self, control: impl Widget + 'static) {
+    fn push_unlabeled(&mut self, control: impl Widget + 'static) {
         self.push_unlabeled_inner(control, false);
     }
 
@@ -291,9 +284,7 @@ impl Form {
         self
     }
 
-    /// Append muted helper text indented into the right column, wrapped to the
-    /// control column's width.
-    pub fn push_note(&mut self, text: impl Into<String>) {
+    fn push_note(&mut self, text: impl Into<String>) {
         let label = Label::fit(text).shared();
         self.notes.push(label.clone());
         self.push_unlabeled_inner(label, true);
@@ -306,8 +297,7 @@ impl Form {
         self
     }
 
-    /// Append a widget spanning both columns.
-    pub fn push_full_width(&mut self, widget: impl Widget + 'static) {
+    fn push_full_width(&mut self, widget: impl Widget + 'static) {
         self.inner.push(widget);
     }
 
@@ -328,8 +318,7 @@ impl Form {
         self
     }
 
-    /// Append a section heading — see [`section`](Self::section).
-    pub fn push_section(&mut self, title: impl Into<String>) {
+    fn push_section(&mut self, title: impl Into<String>) {
         self.push_full_width(
             Row::new()
                 .with_spacing(6)
@@ -341,8 +330,8 @@ impl Form {
 
     /// Add the rows `build` adds as a group that is enabled while
     /// `predicate` says so, and disabled — captions greyed with their
-    /// controls — otherwise. `build` adds the rows to the form itself, with
-    /// any of its `push_*` methods; `predicate` runs again after every event.
+    /// controls — otherwise. `build` gets the form and hands it back with
+    /// the group's rows added; `predicate` runs again after every event.
     ///
     /// ```
     /// # use saudade::*;
@@ -350,35 +339,24 @@ impl Form {
     /// let form = Form::new()
     ///     .row("&Blur:", Slider::fit(0, 40))
     ///     .enabled_group(clone!(outside, move || outside.get()), |form| {
-    ///         form.push_row_natural(
+    ///         form.row_natural(
     ///             "&Scale:",
     ///             Row::new()
     ///                 .with_spacing(6)
     ///                 .add(NumberInput::fit(5).with_unit("%"))
     ///                 .add(NumberInput::fit(5).with_unit("%")),
-    ///         );
-    ///         form.push_unlabeled(Checkbox::fit("&Turn with the shape"));
+    ///         )
+    ///         .unlabeled(Checkbox::fit("&Turn with the shape"))
     ///     });
     /// # let _ = form;
     /// ```
     pub fn enabled_group(
         mut self,
-        predicate: impl FnMut() -> bool + 'static,
-        build: impl FnOnce(&mut Form),
-    ) -> Self {
-        self.push_enabled_group(predicate, build);
-        self
-    }
-
-    /// Append a group of rows that is enabled while `predicate` says so — see
-    /// [`enabled_group`](Self::enabled_group).
-    pub fn push_enabled_group(
-        &mut self,
         mut predicate: impl FnMut() -> bool + 'static,
-        build: impl FnOnce(&mut Form),
-    ) {
+        build: impl FnOnce(Form) -> Form,
+    ) -> Self {
         let start = self.inner.len();
-        build(self);
+        self = build(self);
         let rows = start..self.inner.len();
         let enabled = predicate();
         for i in rows.clone() {
@@ -392,12 +370,13 @@ impl Form {
             enabled,
         });
         self.redraw.get_or_insert_with(Redraw::polling);
+        self
     }
 
     /// Add the rows `build` adds as a group that is shown while `predicate`
     /// says so, and hidden — captions and all, the rows below closing up —
-    /// otherwise. `build` adds the rows to the form itself, with any of its
-    /// `push_*` methods.
+    /// otherwise. `build` gets the form and hands it back with the group's
+    /// rows added.
     ///
     /// ```
     /// # use saudade::*;
@@ -412,28 +391,17 @@ impl Form {
     ///             .bind(&repeat, |r| r),
     ///     )
     ///     .visible_group(clone!(repeat, move || repeat.get() == Repeat::Weekly), |form| {
-    ///         form.push_row_natural("&Until:", TextInput::fit(10));
+    ///         form.row_natural("&Until:", TextInput::fit(10))
     ///     });
     /// # let _ = form;
     /// ```
     pub fn visible_group(
         mut self,
         predicate: impl FnMut() -> bool + 'static,
-        build: impl FnOnce(&mut Form),
+        build: impl FnOnce(Form) -> Form,
     ) -> Self {
-        self.push_visible_group(predicate, build);
-        self
-    }
-
-    /// Append a group of rows that is shown while `predicate` says so — see
-    /// [`visible_group`](Self::visible_group).
-    pub fn push_visible_group(
-        &mut self,
-        predicate: impl FnMut() -> bool + 'static,
-        build: impl FnOnce(&mut Form),
-    ) {
         let start = self.inner.len();
-        build(self);
+        self = build(self);
         let predicate = Rc::new(RefCell::new(predicate));
         for i in start..self.inner.len() {
             let predicate = predicate.clone();
@@ -441,6 +409,7 @@ impl Form {
                 Box::new(row.visible_when(move || (predicate.borrow_mut())()))
             });
         }
+        self
     }
 }
 
@@ -754,8 +723,8 @@ mod tests {
             .enabled_group(
                 crate::clone!(draft, move || !draft.with(|s| s.inner)),
                 |g| {
-                    g.push_row_natural("A&nchor:", anchor.clone());
-                    g.push_unlabeled(turn.clone());
+                    g.row_natural("A&nchor:", anchor.clone())
+                        .unlabeled(turn.clone())
                 },
             );
 
@@ -783,7 +752,7 @@ mod tests {
         let x = NumberInput::fit(4).shared();
         let y = NumberInput::fit(4).shared();
         let mut form = Form::new().enabled_group(crate::clone!(on, move || on.get()), |form| {
-            form.push_row_natural("&Scale:", Row::new().add(x.clone()).add(y.clone()));
+            form.row_natural("&Scale:", Row::new().add(x.clone()).add(y.clone()))
         });
         let backend = MockBackend::new(300, 100);
         backend.render(&mut form);

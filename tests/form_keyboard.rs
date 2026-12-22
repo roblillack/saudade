@@ -353,7 +353,7 @@ fn a_mnemonic_focuses_the_first_control_of_its_row() {
     let rows = [(); 3].map(|_| (Slider::fit(0, 255).shared(), NumberInput::fit(3).shared()));
     let mut form = Form::new();
     for ((s, n), caption) in rows.iter().zip(["&Red:", "&Green:", "&Blue:"]) {
-        form.push_row_with(caption, s.clone(), n.clone());
+        form = form.row_with(caption, s.clone(), n.clone());
     }
     let mut root = Column::new();
     let backend = MockBackend::new(500, 400);

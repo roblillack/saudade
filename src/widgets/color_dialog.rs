@@ -160,23 +160,22 @@ impl ColorDialog {
                 .add(sample),
         );
         for (i, caption) in ["&Red:", "&Green:", "&Blue:"].into_iter().enumerate() {
-            let slider = Slider::fit(0, 255).with_step(1).bind_with(
+            let slider = Slider::fit(0, 255).with_step(1).typed().bind_with(
                 &color,
-                move |c| channel(*c, i).into(),
-                move |c, v| *c = with_channel(*c, i, v.clamp(0, 255) as u8),
+                move |c| channel(*c, i),
+                move |c, v| *c = with_channel(*c, i, v),
             );
             let number = NumberInput::fit(3)
                 .with_range(0.0..=255.0)
-                .with_step(1.0)
-                .with_precision(0)
+                .typed()
                 .bind_with(
                     &color,
-                    move |c| channel(*c, i).into(),
-                    move |c, v| *c = with_channel(*c, i, v.round().clamp(0.0, 255.0) as u8),
+                    move |c| channel(*c, i),
+                    move |c, v| *c = with_channel(*c, i, v),
                 );
-            form.push_row_with(caption, slider, number);
+            form = form.row_with(caption, slider, number);
         }
-        form.push_row_natural(
+        let form = form.row_natural(
             "&Hex:",
             TextInput::fit(7).with_select_all(true).bind_with(
                 &color,
