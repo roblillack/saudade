@@ -716,6 +716,7 @@ impl MockBackend {
         let mut ctx = EventCtx::with_fullscreen(self.fullscreen.get());
         ctx.modifiers = self.modifiers.get();
         ctx.dragging_out = self.dragging_out.get();
+        crate::event::note_enter(event);
         root.event(event, &mut ctx);
         // An Edit menu's command, for the focused widget.
         if let Some(command) = ctx.edit_request.take() {

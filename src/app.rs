@@ -2105,6 +2105,7 @@ impl AppHandler {
 
     fn dispatch_once(&mut self, event: &Event, event_loop: &ActiveEventLoop) -> EventCtx {
         let mut ctx = self.event_ctx();
+        crate::event::note_enter(event);
         self.root.event(event, &mut ctx);
         self.apply_ctx(&mut ctx, event_loop);
         ctx

@@ -1599,6 +1599,31 @@ impl EditCommands {
 }
 
 thread_local! {
+    /// How often Enter was pressed: see [`enters`].
+    static ENTERS: crate::shared::Shared<u64> = crate::shared::shared(0);
+}
+
+/// How often Enter was pressed, for a one-line field to tell whether it was
+/// since the user last typed: that ends the edit, though the field may never
+/// see the key, as a default button takes it first. A closure that reads it
+/// runs again when Enter is pressed.
+pub(crate) fn enters() -> u64 {
+    ENTERS.with(crate::shared::Shared::get)
+}
+
+/// Count `event` if it is Enter pressed: called by the runtime before the
+/// widgets get it.
+pub(crate) fn note_enter(event: &Event) {
+    if let Event::KeyDown {
+        key: Key::Named(NamedKey::Enter),
+        ..
+    } = event
+    {
+        ENTERS.with(|enters| enters.update(|n| *n += 1));
+    }
+}
+
+thread_local! {
     /// What the main window's focused widget could do after the last event:
     /// see [`focused_edits`].
     static FOCUSED_EDITS: std::cell::Cell<EditCommands> = const { std::cell::Cell::new(EditCommands::NONE) };

@@ -28,7 +28,8 @@
 //! — another control bound to the same field, a handler, a dialog. It leaves
 //! a control alone while the user is busy with it (typing in a focused field,
 //! dragging a slider, choosing from an open list), so editing is never
-//! clobbered.
+//! clobbered. Enter ends the edit of a one-line field as the focus leaving it
+//! does: a field a default button empties as Enter presses it shows empty.
 //!
 //! The built-in controls are `ValueWidget`s — [`TextInput`] and
 //! [`TextEditor`] (`String`), [`Checkbox`] (`bool`), [`Slider`] (`i32`),
@@ -109,6 +110,9 @@ pub trait ValueWidget: Widget + Sized + 'static {
     /// Whether the user is in the middle of changing the value — typing in
     /// the focused field, dragging the slider, choosing from an open list —
     /// which a change to the model doesn't interrupt. `false` by default.
+    ///
+    /// A control made of a [`TextInput`] or a [`NumberInput`] asks that one,
+    /// for which Enter ends the edit: `ValueWidget::is_editing(&self.field)`.
     fn is_editing(&self) -> bool {
         false
     }
@@ -758,7 +762,7 @@ impl ValueWidget for TextInput {
     }
 
     fn is_editing(&self) -> bool {
-        self.is_focused()
+        TextInput::is_editing(self)
     }
 }
 
@@ -858,7 +862,7 @@ impl ValueWidget for NumberInput {
     }
 
     fn is_editing(&self) -> bool {
-        self.is_focused()
+        NumberInput::is_editing(self)
     }
 }
 
@@ -984,6 +988,88 @@ mod tests {
             "Ada!",
             "the focused field keeps what the user is typing"
         );
+    }
+
+    /// A quick-entry row: the default button takes the draft and empties it,
+    /// and the field, which keeps the focus, shows that.
+    #[test]
+    fn a_field_emptied_as_enter_is_pressed_shows_empty() {
+        let draft = shared(String::new());
+        let items = shared(Vec::<String>::new());
+        let field = TextInput::fit(12).bind(&draft, |d| d).shared();
+        let mut root = Column::new().add(field.clone()).add(
+            crate::Button::fit("&Add")
+                .with_default(true)
+                .on_click(crate::clone!(draft, items, move |_, _| {
+                    let text = draft.get();
+                    items.update(move |i| i.push(text));
+                    draft.set(String::new());
+                })),
+        );
+        let backend = MockBackend::new(300, 100);
+        backend.render(&mut root);
+        root.focus_first();
+        backend.type_text(&mut root, "one\ntwo\n");
+        assert_eq!(items.get(), ["one", "two"]);
+        assert_eq!(field.with(|f| f.text()), "");
+
+        // Typing again is a new edit, which nothing interrupts.
+        backend.type_text(&mut root, "th");
+        draft.set("elsewhere".into());
+        backend.dispatch(&mut root, &Event::Tick);
+        assert_eq!(field.with(|f| f.text()), "th");
+    }
+
+    /// Enter commits, whether the field gets the key or a default button
+    /// takes it first; the button's handler then finds the edit committed.
+    #[test]
+    fn enter_commits_an_edit() {
+        let (name, count) = (shared(String::new()), shared(0.0));
+        let log = shared(Vec::<&str>::new());
+        let edits = |with_button: bool| {
+            let fields = Column::new()
+                .add(TextInput::fit(12).bind(&name, |n| n))
+                .add(NumberInput::fit(5).bind(&count, |c| c))
+                .on_commit(crate::clone!(log, move |_| log.update(|l| l.push("commit"))));
+            let root = Column::new().add(fields);
+            if with_button {
+                root.add(
+                    crate::Button::fit("OK")
+                        .with_default(true)
+                        .on_click(crate::clone!(log, move |_, _| log.update(|l| l.push("click")))),
+                )
+            } else {
+                root
+            }
+        };
+        let backend = MockBackend::new(300, 120);
+
+        let mut root = edits(false);
+        backend.render(&mut root);
+        root.focus_first();
+        backend.type_text(&mut root, "Ada");
+        assert!(log.with(Vec::is_empty));
+        backend.type_text(&mut root, "\n\n");
+        assert_eq!(log.get(), ["commit"], "a second Enter ends no edit");
+        // Stepping a number is one edit, however many steps it takes.
+        backend.type_text(&mut root, "\t");
+        for _ in 0..3 {
+            backend.keystroke(&mut root, Key::Named(NamedKey::Up), Modifiers::default());
+        }
+        assert_eq!((count.get(), log.with(Vec::len)), (3.0, 1));
+        backend.type_text(&mut root, "\n");
+        assert_eq!(log.with(Vec::len), 2);
+        for _ in 0..3 {
+            backend.keystroke(&mut root, Key::Named(NamedKey::Up), Modifiers::default());
+        }
+        assert_eq!(log.with(Vec::len), 2, "stepping on is a new edit");
+
+        log.set(Vec::new());
+        let mut root = edits(true);
+        backend.render(&mut root);
+        root.focus_first();
+        backend.type_text(&mut root, "!\n");
+        assert_eq!(log.get(), ["commit", "click"]);
     }
 
     #[test]

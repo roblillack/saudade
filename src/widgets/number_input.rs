@@ -478,6 +478,7 @@ impl NumberInput {
         if value == self.value {
             value = target(f64::from(steps + steps.signum()));
         }
+        self.field.note_edit();
         self.change_to(value, ctx);
         self.show_value();
         ctx.request_paint();
@@ -503,6 +504,12 @@ impl NumberInput {
             let value = self.round_and_clamp(value);
             self.change_to(value, ctx);
         }
+    }
+
+    /// Whether the user is in the middle of an edit: see
+    /// [`TextInput::is_editing`].
+    pub(crate) fn is_editing(&self) -> bool {
+        self.field.is_editing()
     }
 
     fn place_parts(&mut self) {
