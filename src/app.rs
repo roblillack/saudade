@@ -310,7 +310,13 @@ pub struct App {
     /// App-wide fallback for unhandled [`Event::KeyDown`] events while a
     /// dialog is open (e.g. `F1` help).
     on_dialog_key: Option<DialogKeyHandler>,
+    /// Whether the window may close as the user asks: see
+    /// [`on_close`](Self::on_close).
+    on_close: Option<CloseHandler>,
 }
+
+/// See [`App::on_close`].
+type CloseHandler = Box<dyn FnMut(&mut EventCtx) -> bool>;
 
 impl App {
     pub fn new(window: WindowConfig, root: impl Widget + 'static) -> Self {
@@ -325,7 +331,42 @@ impl App {
             repaint_after_handlers: false,
             dialogs: None,
             on_dialog_key: None,
+            on_close: None,
         }
+    }
+
+    /// Ask `handler` whether the window may close as the user closes it —
+    /// its close button, or Quit in a Mac's application menu: `true` closes
+    /// it, `false` keeps it open. A window with changes to save keeps open
+    /// and asks in a [task](crate::spawn), which closes it with
+    /// [`close_window`](crate::close_window) once they are saved or let go:
+    ///
+    /// ```no_run
+    /// # use saudade::*;
+    /// # #[derive(Clone)] struct Doc { modified: Shared<bool> }
+    /// # impl Doc { async fn may_discard(&self) -> bool { true } }
+    /// # let doc = Doc { modified: shared(false) };
+    /// # let (config, root) = (WindowConfig::new("Notes"), Label::fit(""));
+    /// App::new(config, root)
+    ///     .on_close(clone!(doc, move |_| {
+    ///         if !doc.modified.get() {
+    ///             return true;
+    ///         }
+    ///         spawn_with(&doc, |doc| async move {
+    ///             if doc.may_discard().await {
+    ///                 close_window();
+    ///             }
+    ///         });
+    ///         false
+    ///     }))
+    ///     .run();
+    /// ```
+    ///
+    /// The app's own ways of closing — [`EventCtx::close`],
+    /// [`close_window`](crate::close_window) — don't ask.
+    pub fn on_close(mut self, handler: impl FnMut(&mut EventCtx) -> bool + 'static) -> Self {
+        self.on_close = Some(Box::new(handler));
+        self
     }
 
     /// Handle unhandled [`Event::KeyDown`] events while a modal dialog is open
@@ -734,6 +775,8 @@ struct AppHandler {
     tick_deadline: Option<Instant>,
     /// The app's [`Waker`]: a wake makes `pump_ticks` dispatch a tick.
     waker: Waker,
+    /// Whether the window may close as the user asks: see [`App::on_close`].
+    on_close: Option<CloseHandler>,
     /// Where the main window sits on the desktop, in the platform's logical
     /// coordinates, for [`EventCtx::window_position`]. Kept up to date from
     /// `Moved` rather than asked for on every dispatch, which is a round trip
@@ -989,6 +1032,7 @@ impl AppHandler {
             last_tick: None,
             tick_deadline: None,
             waker: app.waker,
+            on_close: app.on_close,
             window_position: None,
             root_released: false,
             tick_requested: false,
@@ -1883,6 +1927,15 @@ impl AppHandler {
     /// pending edits on close, just as Escape or a `Modal`'s close would, and
     /// an editor can save. Most roots leave this a no-op.
     fn close_window(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(mut may_close) = self.on_close.take() {
+            let mut ctx = self.event_ctx();
+            let close = may_close(&mut ctx);
+            self.on_close = Some(may_close);
+            self.apply_ctx(&mut ctx, event_loop);
+            if !close {
+                return;
+            }
+        }
         let mut ctx = EventCtx::with_fullscreen(self.is_fullscreen());
         ctx.window_position = self.window_position;
         self.root.on_cancel(&mut ctx);
@@ -2357,10 +2410,13 @@ impl AppHandler {
         // earliest deadline. Neither means sleeping until something happens.
         let stream_next = (self.root.wants_ticks() || self.tick_requested)
             .then(|| self.last_tick.unwrap_or(now) + TICK_INTERVAL);
-        let next = match (stream_next, self.tick_deadline) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        // The tasks whose sleep is over wake — and the loop with them — and
+        // the next one to wake is a deadline too.
+        let sleeper_next = crate::tasks::fire_timers();
+        let next = [stream_next, self.tick_deadline, sleeper_next]
+            .into_iter()
+            .flatten()
+            .min();
         event_loop.set_control_flow(match next {
             Some(next) => ControlFlow::WaitUntil(next),
             None => ControlFlow::Wait,

@@ -119,7 +119,7 @@ fn main() {
     // by its own code.
     // Notepad hands its menu bar to the `App`, which puts it in the window
     // everywhere but macOS: `MenuBar::above` is that window.
-    let (config, menu_bar, content) = notepad::window(root.join("LICENSE"));
+    let (config, menu_bar, content, _) = notepad::window(root.join("LICENSE"));
     shoot(&out, "notepad", (config, menu_bar.above(content)), |w| {
         w.click(14, 10); // the File menu
     });

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use saudade::{
     Accel, App, Column, EditCommand, EventCtx, FileDialog, FileFilter, Menu, MenuBar, MenuItem,
     MenuRole, NamedKey, Rect, Shared, SvgImage, TextEditor, Widget, WidgetExt, WindowConfig, clone,
-    close_window, dialogs, include_svg, shared, task,
+    close_window, dialogs, include_svg, shared, spawn_with, task,
 };
 
 const WINDOW_W: i32 = 520;
@@ -28,14 +28,27 @@ fn main() {
     // The menu bar goes to the `App` rather than into the widget tree: on
     // macOS it becomes the system menu bar at the top of the screen, and
     // everywhere else the runtime puts it in the window, above the editor.
-    let (config, menu_bar, root) = window(initial_path);
-    App::new(config, root).with_menu_bar(menu_bar).run();
+    let (config, menu_bar, root, may_close) = window(initial_path);
+    App::new(config, root)
+        .with_menu_bar(menu_bar)
+        .on_close(may_close)
+        .run();
 }
 
 /// The window, its menu bar and the widget tree inside it, editing the file at
 /// `initial_path`, kept apart from `main` so `examples/screenshots.rs` can
 /// render the same window offscreen.
-pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
+///
+/// The window's close button asks before changes go, as File ▸ Exit does: the
+/// fourth part is what `main` hands to [`App::on_close`].
+pub fn window(
+    initial_path: PathBuf,
+) -> (
+    WindowConfig,
+    MenuBar,
+    impl Widget,
+    impl FnMut(&mut EventCtx) -> bool + 'static,
+) {
     // Initial editor rect doesn't matter: Column::layout will resize it to
     // fill the window the moment the runtime starts.
     let mut editor = TextEditor::new(Rect::new(0, 0, 0, 0)).with_font_size(11.0);
@@ -162,6 +175,19 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
             cx.set_window_title(title_for(&doc.path.get()));
         }));
 
+    // Unchanged, the window closes; changed, it stays open and asks.
+    let may_close = clone!(doc, move |_: &mut EventCtx| {
+        if !doc.is_modified() {
+            return true;
+        }
+        spawn_with(&doc, |doc| async move {
+            if doc.may_discard().await {
+                close_window();
+            }
+        });
+        false
+    });
+
     (
         WindowConfig::new("Notepad")
             .with_size(WINDOW_W, WINDOW_H)
@@ -169,6 +195,7 @@ pub fn window(initial_path: PathBuf) -> (WindowConfig, MenuBar, impl Widget) {
             .with_icon(ICON),
         menu_bar,
         root,
+        may_close,
     )
 }
 
