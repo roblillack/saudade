@@ -30,6 +30,9 @@ While pre-1.0, the minor version is bumped for breaking changes.
   as it is by itself, and `row_parts` says how wide each control of a row is
   — `[Part::fill(slider), Part::natural(number)]`, or
   `[Part::natural(field)]` for a text field that keeps its size. (#196)
+- A `Typed` `NumberInput` or `Slider` has the control's `with_*` methods —
+  `typed::<u16>().with_unit("s").with_step(5)` — taking numbers in its own
+  type, so `typed` can come anywhere before `bind`. (#197)
 - `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
   `with_lines` fit a label whose text changes to more room than its first
   text needs. The crud and preferences examples size their lists with

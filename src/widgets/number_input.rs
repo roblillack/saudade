@@ -1182,4 +1182,36 @@ mod tests {
         port.widget_mut().set_value(2.6);
         assert_eq!(port.value(), 3, "rounded to a whole number");
     }
+
+    #[test]
+    fn a_typed_field_is_built_on_like_the_field() {
+        use crate::{Slider, ValueWidget, shared};
+        const PERCENT: NumberFormat = NumberFormat::new().with_unit("%").with_scale(100.0);
+        let opacity = shared(0.25f32);
+        let field = NumberInput::fit(4)
+            .typed()
+            .with_format(PERCENT)
+            .with_range(0.0..=100.0)
+            .with_step(5.0)
+            .with_precision(1)
+            .bind(&opacity, |o| o);
+        assert_eq!((field.unit(), field.step(), field.max()), ("%", 5.0, 100.0));
+        assert_eq!((field.precision(), field.widget().value()), (1, 0.25));
+
+        let delay = NumberInput::fit(4)
+            .typed::<u16>()
+            .with_unit("s")
+            .with_scale(10.0)
+            .with_value(7)
+            .with_enabled(false);
+        assert_eq!((delay.unit(), delay.scale(), delay.value()), ("s", 10.0, 7));
+        assert!(!delay.is_enabled());
+
+        let red = Slider::fit(0, 255)
+            .typed::<u8>()
+            .with_step(16)
+            .with_value(200)
+            .with_enabled(false);
+        assert_eq!((red.value(), red.is_enabled()), (200, false));
+    }
 }

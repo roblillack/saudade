@@ -46,7 +46,9 @@ use crate::event::EventCtx;
 use crate::shared::Shared;
 use crate::widget::Widget;
 use crate::widget_ext::{Updating, WidgetExt};
-use crate::widgets::{ButtonGroup, Checkbox, Dropdown, NumberInput, Slider, TextEditor, TextInput};
+use crate::widgets::{
+    ButtonGroup, Checkbox, Dropdown, NumberFormat, NumberInput, Slider, TextEditor, TextInput,
+};
 
 /// A control that edits one value, which can be [bound](Self::bind) to a
 /// field of a [`Shared`] model.
@@ -134,6 +136,18 @@ pub trait ValueWidget: Widget + Sized + 'static {
     /// let volume = shared(50);
     /// let slider = Slider::fit(0, 100).bind(&volume, |v| v);
     /// # let _ = (name, favorite, slider);
+    /// ```
+    ///
+    /// The field is of the control's own type: an `f64` for a [`NumberInput`],
+    /// an `i32` for a [`Slider`]. For a number of another type — the compiler
+    /// says "expected `&mut f64`, found `&mut u16`" — call
+    /// [`typed`](Self::typed) first:
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let port = shared(993u16);
+    /// let field = NumberInput::fit(5).typed().bind(&port, |p| p);
+    /// # let _ = field;
     /// ```
     fn bind<M: 'static>(
         self,
@@ -301,7 +315,9 @@ pub trait ValueWidget: Widget + Sized + 'static {
     /// a [`Slider`] an `i32`. The value is converted to the control's type
     /// to be shown, and the user's changes back to `N`, rounded to a whole
     /// number for an integer type and kept to its range. Bound, it binds to
-    /// a field of type `N` with any of the `bind` methods:
+    /// a field of type `N` with any of the `bind` methods. The controls'
+    /// builder methods can come before it or after it, where they take their
+    /// numbers as an `N`:
     ///
     /// ```
     /// # use saudade::*;
@@ -482,6 +498,70 @@ impl<N: Number> Typed<NumberInput, N> {
     pub fn with_range(mut self, range: RangeInclusive<N>) -> Self {
         let (min, max) = range.into_inner();
         self.widget.set_range(min.to_f64()..=max.to_f64());
+        self
+    }
+
+    /// Step by `step`, given in the field's type. See
+    /// [`NumberInput::set_step`].
+    pub fn with_step(mut self, step: N) -> Self {
+        self.widget.set_step(step.to_f64());
+        self
+    }
+
+    /// Start out at `value`. See [`NumberInput::set_value`].
+    pub fn with_value(mut self, value: N) -> Self {
+        self.widget.set_value(value.to_f64());
+        self
+    }
+
+    /// See [`NumberInput::set_unit`].
+    pub fn with_unit(mut self, unit: impl Into<String>) -> Self {
+        self.widget.set_unit(unit);
+        self
+    }
+
+    /// See [`NumberInput::set_precision`].
+    pub fn with_precision(mut self, decimals: usize) -> Self {
+        self.widget.set_precision(decimals);
+        self
+    }
+
+    /// See [`NumberInput::set_scale`].
+    pub fn with_scale(mut self, scale: f64) -> Self {
+        self.widget.set_scale(scale);
+        self
+    }
+
+    /// See [`NumberInput::set_format`].
+    pub fn with_format(mut self, format: NumberFormat) -> Self {
+        self.widget.set_format(format);
+        self
+    }
+
+    /// See [`NumberInput::set_enabled`].
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.widget.set_enabled(enabled);
+        self
+    }
+}
+
+impl<N: Number> Typed<Slider, N> {
+    /// Step by `step` with the arrow keys, given in the slider's type. See
+    /// [`Slider::with_step`].
+    pub fn with_step(mut self, step: N) -> Self {
+        self.widget = self.widget.with_step(i32::from_f64(step.to_f64()));
+        self
+    }
+
+    /// Start out at `value`. See [`Slider::set_value`].
+    pub fn with_value(mut self, value: N) -> Self {
+        self.widget.set_value(i32::from_f64(value.to_f64()));
+        self
+    }
+
+    /// See [`Slider::set_enabled`].
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.widget.set_enabled(enabled);
         self
     }
 }
