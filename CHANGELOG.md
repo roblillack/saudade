@@ -22,6 +22,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 - `focused_edits()`, `dialogs::any_open()` and `dialogs::top_title()` are
   followed by the closures that read them, as `hint()` is: an `enabled_when`
   that also reads a `Shared` no longer misses their changes. (#194)
+- `Form::row` keeps a control that has no use for more width — a dropdown, a
+  number, a button group, a color button — as wide as it is, and stretches
+  the others, as do `row_top` and `unlabeled`: `Widget::stretches` says
+  which, `true` unless a control of the app's own says otherwise. (#195)
 - `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
   `with_lines` fit a label whose text changes to more room than its first
   text needs. The crud and preferences examples size their lists with

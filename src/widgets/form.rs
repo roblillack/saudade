@@ -138,7 +138,19 @@ impl Form {
     }
 
     /// Add a labeled row: a [`FocusLabel`] on the left (supporting `&`
-    /// mnemonics) and `control` filling the right column.
+    /// mnemonics) and `control` in the right column — filling it if it has a
+    /// use for the width, like a text field or a slider, and as wide as it is
+    /// otherwise, like a dropdown or a number: see [`Widget::stretches`],
+    /// which a control of the app's own answers for itself.
+    /// [`row_parts`](Self::row_parts) says for each control how wide it is.
+    ///
+    /// ```
+    /// # use saudade::*;
+    /// let form = Form::new()
+    ///     .row("&Name:", TextInput::fit(24))
+    ///     .row("&Port:", NumberInput::fit(5));
+    /// # let _ = form;
+    /// ```
     pub fn row(mut self, label: impl AsRef<str>, control: impl Widget + 'static) -> Self {
         self.push_row(label, control);
         self
@@ -195,9 +207,8 @@ impl Form {
         let row = Row::new()
             .with_spacing(self.column_gap)
             .with_align(align)
-            .add(caption.clone())
-            .add_fill(control)
-            .shared();
+            .add(caption.clone());
+        let row = add_control(row, control).shared();
         self.labels.push(caption.clone());
         self.rows.push(FormRow {
             row: row.clone(),
@@ -287,7 +298,7 @@ impl Form {
     }
 
     /// Add a control indented into the right column (e.g. a [`Checkbox`](crate::Checkbox)
-    /// or a row of checkboxes).
+    /// or a row of checkboxes), as wide as [`row`](Self::row) makes it.
     pub fn unlabeled(mut self, control: impl Widget + 'static) -> Self {
         self.push_unlabeled(control);
         self
@@ -302,9 +313,8 @@ impl Form {
         let row = Row::new()
             .with_spacing(self.column_gap)
             .with_align(Align::Center)
-            .add(spacer.clone())
-            .add_fill(control)
-            .shared();
+            .add(spacer.clone());
+        let row = add_control(row, control).shared();
         self.spacers.push(spacer);
         self.rows.push(FormRow {
             row: row.clone(),
@@ -447,6 +457,16 @@ impl Form {
             });
         }
         self
+    }
+}
+
+/// `row` with `control` added to it, filling what is left if it
+/// [stretches](Widget::stretches).
+fn add_control(row: Row, control: impl Widget + 'static) -> Row {
+    if control.stretches() {
+        row.add_fill(control)
+    } else {
+        row.add(control)
     }
 }
 
@@ -712,6 +732,54 @@ mod tests {
             narrow.bounds().w,
             wide.bounds().w
         );
+    }
+
+    /// A row's control says whether it has a use for the whole width, through
+    /// whatever it is wrapped in.
+    #[test]
+    fn a_row_stretches_the_controls_that_have_a_use_for_it() {
+        use crate::shared::shared;
+        /// A control of the app's own, which stretches unless it says not to.
+        struct Own(Rect, bool);
+        impl Widget for Own {
+            fn bounds(&self) -> Rect {
+                self.0
+            }
+            fn paint(&mut self, _: &mut Painter, _: &Theme) {}
+            fn layout(&mut self, bounds: Rect) {
+                self.0 = bounds;
+            }
+            fn stretches(&self) -> bool {
+                self.1
+            }
+        }
+        let (text, number) = (shared(String::new()), shared(5u16));
+        let name = TextInput::fit(8).bind(&text, |t| t).shared();
+        let port = NumberInput::fit(5)
+            .typed::<u16>()
+            .bind(&number, |n| n)
+            .enabled_when(|| true)
+            .shared();
+        let pick = Dropdown::fit().with_items(["A", "B"]).shared();
+        let button = Button::fit("Browse…").shared();
+        let wide = Own(Rect::sized(30, 20), true).shared();
+        let narrow = Own(Rect::sized(30, 20), false).shared();
+        let mut form = Form::new()
+            .row("&Name:", name.clone())
+            .row("&Port:", port.clone())
+            .row("Pi&ck:", pick.clone())
+            .unlabeled(button.clone())
+            .row("&Wide:", wide.clone())
+            .row_top("Na&rrow:", narrow.clone());
+        MockBackend::new(400, 240).render(&mut form);
+        let right = 400;
+        assert_eq!(name.bounds().right(), right);
+        assert_eq!(wide.bounds().right(), right);
+        assert_eq!(narrow.bounds().w, 30);
+        for b in [port.bounds(), pick.bounds(), button.bounds()] {
+            assert_eq!(b.x, name.bounds().x);
+            assert!(b.right() < right, "{b:?}");
+        }
     }
 
     #[test]

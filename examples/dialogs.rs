@@ -130,13 +130,13 @@ fn build_app() -> (Shared<i32>, Shared<String>, Column) {
 /// under it.
 fn show_contact(cx: &mut EventCtx) {
     let card = Form::new()
-        .row_natural("Phone:", Label::fit("+44 20 7946 0018"))
-        .row_natural("E-mail:", Label::fit("ada@analytical-engine.example"))
-        .row_natural(
+        .row("Phone:", Label::fit("+44 20 7946 0018"))
+        .row("E-mail:", Label::fit("ada@analytical-engine.example"))
+        .row(
             "Address:",
             Label::fit("12 St James's Square\nLondon SW1Y 4JH"),
         )
-        .row_natural("Birthday:", Label::fit("10 December 1815"));
+        .row("Birthday:", Label::fit("10 December 1815"));
     cx.show_info("Address", "Ada Lovelace\nAnalytical Engine Ltd.")
         .with_details(card);
 }
@@ -228,7 +228,7 @@ fn account_dialog() -> DialogFrameBuilder<Account> {
             "&User name:",
             TextInput::fit(24).bind(&draft, |a| &mut a.user),
         )
-        .row_natural(
+        .row(
             "&Port:",
             NumberInput::fit(5)
                 .typed::<u16>()

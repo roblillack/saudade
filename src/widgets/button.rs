@@ -391,6 +391,10 @@ impl Widget for Button {
         Some(self)
     }
 
+    fn stretches(&self) -> bool {
+        false
+    }
+
     fn set_enabled(&mut self, enabled: bool) {
         Button::set_enabled(self, enabled);
     }

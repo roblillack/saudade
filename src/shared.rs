@@ -675,6 +675,9 @@ impl<W: Widget + 'static> Widget for Shared<W> {
     fn edit_commands(&self) -> EditCommands {
         self.read(|w| w.edit_commands())
     }
+    fn stretches(&self) -> bool {
+        self.read(|w| w.stretches())
+    }
     fn collect_panes(&self, out: &mut Vec<Pane>) {
         self.read(|w| w.collect_panes(out));
     }

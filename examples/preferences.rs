@@ -189,7 +189,7 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
         )
         .unlabeled(Checkbox::fit("&Sync automatically").bind(prefs, |p| &mut p.sync))
         .enabled_group(sync_on, |form| {
-            form.row_natural(
+            form.row(
                 "E&very:",
                 Dropdown::fit()
                     .with_choices(Every::CHOICES)
@@ -197,7 +197,7 @@ fn preferences(prefs: &Shared<Prefs>) -> DialogFrameBuilder {
             )
             .unlabeled(Checkbox::fit("Only on &Wi-Fi").bind(prefs, |p| &mut p.wifi_only))
         })
-        .row_natural(
+        .row(
             "&Highlight:",
             Swatches::new(&PALETTE).bind(prefs, |p| &mut p.highlight),
         );
@@ -302,6 +302,11 @@ impl ValueWidget for Swatches {
 impl Widget for Swatches {
     fn bounds(&self) -> Rect {
         self.rect
+    }
+
+    /// As wide as its cells, whatever room the form has.
+    fn stretches(&self) -> bool {
+        false
     }
 
     fn redraw_handle(&self) -> Option<&Redraw> {
