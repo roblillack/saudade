@@ -12,6 +12,10 @@ While pre-1.0, the minor version is bumped for breaking changes.
 
 ### Added
 
+- Enter ends the edit of a bound `TextInput` or `NumberInput`, as the focus
+  leaving it does: `on_commit` runs, and the field shows the model again. A
+  field whose draft the default button empties is empty for the next entry,
+  rather than keeping the last one's text. (#192)
 - `ScrollView::reveal(rect)` is public, and `Label::with_chars` and
   `with_lines` fit a label whose text changes to more room than its first
   text needs. The crud and preferences examples size their lists with

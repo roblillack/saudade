@@ -278,8 +278,8 @@ pub trait WidgetExt: Widget + Sized + 'static {
     /// Run `on_commit` each time the user is done editing a bound control in
     /// the widget — a [bound](crate::ValueWidget::bind) field, slider,
     /// checkbox, list or control of the app's own, anywhere inside it: when
-    /// the focus leaves the field they typed in, they let go of the slider,
-    /// the dropdown's list closes, or at once for a control that is changed
+    /// the focus leaves the field they typed in or they press Enter there,
+    /// they let go of the slider, the dropdown's list closes, or at once for a control that is changed
     /// in one go, like a checkbox.
     ///
     /// A binding writes the model as the user goes — a keystroke at a time,

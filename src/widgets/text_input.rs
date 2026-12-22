@@ -53,6 +53,9 @@ pub struct TextInput {
     click_count: u32,
     clipboard: Option<arboard::Clipboard>,
     on_change: Option<ChangeHandler>,
+    /// How often Enter had been pressed when the user last changed the text,
+    /// or the focus came: see [`is_editing`](Self::is_editing).
+    edited_at: u64,
     /// When the current half of the blink cycle started. Reset on every
     /// user action so the caret stays visible (and "on") while the user is
     /// actively typing.
@@ -104,6 +107,7 @@ impl TextInput {
             click_count: 0,
             clipboard: None,
             on_change: None,
+            edited_at: 0,
             blink_since: Instant::now(),
             blink_on: true,
             unfocused_marks: true,
@@ -296,6 +300,18 @@ impl TextInput {
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// Whether the user is in the middle of an edit: from the focus coming to
+    /// the field, or the first change after Enter, to Enter or the focus
+    /// leaving.
+    pub(crate) fn is_editing(&self) -> bool {
+        self.focused && (self.edited_at == crate::event::enters() || !self.preedit.is_empty())
+    }
+
+    /// The user changed the text, or what it stands for: an edit is going on.
+    pub(crate) fn note_edit(&mut self) {
+        self.edited_at = crate::event::enters();
     }
 
     pub fn with_enabled(mut self, enabled: bool) -> Self {
@@ -695,6 +711,7 @@ impl TextInput {
     }
 
     fn fire_change(&mut self, ctx: &mut EventCtx) {
+        self.note_edit();
         if self.on_change.is_none() {
             return;
         }
@@ -926,6 +943,7 @@ impl Widget for TextInput {
         self.focused = focused;
         if focused {
             if !was_focused {
+                self.note_edit();
                 self.reset_blink();
             }
         } else {
